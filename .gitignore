@@ -81,3 +81,35 @@ fastlane/test_output
 fastlane/FastlaneRunner
 
 ConfigOverride.xcconfig
+
+# Project Aegis v3.0 — Mechanical PHI & Local Research Locks
+.venv/
+aegis-research/.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.env
+.env.*
+data_local/
+exports/
+models_local/
+apple_health_export/
+aegis-research/data_local/
+aegis-research/exports/
+aegis-research/models_local/
+aegis-research/apple_health_export/
+*.zip
+*.xml
+*.parquet
+*.csv
+*.sqlite
+*.db
+*.pt
+*.pth
+*.onnx
+*.mlmodel
+*.mlpackage

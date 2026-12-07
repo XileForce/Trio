@@ -1,0 +1,30 @@
+# Virtual environments & Python caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Secrets & environment variables
+.env
+.env.*
+
+# Local PHI, Apple Health exports, datasets & model weights
+data_local/
+exports/
+models_local/
+apple_health_export/
+*.zip
+*.xml
+*.parquet
+*.csv
+*.sqlite
+*.db
+*.pt
+*.pth
+*.onnx
+*.mlmodel
+*.mlpackage
