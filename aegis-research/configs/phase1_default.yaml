@@ -1,0 +1,39 @@
+pkpd:
+  insulin_curve: ultra-rapid
+  insulin_peak_min: 55.0
+  insulin_dia_min: 360.0
+  carb_peak_min: 45.0
+  carb_duration_min: 180.0
+  default_isf_mgdl_per_u: 50.0
+  default_csf_mgdl_per_g: 4.0
+  isf_bounds: [15.0, 150.0]
+  csf_bounds: [1.5, 15.0]
+
+splits:
+  purge_gap_hours: 30.0
+  train_frac: 0.60
+  cal_frac: 0.20
+  holdout_frac: 0.20
+
+abstention:
+  max_cgm_age_sec: 600
+  post_gap_trigger_sec: 7200
+  post_gap_warmup_steps: 6
+  ood_bg_min: 35.0
+  ood_bg_max: 450.0
+  ood_z_max: 6.0
+  max_pi90_width_mgdl:
+    15: 120.0
+    30: 160.0
+    60: 220.0
+  max_pi90_width_track_b:
+    5: 60.0
+    15: 100.0
+
+respect_hk_creation_on_cgm: false
+cgm_source_priority:
+  - Loop
+  - Trio
+  - Dexcom G7
+  - Dexcom G6
+  - Other

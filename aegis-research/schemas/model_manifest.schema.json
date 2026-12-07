@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Aegis Phase 1 Model Manifest",
+  "type": "object",
+  "required": [
+    "model_id",
+    "git_commit",
+    "cohort",
+    "track",
+    "horizon_min",
+    "data_cutoff_date",
+    "feature_schema_hash",
+    "n_features",
+    "artifact_name",
+    "artifact_sha256",
+    "calibration_metadata",
+    "prohibited_for_treatment"
+  ],
+  "properties": {
+    "model_id": { "type": "string" },
+    "git_commit": { "type": "string" },
+    "cohort": { "type": "string" },
+    "track": { "type": "string" },
+    "horizon_min": { "type": "integer" },
+    "data_cutoff_date": { "type": "string" },
+    "feature_schema_hash": { "type": "string" },
+    "n_features": { "type": "integer" },
+    "artifact_name": { "type": "string" },
+    "artifact_sha256": { "type": "string", "minLength": 64, "maxLength": 64 },
+    "calibration_metadata": { "type": "object" },
+    "prohibited_for_treatment": { "const": true }
+  }
+}

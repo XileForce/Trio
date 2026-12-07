@@ -4,8 +4,8 @@
 
 ## 1. Streaming Scan Telemetry
 - **Input file:** `export.xml` (1536.74 MB)
-- **Elapsed runtime:** 26.46 s
-- **Peak RSS memory:** 51.86 MB
+- **Elapsed runtime:** 27.69 s
+- **Peak RSS memory:** 51.73 MB
 - **Total `<Record>` elements:** 3,271,391
 - **Total `<Workout>` elements:** 448
 - **Distinct record types:** 47
@@ -36,14 +36,14 @@
 
 ## 3. Insulin Delivery (`HKQuantityTypeIdentifierInsulinDelivery`)
 - **Total samples:** 3,451
-- **Reason breakdown (`HKMetadataKeyInsulinDeliveryReason`):** {'unspecified': 3451}
+- **Reason breakdown (`HKMetadataKeyInsulinDeliveryReason`):** {'bolus (2)': 1048, 'basal (1)': 2403}
 - **Observed metadata keys:** `HKExternalUUID, HKInsulinDeliveryReason, HKMetadataKeySyncIdentifier, HKMetadataKeySyncVersion, HasLoopKitOrigin, Trio Insulin Type, com.loopkit.InsulinKit.MetadataKeyAutomaticallyIssued, com.loopkit.InsulinKit.MetadataKeyInsulinType, com.loopkit.InsulinKit.MetadataKeyIsSuspend, com.loopkit.InsulinKit.MetadataKeyManuallyEntered, com.loopkit.InsulinKit.MetadataKeyProgrammedTempBasalRate, com.loopkit.InsulinKit.MetadataKeyScheduledBasalRate`
 - **Insulin gaps:** `>2h`: 2 | `>6h`: 1 | `>24h`: 0 | Max gap: 16.03 h
 
 | Source | Count | Units | Date Span | Active Days | Reasons | Dur p50 (s) | Delay p50 (s) | Delay p95 (s) |
 | --- | ---: | --- | --- | ---: | --- | ---: | ---: | ---: |
-| Loop | 804 | IU:804 | 2026-11-21 to 2026-11-26 | 6 | {'unspecified': 804} | 16.0 | 299.0 | 1798.25 |
-| Trio | 2,647 | IU:2,647 | 2026-11-26 to 2026-12-07 | 12 | {'unspecified': 2647} | 300.0 | 589.0 | 1803.0 |
+| Loop | 804 | IU:804 | 2026-11-21 to 2026-11-26 | 6 | {'bolus (2)': 278, 'basal (1)': 526} | 16.0 | 299.0 | 1798.25 |
+| Trio | 2,647 | IU:2,647 | 2026-11-26 to 2026-12-07 | 12 | {'basal (1)': 1877, 'bolus (2)': 770} | 300.0 | 589.0 | 1803.0 |
 
 ## 4. Carbohydrates & Nutrition
 | Record Type | Source | Count | Units | Date Span | Active Days | Delay p50 (s) |

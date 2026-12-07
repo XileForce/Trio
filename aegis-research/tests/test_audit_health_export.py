@@ -92,6 +92,15 @@ SYNTHETIC_EXPORT_XML = """<?xml version="1.0" encoding="UTF-8"?>
           startDate="2026-05-12 15:00:00 -0700"
           endDate="2026-05-12 15:00:00 -0700"
           value="0.40"/>
+  <Record type="HKQuantityTypeIdentifierInsulinDelivery"
+          sourceName="Trio"
+          unit="IU"
+          creationDate="2026-05-12 15:05:05 -0700"
+          startDate="2026-05-12 15:05:00 -0700"
+          endDate="2026-05-12 15:05:00 -0700"
+          value="0.25">
+    <MetadataEntry key="HKInsulinDeliveryReason" value="1"/>
+  </Record>
 
   <!-- Nutrition -->
   <Record type="HKQuantityTypeIdentifierDietaryCarbohydrates"
@@ -244,12 +253,13 @@ def test_insulin_delivery_audit(tmp_path: Path) -> None:
 
     summary = audit_export(xml_path)
     ins = summary["insulin_delivery"]
-    assert ins["total_count"] == 3
+    assert ins["total_count"] == 4
     reasons = ins["reason_counts"]
-    assert reasons["basal (1)"] == 1
+    assert reasons["basal (1)"] == 2
     assert reasons["bolus (2)"] == 1
     assert reasons["unspecified"] == 1
     assert "HKMetadataKeyInsulinDeliveryReason" in ins["metadata_keys"]
+    assert "HKInsulinDeliveryReason" in ins["metadata_keys"]
     assert "HKMetadataKeySyncIdentifier" in ins["metadata_keys"]
     assert ins["gaps"]["gt_24h"] == 1
 
@@ -302,5 +312,5 @@ def test_streaming_from_export_zip(tmp_path: Path) -> None:
 
     summary = audit_export(zip_path)
     assert summary["blood_glucose"]["total_count"] == 6
-    assert summary["insulin_delivery"]["total_count"] == 3
+    assert summary["insulin_delivery"]["total_count"] == 4
     assert summary["workouts"]["total_count"] == 2

@@ -26,7 +26,10 @@ import psutil
 
 BLOOD_GLUCOSE_TYPE = "HKQuantityTypeIdentifierBloodGlucose"
 INSULIN_TYPE = "HKQuantityTypeIdentifierInsulinDelivery"
-INSULIN_REASON_KEY = "HKMetadataKeyInsulinDeliveryReason"
+INSULIN_REASON_KEYS = (
+    "HKMetadataKeyInsulinDeliveryReason",
+    "HKInsulinDeliveryReason",
+)
 
 NUTRITION_TYPES = (
     "HKQuantityTypeIdentifierDietaryCarbohydrates",
@@ -527,7 +530,7 @@ def audit_export(input_path: str | Path) -> dict[str, Any]:
                                     k = child.attrib.get("key")
                                     if k:
                                         meta_keys.append(k)
-                                        if k == INSULIN_REASON_KEY:
+                                        if k in INSULIN_REASON_KEYS:
                                             raw_reason = child.attrib.get(
                                                 "value"
                                             )
@@ -593,9 +596,7 @@ def audit_export(input_path: str | Path) -> dict[str, Any]:
                                     kcal = None
                                 break
 
-                    workout_buckets[(act_type, src)].add(
-                        day_ord, dur_min, kcal
-                    )
+                    workout_buckets[(act_type, src)].add(day_ord, dur_min, kcal)
 
             # Critical memory release for multi-GB XML files
             elem.clear(keep_tail=False)
@@ -787,8 +788,7 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         "",
         "| Source | Count | Units | Date Span | Active Days | "
         "Dups (<=30s) | Delay p50 (s) | Delay p95 (s) | % <=60s | % >=9000s |",
-        "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | "
-        "---: |",
+        "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for s in bg["sources"]:
         d = s["delay_sec"]
@@ -891,9 +891,10 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         )
         for rec_type, info in sorted(wear.items()):
             for s in info["sources"]:
-                units_str = ", ".join(
-                    f"{k}:{v:,}" for k, v in s["units"].items()
-                ) or "-"
+                units_str = (
+                    ", ".join(f"{k}:{v:,}" for k, v in s["units"].items())
+                    or "-"
+                )
                 d = s["delay_sec"]
                 lines.append(
                     f"| `{rec_type}` | {s['source_name']} | {s['count']:,} | "

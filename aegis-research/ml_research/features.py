@@ -1,0 +1,577 @@
+"""Bi-temporal causal feature engineering across 9 modular ablation groups."""
+
+from __future__ import annotations
+
+import bisect
+import math
+from typing import Any
+
+import numpy as np
+
+from ml_research.config import Phase1Config
+from ml_research.pkpd import compute_pkpd_features_at_cutoffs
+
+FEATURE_GROUPS: tuple[str, ...] = (
+    "cgm_history",
+    "pkpd_iob_cob",
+    "insulin_raw",
+    "meals",
+    "activity_hr",
+    "sleep",
+    "circadian_time",
+    "quality_missingness",
+    "manual_context",
+)
+
+
+def _visible_cgm_slice(
+    cgm_tbl: dict[str, list[Any]], t: int
+) -> tuple[list[int], list[float], list[bool], list[bool]]:
+    """Return CGM points strictly satisfying event_utc <= t & avail <= t."""
+    events = cgm_tbl.get("event_utc", [])
+    avails = cgm_tbl.get("available_utc", [])
+    vals = cgm_tbl.get("glucose_mgdl", [])
+    warmups = cgm_tbl.get("is_post_gap_warmup", [])
+    jumps = cgm_tbl.get("is_anomalous_jump", [])
+
+    hi = bisect.bisect_right(events, t)
+    lo = bisect.bisect_left(events, t - 86400)
+    out_t: list[int] = []
+    out_v: list[float] = []
+    out_w: list[bool] = []
+    out_j: list[bool] = []
+    for j in range(lo, hi):
+        if avails[j] <= t:
+            out_t.append(int(events[j]))
+            out_v.append(float(vals[j]))
+            out_w.append(bool(warmups[j]))
+            out_j.append(bool(jumps[j]))
+    return out_t, out_v, out_w, out_j
+
+
+def _latest_before(
+    times: list[int], vals: list[float], target_t: int, tol_sec: int = 180
+) -> float:
+    pos = bisect.bisect_right(times, target_t)
+    best_val = float("nan")
+    best_dt = tol_sec + 1
+    for cand in (pos - 1, pos):
+        if 0 <= cand < len(times):
+            dt = abs(times[cand] - target_t)
+            if dt < best_dt and times[cand] <= times[-1]:
+                best_dt = dt
+                best_val = vals[cand]
+    return best_val
+
+
+def build_feature_matrix(
+    tables: dict[str, dict[str, list[Any]]],
+    cutoffs_utc: np.ndarray,
+    config: Phase1Config,
+    baseline_basal_u_hr: float = 0.80,
+    isf: float = 50.0,
+    csf: float = 4.0,
+    enabled_groups: tuple[str, ...] | None = None,
+) -> tuple[np.ndarray, list[str], dict[str, list[int]]]:
+    """Build strictly causal bi-temporal feature matrix X at cutoffs_utc."""
+    groups_set = set(enabled_groups or FEATURE_GROUPS)
+    n = len(cutoffs_utc)
+
+    cgm_tbl = tables["cgm"]
+    ins_tbl = tables["insulin"]
+    meals_tbl = tables["meals"]
+    manual_tbl = tables["manual_context"]
+    wear_tbl = tables["wearables"]
+    work_tbl = tables["workouts"]
+
+    # Pre-compute PK/PD state & forward delta projections
+    pkpd = compute_pkpd_features_at_cutoffs(
+        cutoffs_utc,
+        ins_tbl,
+        meals_tbl,
+        config,
+        baseline_basal_u_hr=baseline_basal_u_hr,
+        isf=isf,
+        csf=csf,
+        horizons_min=(5, 15, 30, 60),
+    )
+
+    # Pre-index CGM timestamps for fast lookup
+    cgm_events = cgm_tbl.get("event_utc", [])
+    cgm_avails = cgm_tbl.get("available_utc", [])
+    cgm_vals = cgm_tbl.get("glucose_mgdl", [])
+    cgm_lh = cgm_tbl.get("local_hour", [])
+    cgm_dow = cgm_tbl.get("day_of_week", [])
+    cgm_tz = cgm_tbl.get("is_tz_shift", [])
+    cgm_warm = cgm_tbl.get("is_post_gap_warmup", [])
+    cgm_jump = cgm_tbl.get("is_anomalous_jump", [])
+
+    # Pre-index wearables by type
+    wear_by_type: dict[
+        str, tuple[list[int], list[int], list[int], list[float], list[str]]
+    ] = {}
+    for rt, st, en, av, val, cat in zip(
+        wear_tbl.get("record_type", []),
+        wear_tbl.get("start_utc", []),
+        wear_tbl.get("end_utc", []),
+        wear_tbl.get("available_utc", []),
+        wear_tbl.get("value", []),
+        wear_tbl.get("category", []),
+    ):
+        bucket = wear_by_type.setdefault(rt, ([], [], [], [], []))
+        bucket[0].append(int(st))
+        bucket[1].append(int(en))
+        bucket[2].append(int(av))
+        bucket[3].append(float(val))
+        bucket[4].append(str(cat))
+
+    ins_starts = ins_tbl.get("start_utc", [])
+    ins_ends = ins_tbl.get("end_utc", [])
+    ins_avails = ins_tbl.get("available_utc", [])
+    ins_units = ins_tbl.get("units", [])
+    ins_reasons = ins_tbl.get("delivery_reason", [])
+
+    meal_ev = meals_tbl.get("event_utc", [])
+    meal_av = meals_tbl.get("available_utc", [])
+    meal_nt = meals_tbl.get("nutrient_type", [])
+    meal_gr = meals_tbl.get("grams", [])
+
+    man_ev = manual_tbl.get("event_utc", [])
+    man_av = manual_tbl.get("available_utc", [])
+    man_tag = manual_tbl.get("tag", [])
+    man_val = manual_tbl.get("value", [])
+
+    wk_st = work_tbl.get("start_utc", [])
+    wk_en = work_tbl.get("end_utc", [])
+    wk_av = work_tbl.get("available_utc", [])
+    wk_kcal = work_tbl.get("total_kcal", [])
+
+    cols: dict[str, np.ndarray] = {}
+    col_groups: dict[str, str] = {}
+
+    def _reg(name: str, group: str, fill: float = float("nan")) -> np.ndarray:
+        arr = np.full(n, fill, dtype=np.float64)
+        cols[name] = arr
+        col_groups[name] = group
+        return arr
+
+    # 1. cgm_history
+    bg_now = _reg("bg_now", "cgm_history")
+    cgm_age_sec = _reg("cgm_age_sec", "cgm_history")
+    bg_delta_5m = _reg("bg_delta_5m", "cgm_history")
+    bg_delta_15m = _reg("bg_delta_15m", "cgm_history")
+    bg_roc_5m = _reg("bg_roc_5m", "cgm_history")
+    bg_roc_15m = _reg("bg_roc_15m", "cgm_history")
+    bg_accel_15m = _reg("bg_accel_15m", "cgm_history")
+    bg_mean_30m = _reg("bg_mean_30m", "cgm_history")
+    bg_std_30m = _reg("bg_std_30m", "cgm_history")
+    bg_min_60m = _reg("bg_min_60m", "cgm_history")
+    bg_max_60m = _reg("bg_max_60m", "cgm_history")
+    bg_mean_3h = _reg("bg_mean_3h", "cgm_history")
+    bg_std_3h = _reg("bg_std_3h", "cgm_history")
+    bg_mean_24h = _reg("bg_mean_24h", "cgm_history")
+    bg_std_24h = _reg("bg_std_24h", "cgm_history")
+
+    # 2. pkpd_iob_cob
+    for k in (
+        "iob_u",
+        "insulin_activity_u_min",
+        "cob_g",
+        "carb_activity_g_min",
+        "est_bgi_5m",
+        "est_bgi_15m",
+        "est_bgi_30m",
+        "est_bgi_60m",
+        "est_pkpd_delta_15m",
+        "est_pkpd_delta_30m",
+        "est_pkpd_delta_60m",
+    ):
+        cols[k] = pkpd[k]
+        col_groups[k] = "pkpd_iob_cob"
+
+    # 3. insulin_raw
+    basal_u_30m = _reg("basal_u_30m", "insulin_raw")
+    basal_u_2h = _reg("basal_u_2h", "insulin_raw")
+    basal_u_6h = _reg("basal_u_6h", "insulin_raw")
+    bolus_u_30m = _reg("bolus_u_30m", "insulin_raw")
+    bolus_u_2h = _reg("bolus_u_2h", "insulin_raw")
+    bolus_u_6h = _reg("bolus_u_6h", "insulin_raw")
+    mins_since_bolus = _reg("mins_since_last_bolus", "insulin_raw")
+
+    # 4. meals
+    carbs_1h = _reg("carbs_g_1h", "meals", 0.0)
+    carbs_3h = _reg("carbs_g_3h", "meals", 0.0)
+    carbs_6h = _reg("carbs_g_6h", "meals", 0.0)
+    fat_3h = _reg("fat_g_3h", "meals", 0.0)
+    protein_3h = _reg("protein_g_3h", "meals", 0.0)
+    mins_since_carb = _reg("mins_since_last_carb", "meals", 999.0)
+
+    # 5. activity_hr
+    hr_latest = _reg("hr_latest", "activity_hr")
+    hr_mean_30m = _reg("hr_mean_30m", "activity_hr")
+    hr_mean_2h = _reg("hr_mean_2h", "activity_hr")
+    kcal_30m = _reg("active_kcal_30m", "activity_hr")
+    kcal_2h = _reg("active_kcal_2h", "activity_hr")
+    steps_1h = _reg("steps_1h", "activity_hr")
+    steps_3h = _reg("steps_3h", "activity_hr")
+    wk_active = _reg("workout_active_flag", "activity_hr", 0.0)
+    wk_elapsed = _reg("workout_elapsed_min", "activity_hr", 0.0)
+    wk_kcal_now = _reg("workout_kcal_so_far", "activity_hr", 0.0)
+    mins_since_wk = _reg("mins_since_last_workout_end", "activity_hr", 9999.0)
+    hrv_latest = _reg("hrv_latest_ms", "activity_hr")
+    rhr_latest = _reg("rhr_latest_bpm", "activity_hr")
+
+    # 6. sleep
+    sleep_24h = _reg("sleep_mins_last_24h", "sleep")
+    hrs_since_sleep = _reg("hours_since_sleep_end", "sleep")
+
+    # 7. circadian_time
+    lh_sin = _reg("local_hour_sin", "circadian_time")
+    lh_cos = _reg("local_hour_cos", "circadian_time")
+    dow_sin = _reg("dow_sin", "circadian_time")
+    dow_cos = _reg("dow_cos", "circadian_time")
+    is_overnight = _reg("is_overnight_00_06", "circadian_time", 0.0)
+    is_tz_24h = _reg("is_tz_shift_recent_24h", "circadian_time", 0.0)
+
+    # 8. quality_missingness
+    cgm_cnt_1h = _reg("cgm_count_1h", "quality_missingness", 0.0)
+    cgm_cnt_6h = _reg("cgm_count_6h", "quality_missingness", 0.0)
+    is_warmup = _reg("is_post_gap_warmup", "quality_missingness", 0.0)
+    is_jump = _reg("is_anomalous_jump", "quality_missingness", 0.0)
+    cols["insulin_coverage_code"] = pkpd["insulin_coverage_code"]
+    col_groups["insulin_coverage_code"] = "quality_missingness"
+    watch_worn = _reg("watch_worn_flag", "quality_missingness", 0.0)
+    sleep_avail = _reg("sleep_available_flag", "quality_missingness", 0.0)
+
+    # 9. manual_context
+    man_fat = _reg("manual_high_fat_meal_3h", "manual_context")
+    man_alc = _reg("manual_alcohol_6h", "manual_context")
+    man_ill = _reg("manual_illness_24h", "manual_context")
+    man_unk = _reg("manual_unknown_flag", "manual_context", 1.0)
+
+    hr_data = wear_by_type.get("HKQuantityTypeIdentifierHeartRate")
+    ae_data = wear_by_type.get("HKQuantityTypeIdentifierActiveEnergyBurned")
+    st_data = wear_by_type.get("HKQuantityTypeIdentifierStepCount")
+    hrv_data = wear_by_type.get(
+        "HKQuantityTypeIdentifierHeartRateVariabilitySDNN"
+    )
+    rhr_data = wear_by_type.get("HKQuantityTypeIdentifierRestingHeartRate")
+    sl_data = wear_by_type.get("HKCategoryTypeIdentifierSleepAnalysis")
+
+    for i in range(n):
+        t = int(cutoffs_utc[i])
+
+        # --- CGM History & Quality ---
+        hi_c = bisect.bisect_right(cgm_events, t)
+        lo_c = bisect.bisect_left(cgm_events, t - 86400)
+        vis_t: list[int] = []
+        vis_v: list[float] = []
+        latest_idx = -1
+        tz_recent = False
+        for j in range(lo_c, hi_c):
+            if cgm_avails[j] <= t:
+                vis_t.append(int(cgm_events[j]))
+                vis_v.append(float(cgm_vals[j]))
+                latest_idx = j
+                if cgm_tz[j]:
+                    tz_recent = True
+
+        if vis_t:
+            last_t = vis_t[-1]
+            last_v = vis_v[-1]
+            bg_now[i] = last_v
+            cgm_age_sec[i] = float(t - last_t)
+            is_warmup[i] = 1.0 if cgm_warm[latest_idx] else 0.0
+            is_jump[i] = 1.0 if cgm_jump[latest_idx] else 0.0
+
+            v_5 = _latest_before(vis_t, vis_v, t - 300, tol_sec=180)
+            v_15 = _latest_before(vis_t, vis_v, t - 900, tol_sec=240)
+            v_30 = _latest_before(vis_t, vis_v, t - 1800, tol_sec=300)
+            if not math.isnan(v_5):
+                bg_delta_5m[i] = last_v - v_5
+                bg_roc_5m[i] = (last_v - v_5) / 5.0
+            if not math.isnan(v_15):
+                bg_delta_15m[i] = last_v - v_15
+                bg_roc_15m[i] = (last_v - v_15) / 15.0
+                if not math.isnan(v_30):
+                    bg_accel_15m[i] = (last_v - v_15) - (v_15 - v_30)
+
+            p_30 = bisect.bisect_left(vis_t, t - 1800)
+            p_60 = bisect.bisect_left(vis_t, t - 3600)
+            p_3h = bisect.bisect_left(vis_t, t - 10800)
+            p_6h = bisect.bisect_left(vis_t, t - 21600)
+
+            cgm_cnt_1h[i] = float(len(vis_t) - p_60)
+            cgm_cnt_6h[i] = float(len(vis_t) - p_6h)
+
+            if len(vis_v) - p_30 >= 1:
+                arr30 = np.asarray(vis_v[p_30:], dtype=np.float64)
+                bg_mean_30m[i] = float(np.mean(arr30))
+                bg_std_30m[i] = float(np.std(arr30))
+            if len(vis_v) - p_60 >= 1:
+                arr60 = np.asarray(vis_v[p_60:], dtype=np.float64)
+                bg_min_60m[i] = float(np.min(arr60))
+                bg_max_60m[i] = float(np.max(arr60))
+            if len(vis_v) - p_3h >= 1:
+                arr3h = np.asarray(vis_v[p_3h:], dtype=np.float64)
+                bg_mean_3h[i] = float(np.mean(arr3h))
+                bg_std_3h[i] = float(np.std(arr3h))
+            arr24 = np.asarray(vis_v, dtype=np.float64)
+            bg_mean_24h[i] = float(np.mean(arr24))
+            bg_std_24h[i] = float(np.std(arr24))
+
+            lh = float(cgm_lh[latest_idx]) + (t - last_t) / 3600.0
+            lh_mod = lh % 24.0
+            dow_val = int(cgm_dow[latest_idx])
+            lh_sin[i] = math.sin(2.0 * math.pi * lh_mod / 24.0)
+            lh_cos[i] = math.cos(2.0 * math.pi * lh_mod / 24.0)
+            dow_sin[i] = math.sin(2.0 * math.pi * dow_val / 7.0)
+            dow_cos[i] = math.cos(2.0 * math.pi * dow_val / 7.0)
+            is_overnight[i] = 1.0 if 0.0 <= lh_mod < 6.0 else 0.0
+            is_tz_24h[i] = 1.0 if tz_recent else 0.0
+
+        # --- Raw Insulin (only when insulin_coverage_code > 0) ---
+        if pkpd["insulin_coverage_code"][i] > 0.0:
+            hi_i = bisect.bisect_right(ins_starts, t)
+            lo_i = bisect.bisect_left(ins_starts, t - 21600 - 1800)
+            b_30 = b_2h = b_6h = 0.0
+            bo_30 = bo_2h = bo_6h = 0.0
+            last_bolus_t: int | None = None
+            for j in range(lo_i, hi_i):
+                if ins_avails[j] > t:
+                    continue
+                st = ins_starts[j]
+                en = ins_ends[j]
+                u = float(ins_units[j])
+                if ins_reasons[j] == "basal" and en > st:
+                    eff_en = min(en, t)
+                    if eff_en <= t - 21600:
+                        continue
+                    rate_per_s = u / (en - st)
+                    for win_s, acc_name in (
+                        (1800, "b_30"),
+                        (7200, "b_2h"),
+                        (21600, "b_6h"),
+                    ):
+                        ov = max(0, eff_en - max(st, t - win_s))
+                        if ov > 0:
+                            if acc_name == "b_30":
+                                b_30 += rate_per_s * ov
+                            elif acc_name == "b_2h":
+                                b_2h += rate_per_s * ov
+                            else:
+                                b_6h += rate_per_s * ov
+                elif ins_reasons[j] == "bolus":
+                    if st >= t - 21600:
+                        bo_6h += u
+                    if st >= t - 7200:
+                        bo_2h += u
+                    if st >= t - 1800:
+                        bo_30 += u
+                    if last_bolus_t is None or st > last_bolus_t:
+                        last_bolus_t = st
+            basal_u_30m[i] = b_30
+            basal_u_2h[i] = b_2h
+            basal_u_6h[i] = b_6h
+            bolus_u_30m[i] = bo_30
+            bolus_u_2h[i] = bo_2h
+            bolus_u_6h[i] = bo_6h
+            mins_since_bolus[i] = (
+                (t - last_bolus_t) / 60.0 if last_bolus_t is not None else 999.0
+            )
+
+        # --- Meals ---
+        hi_m = bisect.bisect_right(meal_ev, t)
+        lo_m = bisect.bisect_left(meal_ev, t - 21600)
+        last_c_t: int | None = None
+        for j in range(lo_m, hi_m):
+            if meal_av[j] > t:
+                continue
+            ev = meal_ev[j]
+            nt = meal_nt[j]
+            gr = float(meal_gr[j])
+            if nt == "carbs_g":
+                if ev >= t - 3600:
+                    carbs_1h[i] += gr
+                if ev >= t - 10800:
+                    carbs_3h[i] += gr
+                carbs_6h[i] += gr
+                if gr > 0 and (last_c_t is None or ev > last_c_t):
+                    last_c_t = ev
+            elif nt == "fat_g" and ev >= t - 10800:
+                fat_3h[i] += gr
+            elif nt == "protein_g" and ev >= t - 10800:
+                protein_3h[i] += gr
+        if last_c_t is not None:
+            mins_since_carb[i] = (t - last_c_t) / 60.0
+
+        # --- Activity / HR / Workouts ---
+        if hr_data is not None:
+            hr_st, _, hr_av, hr_v, _ = hr_data
+            hi_h = bisect.bisect_right(hr_st, t)
+            lo_h = bisect.bisect_left(hr_st, t - 7200)
+            vals_30: list[float] = []
+            vals_2h: list[float] = []
+            last_hr = float("nan")
+            for j in range(lo_h, hi_h):
+                if hr_av[j] <= t:
+                    v = hr_v[j]
+                    last_hr = v
+                    vals_2h.append(v)
+                    if hr_st[j] >= t - 1800:
+                        vals_30.append(v)
+            if vals_2h:
+                hr_latest[i] = last_hr
+                hr_mean_2h[i] = float(np.mean(vals_2h))
+                watch_worn[i] = 1.0
+            if vals_30:
+                hr_mean_30m[i] = float(np.mean(vals_30))
+
+        if ae_data is not None:
+            ae_st, ae_en, ae_av, ae_v, _ = ae_data
+            hi_a = bisect.bisect_right(ae_st, t)
+            lo_a = bisect.bisect_left(ae_st, t - 7200 - 1800)
+            sum_30 = 0.0
+            sum_2h = 0.0
+            seen_ae = False
+            for j in range(lo_a, hi_a):
+                if ae_av[j] > t or ae_st[j] >= t:
+                    continue
+                eff_en = min(ae_en[j], t)
+                dur = max(1, ae_en[j] - ae_st[j])
+                ov2h = max(0, eff_en - max(ae_st[j], t - 7200))
+                ov30 = max(0, eff_en - max(ae_st[j], t - 1800))
+                if ov2h > 0:
+                    seen_ae = True
+                    sum_2h += ae_v[j] * (ov2h / dur)
+                if ov30 > 0:
+                    sum_30 += ae_v[j] * (ov30 / dur)
+            if seen_ae:
+                kcal_30m[i] = sum_30
+                kcal_2h[i] = sum_2h
+                watch_worn[i] = 1.0
+
+        if st_data is not None:
+            st_st, st_en, st_av, st_v, _ = st_data
+            hi_s = bisect.bisect_right(st_st, t)
+            lo_s = bisect.bisect_left(st_st, t - 10800 - 1800)
+            s1h = 0.0
+            s3h = 0.0
+            seen_st = False
+            for j in range(lo_s, hi_s):
+                if st_av[j] > t or st_st[j] >= t:
+                    continue
+                eff_en = min(st_en[j], t)
+                dur = max(1, st_en[j] - st_st[j])
+                ov3h = max(0, eff_en - max(st_st[j], t - 10800))
+                ov1h = max(0, eff_en - max(st_st[j], t - 3600))
+                if ov3h > 0:
+                    seen_st = True
+                    s3h += st_v[j] * (ov3h / dur)
+                if ov1h > 0:
+                    s1h += st_v[j] * (ov1h / dur)
+            if seen_st:
+                steps_1h[i] = s1h
+                steps_3h[i] = s3h
+
+        if hrv_data is not None:
+            hv_st, _, hv_av, hv_v, _ = hrv_data
+            hi_hv = bisect.bisect_right(hv_st, t)
+            for j in range(hi_hv - 1, max(-1, hi_hv - 40), -1):
+                if hv_av[j] <= t:
+                    hrv_latest[i] = hv_v[j]
+                    break
+
+        if rhr_data is not None:
+            rh_st, _, rh_av, rh_v, _ = rhr_data
+            hi_rh = bisect.bisect_right(rh_st, t)
+            for j in range(hi_rh - 1, max(-1, hi_rh - 20), -1):
+                if rh_av[j] <= t:
+                    rhr_latest[i] = rh_v[j]
+                    break
+
+        # Workouts with strict interval truncation at t
+        hi_w = bisect.bisect_right(wk_st, t)
+        lo_w = bisect.bisect_left(wk_st, t - 7 * 86400)
+        last_wk_end: int | None = None
+        for j in range(lo_w, hi_w):
+            if wk_av[j] > t or wk_st[j] >= t:
+                continue
+            st = wk_st[j]
+            en = wk_en[j]
+            if en > t:
+                wk_active[i] = 1.0
+                wk_elapsed[i] = (t - st) / 60.0
+                if not math.isnan(wk_kcal[j]) and en > st:
+                    wk_kcal_now[i] = wk_kcal[j] * ((t - st) / (en - st))
+            else:
+                if last_wk_end is None or en > last_wk_end:
+                    last_wk_end = en
+        if wk_active[i] == 1.0:
+            mins_since_wk[i] = 0.0
+        elif last_wk_end is not None:
+            mins_since_wk[i] = (t - last_wk_end) / 60.0
+
+        # --- Sleep ---
+        if sl_data is not None:
+            sl_st, sl_en, sl_av, _, sl_cat = sl_data
+            hi_sl = bisect.bisect_right(sl_st, t)
+            lo_sl = bisect.bisect_left(sl_st, t - 2 * 86400)
+            sl_mins = 0.0
+            last_sl_end: int | None = None
+            has_sl = False
+            for j in range(lo_sl, hi_sl):
+                if sl_av[j] > t or sl_st[j] >= t:
+                    continue
+                if "Asleep" not in sl_cat[j]:
+                    continue
+                eff_en = min(sl_en[j], t)
+                ov = max(0, eff_en - max(sl_st[j], t - 86400))
+                if ov > 0:
+                    has_sl = True
+                    sl_mins += ov / 60.0
+                if last_sl_end is None or eff_en > last_sl_end:
+                    last_sl_end = eff_en
+            if has_sl:
+                sleep_avail[i] = 1.0
+                sleep_24h[i] = sl_mins
+                if last_sl_end is not None:
+                    hrs_since_sleep[i] = (t - last_sl_end) / 3600.0
+
+        # --- Manual Context ---
+        hi_mc = bisect.bisect_right(man_ev, t)
+        lo_mc = bisect.bisect_left(man_ev, t - 86400)
+        seen_mc = False
+        for j in range(lo_mc, hi_mc):
+            if man_av[j] > t:
+                continue
+            seen_mc = True
+            tag = man_tag[j]
+            val = float(man_val[j])
+            ev = man_ev[j]
+            if tag == "high_fat_meal" and ev >= t - 10800:
+                man_fat[i] = val
+            elif tag == "alcohol" and ev >= t - 21600:
+                man_alc[i] = val
+            elif tag == "illness" and ev >= t - 86400:
+                man_ill[i] = val
+        if seen_mc:
+            man_unk[i] = 0.0
+
+    # Assemble enabled feature columns in deterministic order
+    feature_names: list[str] = []
+    group_map: dict[str, list[int]] = {}
+    arrays: list[np.ndarray] = []
+
+    for name, arr in cols.items():
+        grp = col_groups[name]
+        if grp in groups_set:
+            col_idx = len(feature_names)
+            feature_names.append(name)
+            group_map.setdefault(grp, []).append(col_idx)
+            arrays.append(arr)
+
+    if not arrays:
+        return np.empty((n, 0), dtype=np.float64), [], {}
+    x_mat = np.column_stack(arrays)
+    return x_mat, feature_names, group_map
