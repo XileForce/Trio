@@ -292,3 +292,49 @@ class CalibratedGBDTClassifier:
         if self._cal_lr is not None:
             return self._cal_lr.predict_proba(raw.reshape(-1, 1))[:, 1]
         return raw
+
+
+class SimpleLogisticBaseline:
+    """Two-feature logistic baseline using only [bg_now, bg_roc_15m]."""
+
+    name = "SimpleLogistic_BG_Slope"
+
+    def __init__(self, bg_idx: int, roc15_idx: int) -> None:
+        self.bg_idx = bg_idx
+        self.roc15_idx = roc15_idx
+        self.imputer = SimpleImputer(strategy="median")
+        self.scaler = StandardScaler()
+        self.clf = LogisticRegression(random_state=42)
+        self._cal_lr: LogisticRegression | None = None
+
+    def _slice(self, x: np.ndarray) -> np.ndarray:
+        return x[:, [self.bg_idx, self.roc15_idx]]
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> SimpleLogisticBaseline:
+        """Fit logistic regression on [bg_now, bg_roc_15m]."""
+        xs = self.scaler.fit_transform(
+            self.imputer.fit_transform(self._slice(x))
+        )
+        self.clf.fit(xs, y.astype(int))
+        return self
+
+    def calibrate(
+        self, x_cal: np.ndarray, y_cal: np.ndarray
+    ) -> SimpleLogisticBaseline:
+        """Fit Platt calibrator strictly on calibration partition."""
+        xs = self.scaler.transform(self.imputer.transform(self._slice(x_cal)))
+        raw = self.clf.predict_proba(xs)[:, 1]
+        y_int = y_cal.astype(int)
+        if len(np.unique(y_int)) >= 2:
+            lr = LogisticRegression(random_state=42)
+            lr.fit(raw.reshape(-1, 1), y_int)
+            self._cal_lr = lr
+        return self
+
+    def predict_proba(self, x: np.ndarray) -> np.ndarray:
+        """Return calibrated positive-class probabilities."""
+        xs = self.scaler.transform(self.imputer.transform(self._slice(x)))
+        raw = self.clf.predict_proba(xs)[:, 1]
+        if self._cal_lr is not None:
+            return self._cal_lr.predict_proba(raw.reshape(-1, 1))[:, 1]
+        return raw

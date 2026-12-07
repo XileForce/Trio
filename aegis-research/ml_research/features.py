@@ -220,6 +220,7 @@ def build_feature_matrix(
     mins_since_wk = _reg("mins_since_last_workout_end", "activity_hr", 9999.0)
     hrv_latest = _reg("hrv_latest_ms", "activity_hr")
     rhr_latest = _reg("rhr_latest_bpm", "activity_hr")
+    ex_mins_30m = _reg("exercise_mins_30m", "activity_hr")
 
     # 6. sleep
     sleep_24h = _reg("sleep_mins_last_24h", "sleep")
@@ -256,6 +257,7 @@ def build_feature_matrix(
         "HKQuantityTypeIdentifierHeartRateVariabilitySDNN"
     )
     rhr_data = wear_by_type.get("HKQuantityTypeIdentifierRestingHeartRate")
+    ex_data = wear_by_type.get("HKQuantityTypeIdentifierAppleExerciseTime")
     sl_data = wear_by_type.get("HKCategoryTypeIdentifierSleepAnalysis")
 
     for i in range(n):
@@ -473,6 +475,25 @@ def build_feature_matrix(
             if seen_st:
                 steps_1h[i] = s1h
                 steps_3h[i] = s3h
+
+        if ex_data is not None:
+            ex_st, ex_en, ex_av, ex_v, _ = ex_data
+            hi_ex = bisect.bisect_right(ex_st, t)
+            lo_ex = bisect.bisect_left(ex_st, t - 3600)
+            ex_30 = 0.0
+            seen_ex = False
+            for j in range(lo_ex, hi_ex):
+                if ex_av[j] > t or ex_st[j] >= t:
+                    continue
+                eff_en = min(ex_en[j], t)
+                dur = max(1, ex_en[j] - ex_st[j])
+                ov30 = max(0, eff_en - max(ex_st[j], t - 1800))
+                if ov30 > 0:
+                    seen_ex = True
+                    ex_30 += ex_v[j] * (ov30 / dur)
+            if seen_ex:
+                ex_mins_30m[i] = ex_30
+                watch_worn[i] = 1.0
 
         if hrv_data is not None:
             hv_st, _, hv_av, hv_v, _ = hrv_data

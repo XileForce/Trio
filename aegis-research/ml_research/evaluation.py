@@ -117,10 +117,10 @@ def paired_skill_bootstrap(
     pred_base: np.ndarray,
     common_mask: np.ndarray,
     block_size: int = 72,
-    n_boot: int = 400,
+    n_boot: int = 1000,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Paired MAE skill score (1 - MAE_m/MAE_b) with block-bootstrap 95% CI."""
+    """Paired MAE skill score (1 - MAE_m/MAE_b) with Circular Block CI."""
     valid = (
         common_mask
         & (~np.isnan(y_true))
@@ -140,14 +140,14 @@ def paired_skill_bootstrap(
 
     skill = 1.0 - (mae_m / mae_b)
     rng = np.random.default_rng(seed)
-    b_size = min(block_size, max(1, n // 4))
+    b_size = min(block_size, max(6, n // 6))
     n_blocks = max(1, math.ceil(n / b_size))
-    max_start = max(1, n - b_size + 1)
+    offsets = np.arange(b_size)
 
     skills: list[float] = []
     for _ in range(n_boot):
-        starts = rng.integers(0, max_start, size=n_blocks)
-        idx = np.concatenate([np.arange(s, s + b_size) for s in starts])[:n]
+        starts = rng.integers(0, n, size=n_blocks)
+        idx = (starts[:, None] + offsets[None, :]).ravel()[:n] % n
         bm = float(np.mean(ae_m[idx]))
         bb = float(np.mean(ae_b[idx]))
         if bb > 1e-9:
@@ -280,6 +280,164 @@ def evaluate_hypo_episodes(
     }
 
 
+def evaluate_pre_onset_hypo_episodes(
+    cutoffs_utc: np.ndarray,
+    bg_now: np.ndarray,
+    y_lookahead: np.ndarray,
+    probs: np.ndarray,
+    horizon_min: int,
+    threshold: float = 0.20,
+    bg_threshold: float = 70.0,
+) -> dict[str, Any]:
+    """Evaluate pre-onset hypo detection excluding cutoffs already <70."""
+    valid_ep = (~np.isnan(bg_now)) & (cutoffs_utc > 0)
+    if int(np.sum(valid_ep)) < 30:
+        return {"n_episodes": 0, "status": "INSUFFICIENT_DATA"}
+
+    t_all = cutoffs_utc[valid_ep]
+    bg_all = bg_now[valid_ep]
+    true_eps = _cluster_episodes(t_all, (bg_all < bg_threshold).astype(int))
+    n_ep = len(true_eps)
+
+    pre_mask = (
+        (~np.isnan(bg_now))
+        & (bg_now >= bg_threshold)
+        & (~np.isnan(y_lookahead))
+        & (~np.isnan(probs))
+    )
+    if int(np.sum(pre_mask)) < 30:
+        return {"n_episodes": n_ep, "status": "INSUFFICIENT_DATA"}
+
+    t_pre = cutoffs_utc[pre_mask]
+    y_pre = y_lookahead[pre_mask].astype(int)
+    p_pre = probs[pre_mask]
+
+    n_pos = int(np.sum(y_pre))
+    auroc = (
+        round(float(roc_auc_score(y_pre, p_pre)), 4)
+        if 0 < n_pos < len(y_pre)
+        else float("nan")
+    )
+    auprc = (
+        round(float(average_precision_score(y_pre, p_pre)), 4)
+        if n_pos > 0
+        else float("nan")
+    )
+
+    alarms = (p_pre >= threshold).astype(int)
+    alarm_eps = _cluster_episodes(t_pre, alarms)
+    span_days = max(1.0 / 24.0, (int(t_pre[-1]) - int(t_pre[0])) / 86400.0)
+    h_sec = horizon_min * 60
+
+    detected = 0
+    detected_15m = 0
+    lead_times_min: list[float] = []
+    missed_nadirs: list[float] = []
+
+    for ep_st, ep_en in true_eps:
+        hit_times = [
+            int(t_pre[k])
+            for k in range(len(t_pre))
+            if alarms[k] == 1 and (ep_st - h_sec) <= t_pre[k] < ep_st
+        ]
+        if hit_times:
+            detected += 1
+            lead = (ep_st - hit_times[0]) / 60.0
+            lead_times_min.append(lead)
+            if lead >= 15.0:
+                detected_15m += 1
+        else:
+            win = (t_all >= ep_st) & (t_all <= ep_en)
+            if np.any(win):
+                missed_nadirs.append(float(np.min(bg_all[win])))
+
+    fp_events = 0
+    for al_st, al_en in alarm_eps:
+        matched = any(
+            not (al_en < ep_st - h_sec or al_st >= ep_st)
+            for ep_st, _ in true_eps
+        )
+        if not matched:
+            fp_events += 1
+
+    sens = round(detected / n_ep, 3) if n_ep > 0 else float("nan")
+    sens_15m = round(detected_15m / n_ep, 3) if n_ep > 0 else float("nan")
+    prec = (
+        round(detected / (detected + fp_events), 3)
+        if (detected + fp_events) > 0
+        else float("nan")
+    )
+    status = "INSUFFICIENT_DATA" if n_ep < 5 else "OK"
+
+    return {
+        "status": status,
+        "threshold": round(threshold, 4),
+        "n_episodes": n_ep,
+        "event_sensitivity": sens,
+        "pre_onset_15m_sens": sens_15m,
+        "event_precision": prec,
+        "auroc": auroc,
+        "auprc": auprc,
+        "fp_events_per_day": round(fp_events / span_days, 2),
+        "median_lead_time_min": (
+            round(float(np.median(lead_times_min)), 1)
+            if lead_times_min
+            else float("nan")
+        ),
+        "missed_nadir_median_mgdl": (
+            round(float(np.median(missed_nadirs)), 1)
+            if missed_nadirs
+            else float("nan")
+        ),
+    }
+
+
+def tune_pre_onset_threshold(
+    cutoffs_cal: np.ndarray,
+    bg_cal: np.ndarray,
+    y_cal: np.ndarray,
+    probs_cal: np.ndarray,
+    horizon_min: int,
+    max_fp_per_day: float = 0.5,
+    bg_threshold: float = 70.0,
+) -> float:
+    """Tune pre-onset alarm threshold strictly on calibration partition."""
+    best_thr = 0.30
+    best_score = (-1.0, -1.0, -1.0)
+    pre_p = probs_cal[~np.isnan(probs_cal) & (bg_cal >= bg_threshold)]
+    if len(pre_p) == 0:
+        return best_thr
+    cands = sorted(
+        set(
+            [0.05, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50]
+            + [float(np.quantile(pre_p, q)) for q in (0.90, 0.95, 0.98, 0.99)]
+        )
+    )
+    for thr in cands:
+        res = evaluate_pre_onset_hypo_episodes(
+            cutoffs_cal,
+            bg_cal,
+            y_cal,
+            probs_cal,
+            horizon_min=horizon_min,
+            threshold=thr,
+            bg_threshold=bg_threshold,
+        )
+        fp = res.get("fp_events_per_day", 999.0)
+        s15 = res.get("pre_onset_15m_sens", 0.0)
+        s_any = res.get("event_sensitivity", 0.0)
+        if math.isnan(s15):
+            s15 = 0.0
+        if math.isnan(s_any):
+            s_any = 0.0
+        if fp <= max_fp_per_day:
+            score = (s15, s_any, -fp)
+            if score > best_score:
+                best_score = score
+                best_thr = float(thr)
+    return best_thr
+
+
 def context_stratified_breakdown(
     x: np.ndarray,
     feature_names: list[str],
@@ -298,18 +456,34 @@ def context_stratified_breakdown(
         return np.full(n, default)
 
     wk_act = _col("workout_active_flag") > 0.5
+    ex_30 = _col("exercise_mins_30m")
+    kcal_30 = _col("active_kcal_30m")
+    hr_30 = _col("hr_mean_30m")
+    active_exertion = (
+        (ex_30 >= 5.0)
+        | (kcal_30 >= 100.0)
+        | ((hr_30 >= 105.0) & (kcal_30 >= 50.0))
+    )
     mins_wk = _col("mins_since_last_workout_end", 9999.0)
-    post_wk = (~wk_act) & (mins_wk <= 180.0)
+    post_wk = (~wk_act) & (~active_exertion) & (mins_wk <= 180.0)
     overnight = _col("is_overnight_00_06") > 0.5
     rapid_roc = np.abs(_col("bg_roc_15m")) >= 2.0
     meal_3h = _col("carbs_g_3h") > 0.0
     alc_6h = _col("manual_alcohol_6h") > 0.5
     warm = _col("is_post_gap_warmup") > 0.5
 
-    ordinary = (~wk_act) & (~post_wk) & (~overnight) & (~meal_3h) & (~warm)
+    ordinary = (
+        (~wk_act)
+        & (~active_exertion)
+        & (~post_wk)
+        & (~overnight)
+        & (~meal_3h)
+        & (~warm)
+    )
 
     strata = {
         "ordinary": ordinary,
+        "active_exertion": active_exertion,
         "active_workout": wk_act,
         "post_workout_recovery_3h": post_wk,
         "overnight_00_06": overnight,

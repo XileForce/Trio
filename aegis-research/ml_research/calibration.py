@@ -39,6 +39,15 @@ class SplitConformalCalibrator:
         return lo - self.q_hat, hi + self.q_hat
 
 
+CORE_OOD_FEATURES: tuple[str, ...] = (
+    "bg_now",
+    "bg_delta_15m",
+    "bg_roc_15m",
+    "bg_std_3h",
+    "iob_u",
+)
+
+
 class AbstentionGate:
     """Mandatory abstention logic with deterministic reason codes."""
 
@@ -52,17 +61,44 @@ class AbstentionGate:
         self.requires_insulin = requires_insulin
         self.max_width_mgdl = max_width_mgdl
         self.train_median: np.ndarray | None = None
-        self.train_std: np.ndarray | None = None
+        self.train_scale: np.ndarray | None = None
+        self.ood_col_indices: list[int] = []
 
-    def fit_ood_reference(self, x_train: np.ndarray) -> AbstentionGate:
-        """Compute train-only feature median/std for OOD z-score checks."""
-        with np.errstate(all="ignore"):
-            med = np.nanmedian(x_train, axis=0)
-            std = np.nanstd(x_train, axis=0)
-        med = np.where(np.isnan(med), 0.0, med)
-        std = np.where((np.isnan(std)) | (std < 1e-6), 1.0, std)
-        self.train_median = med
-        self.train_std = std
+    def fit_ood_reference(
+        self,
+        x_train: np.ndarray,
+        feature_names: list[str] | None = None,
+    ) -> AbstentionGate:
+        """Compute train-only robust median/scale on core physiological cols."""
+        n_rows, n_cols = x_train.shape
+        if feature_names is not None:
+            idx_map = {n: i for i, n in enumerate(feature_names)}
+            cand_cols = [idx_map[c] for c in CORE_OOD_FEATURES if c in idx_map]
+        else:
+            cand_cols = list(range(n_cols))
+
+        kept_cols: list[int] = []
+        meds: list[float] = []
+        scales: list[float] = []
+        for col in cand_cols:
+            vals = x_train[:, col]
+            valid = ~np.isnan(vals)
+            if n_rows == 0 or (np.sum(valid) / n_rows) < 0.5:
+                continue
+            v = vals[valid]
+            med = float(np.median(v))
+            mad = float(np.median(np.abs(v - med)))
+            std = float(np.std(v))
+            scale = max(1.4826 * mad, std)
+            if scale < 1e-6:
+                continue
+            kept_cols.append(col)
+            meds.append(med)
+            scales.append(scale)
+
+        self.ood_col_indices = kept_cols
+        self.train_median = np.asarray(meds, dtype=np.float64)
+        self.train_scale = np.asarray(scales, dtype=np.float64)
         return self
 
     def evaluate(
@@ -87,6 +123,7 @@ class AbstentionGate:
         idx_map = {name: idx for idx, name in enumerate(feature_names)}
         bg = x[:, idx_map["bg_now"]] if "bg_now" in idx_map else None
         age = x[:, idx_map["cgm_age_sec"]] if "cgm_age_sec" in idx_map else None
+        roc = x[:, idx_map["bg_roc_15m"]] if "bg_roc_15m" in idx_map else None
         warm = (
             x[:, idx_map["is_post_gap_warmup"]]
             if "is_post_gap_warmup" in idx_map
@@ -98,10 +135,15 @@ class AbstentionGate:
             else None
         )
 
-        # Compute OOD z-score on non-NaN core features if fitted
+        # Compute OOD z-score strictly on core physiological features
         ood_mask = np.zeros(n, dtype=bool)
-        if self.train_median is not None and self.train_std is not None:
-            z = np.abs(x - self.train_median) / self.train_std
+        if (
+            self.ood_col_indices
+            and self.train_median is not None
+            and self.train_scale is not None
+        ):
+            sub_x = x[:, self.ood_col_indices]
+            z = np.abs(sub_x - self.train_median) / self.train_scale
             with np.errstate(all="ignore"):
                 max_z = np.nanmax(z, axis=1)
             ood_mask = (~np.isnan(max_z)) & (
@@ -129,9 +171,13 @@ class AbstentionGate:
                 abstained[i] = True
                 reasons[i] = "ABSTAIN_MISSING_REQUIRED_INSULIN"
                 continue
+            roc_ood = (
+                roc is not None and not np.isnan(roc[i]) and abs(roc[i]) > 10.0
+            )
             if (
                 bg[i] < self.config.abstention.ood_bg_min
                 or bg[i] > self.config.abstention.ood_bg_max
+                or roc_ood
                 or ood_mask[i]
             ):
                 abstained[i] = True

@@ -226,3 +226,59 @@ def test_missing_insulin_never_zero_filled_and_pkpd_fit_isolated(
         cfg,
     )
     assert p1 == p2
+
+
+def test_apple_exercise_time_causality_and_truncation(tmp_path: Path) -> None:
+    """ExerciseTime must respect available_utc <= t and truncate at t."""
+    tables, cutoffs, cfg = _make_base_tables(tmp_path)
+    t = int(cutoffs[0])
+
+    # Case A: active 20-min exercise interval [t-600, t+600] -> 10 min elapsed
+    t_a = copy.deepcopy(tables)
+    t_a["wearables"]["record_type"].append(
+        "HKQuantityTypeIdentifierAppleExerciseTime"
+    )
+    t_a["wearables"]["start_utc"].append(t - 600)
+    t_a["wearables"]["end_utc"].append(t + 600)
+    t_a["wearables"]["hk_creation_utc"].append(t - 600)
+    t_a["wearables"]["available_utc"].append(t - 600)
+    t_a["wearables"]["value"].append(20.0)
+    t_a["wearables"]["category"].append("")
+    t_a["wearables"]["source_name"].append("<Owner>'s Apple Watch")
+    order = sorted(
+        range(len(t_a["wearables"]["start_utc"])),
+        key=lambda k: (
+            t_a["wearables"]["start_utc"][k],
+            t_a["wearables"]["record_type"][k],
+        ),
+    )
+    for col in t_a["wearables"]:
+        t_a["wearables"][col] = [t_a["wearables"][col][k] for k in order]
+
+    # Case B: add future/retroactive AppleExerciseTime after t
+    t_b = copy.deepcopy(t_a)
+    t_b["wearables"]["record_type"].append(
+        "HKQuantityTypeIdentifierAppleExerciseTime"
+    )
+    t_b["wearables"]["start_utc"].append(t - 300)
+    t_b["wearables"]["end_utc"].append(t)
+    t_b["wearables"]["hk_creation_utc"].append(t + 30)
+    t_b["wearables"]["available_utc"].append(t + 30)
+    t_b["wearables"]["value"].append(5.0)
+    t_b["wearables"]["category"].append("")
+    t_b["wearables"]["source_name"].append("<Owner>'s Apple Watch")
+    order_b = sorted(
+        range(len(t_b["wearables"]["start_utc"])),
+        key=lambda k: (
+            t_b["wearables"]["start_utc"][k],
+            t_b["wearables"]["record_type"][k],
+        ),
+    )
+    for col in t_b["wearables"]:
+        t_b["wearables"][col] = [t_b["wearables"][col][k] for k in order_b]
+
+    x_a, names, _ = build_feature_matrix(t_a, cutoffs, cfg)
+    x_b, _, _ = build_feature_matrix(t_b, cutoffs, cfg)
+    ex_idx = names.index("exercise_mins_30m")
+    assert x_a[0, ex_idx] == 10.0
+    assert np.array_equal(x_a, x_b, equal_nan=True)
