@@ -167,10 +167,15 @@ class AbstentionGate:
                 abstained[i] = True
                 reasons[i] = "ABSTAIN_POST_GAP_WARMUP"
                 continue
-            if self.requires_insulin and (ins_cov is None or ins_cov[i] <= 0.0):
-                abstained[i] = True
-                reasons[i] = "ABSTAIN_MISSING_REQUIRED_INSULIN"
-                continue
+            if self.requires_insulin:
+                if ins_cov is None or ins_cov[i] <= 0.0:
+                    abstained[i] = True
+                    reasons[i] = "ABSTAIN_MISSING_REQUIRED_INSULIN"
+                    continue
+                if ins_cov[i] < 2.0:
+                    abstained[i] = True
+                    reasons[i] = "ABSTAIN_INCOMPLETE_INSULIN_HISTORY"
+                    continue
             roc_ood = (
                 roc is not None and not np.isnan(roc[i]) and abs(roc[i]) > 10.0
             )

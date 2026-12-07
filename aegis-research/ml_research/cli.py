@@ -1140,7 +1140,21 @@ def main() -> None:
     p_ben = sub.add_parser("benchmark", help="Run dual-cohort ML benchmark")
     p_ben.add_argument("--processed-dir", type=Path, required=True)
     p_ben.add_argument("--models-dir", type=Path, required=True)
-    p_ben.add_argument("--report-md", type=Path, required=True)
+    p_ben.add_argument(
+        "--report-md",
+        type=Path,
+        default=Path("data_local/reports/01_BASELINE_PRIVATE.md"),
+    )
+
+    p_12 = sub.add_parser("phase12", help="Run Phase 1.2 scientific suite")
+    p_12.add_argument("--processed-dir", type=Path, required=True)
+    p_12.add_argument("--models-dir", type=Path, required=True)
+    p_12.add_argument(
+        "--report-md",
+        type=Path,
+        default=Path("data_local/reports/02_PHASE1_2_BENCHMARK_PRIVATE.md"),
+    )
+    p_12.add_argument("--fast", action="store_true")
 
     args = parser.parse_args()
     cfg = load_config()
@@ -1157,6 +1171,20 @@ def main() -> None:
             f"Benchmark complete -> {args.report_md} "
             f"(C1={res['cohort1'].get('status')}, "
             f"C2={res['cohort2'].get('status')})"
+        )
+    elif args.cmd == "phase12":
+        from ml_research.phase12 import run_phase12
+
+        res12 = run_phase12(
+            args.processed_dir,
+            args.models_dir,
+            args.report_md,
+            cfg,
+            run_full_sensitivity=not args.fast,
+        )
+        print(
+            f"Phase 1.2 complete -> {args.report_md} "
+            f"(Decision={res12['final_decision']})"
         )
 
 

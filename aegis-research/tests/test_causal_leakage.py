@@ -160,12 +160,18 @@ def test_retroactively_available_records_excluded_at_cutoff(
     perturbed["manual_context"]["value"].append(1.0)
 
     # Retroactive meal logged 30s after t
-    perturbed["meals"]["event_utc"].append(t - 600)
-    perturbed["meals"]["hk_creation_utc"].append(t + 30)
-    perturbed["meals"]["available_utc"].append(t + 30)
-    perturbed["meals"]["nutrient_type"].append("carbs_g")
-    perturbed["meals"]["grams"].append(70.0)
-    perturbed["meals"]["source_name"].append("Trio")
+    meal_row = {
+        "event_utc": t - 600,
+        "hk_creation_utc": t + 30,
+        "available_utc": t + 30,
+        "nutrient_type": "carbs_g",
+        "grams": 70.0,
+        "source_name": "Trio",
+    }
+    for col in perturbed["meals"]:
+        perturbed["meals"][col].append(
+            meal_row.get(col, perturbed["meals"][col][-1])
+        )
 
     # Sort meals by event_utc
     order = sorted(
@@ -235,16 +241,18 @@ def test_apple_exercise_time_causality_and_truncation(tmp_path: Path) -> None:
 
     # Case A: active 20-min exercise interval [t-600, t+600] -> 10 min elapsed
     t_a = copy.deepcopy(tables)
-    t_a["wearables"]["record_type"].append(
-        "HKQuantityTypeIdentifierAppleExerciseTime"
-    )
-    t_a["wearables"]["start_utc"].append(t - 600)
-    t_a["wearables"]["end_utc"].append(t + 600)
-    t_a["wearables"]["hk_creation_utc"].append(t - 600)
-    t_a["wearables"]["available_utc"].append(t - 600)
-    t_a["wearables"]["value"].append(20.0)
-    t_a["wearables"]["category"].append("")
-    t_a["wearables"]["source_name"].append("<Owner>'s Apple Watch")
+    row_a = {
+        "record_type": "HKQuantityTypeIdentifierAppleExerciseTime",
+        "start_utc": t - 600,
+        "end_utc": t + 600,
+        "hk_creation_utc": t - 600,
+        "available_utc": t - 600,
+        "value": 20.0,
+        "category": "",
+        "source_name": "<Owner>'s Apple Watch",
+    }
+    for col in t_a["wearables"]:
+        t_a["wearables"][col].append(row_a.get(col, t_a["wearables"][col][-1]))
     order = sorted(
         range(len(t_a["wearables"]["start_utc"])),
         key=lambda k: (
@@ -257,16 +265,18 @@ def test_apple_exercise_time_causality_and_truncation(tmp_path: Path) -> None:
 
     # Case B: add future/retroactive AppleExerciseTime after t
     t_b = copy.deepcopy(t_a)
-    t_b["wearables"]["record_type"].append(
-        "HKQuantityTypeIdentifierAppleExerciseTime"
-    )
-    t_b["wearables"]["start_utc"].append(t - 300)
-    t_b["wearables"]["end_utc"].append(t)
-    t_b["wearables"]["hk_creation_utc"].append(t + 30)
-    t_b["wearables"]["available_utc"].append(t + 30)
-    t_b["wearables"]["value"].append(5.0)
-    t_b["wearables"]["category"].append("")
-    t_b["wearables"]["source_name"].append("<Owner>'s Apple Watch")
+    row_b = {
+        "record_type": "HKQuantityTypeIdentifierAppleExerciseTime",
+        "start_utc": t - 300,
+        "end_utc": t,
+        "hk_creation_utc": t + 30,
+        "available_utc": t + 30,
+        "value": 5.0,
+        "category": "",
+        "source_name": "<Owner>'s Apple Watch",
+    }
+    for col in t_b["wearables"]:
+        t_b["wearables"][col].append(row_b.get(col, t_b["wearables"][col][-1]))
     order_b = sorted(
         range(len(t_b["wearables"]["start_utc"])),
         key=lambda k: (

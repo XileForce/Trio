@@ -338,3 +338,113 @@ class SimpleLogisticBaseline:
         if self._cal_lr is not None:
             return self._cal_lr.predict_proba(raw.reshape(-1, 1))[:, 1]
         return raw
+
+
+class RecencyWeightedLightGBM(LightGBMForecaster):
+    """LightGBM forecaster with exponential recency sample weights."""
+
+    def __init__(
+        self,
+        name: str = "LightGBM_Recency",
+        half_life_days: float = 180.0,
+        n_estimators: int = 200,
+    ) -> None:
+        super().__init__(name=name, n_estimators=n_estimators)
+        self.half_life_days = half_life_days
+
+    def fit_weighted(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        cutoffs_utc: np.ndarray,
+    ) -> RecencyWeightedLightGBM:
+        """Fit with exponential decay weights relative to train end."""
+        t_max = float(cutoffs_utc[-1])
+        age_days = np.maximum(0.0, (t_max - cutoffs_utc) / 86400.0)
+        weights = np.exp(-np.log(2.0) * age_days / self.half_life_days)
+        self.m_pt.fit(x, y, sample_weight=weights)
+        self.m_lo.fit(x, y, sample_weight=weights)
+        self.m_hi.fit(x, y, sample_weight=weights)
+        return self
+
+
+class ResidualOverStatisticalModel:
+    """LightGBM residual forecaster stacked over RidgeAR statistical base."""
+
+    name = "LightGBM_Over_RidgeAR"
+
+    def __init__(self, n_estimators: int = 150) -> None:
+        self.base = RidgeARModel()
+        self.resid = LightGBMForecaster(
+            "LightGBM_Over_RidgeAR", n_estimators=n_estimators
+        )
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> ResidualOverStatisticalModel:
+        """Fit RidgeAR on first 70% of train, residual GBDT on full train."""
+        split = max(30, int(0.70 * len(x)))
+        self.base.fit(x[:split], y[:split])
+        pt_b, _, _ = self.base.predict_quantiles(x)
+        self.resid.fit(x, y - pt_b)
+        return self
+
+    def predict_quantiles(
+        self, x: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return (point, q05, q95) predictions."""
+        pt_b, _, _ = self.base.predict_quantiles(x)
+        pt_r, lo_r, hi_r = self.resid.predict_quantiles(x)
+        return pt_b + pt_r, pt_b + lo_r, pt_b + hi_r
+
+
+class StackingEnsembleForecaster:
+    """Convex non-negative linear combination fitted on internal val."""
+
+    name = "Ensemble_Convex"
+
+    def __init__(self, components: list[Any]) -> None:
+        self.components = components
+        self.weights: np.ndarray | None = None
+
+    def fit_weights(
+        self, x_val: np.ndarray, y_val: np.ndarray
+    ) -> StackingEnsembleForecaster:
+        """Solve non-negative least-squares weights on internal val slice."""
+        from scipy.optimize import minimize
+
+        preds = np.column_stack(
+            [m.predict_quantiles(x_val)[0] for m in self.components]
+        )
+        k = preds.shape[1]
+        init_w = np.full(k, 1.0 / k)
+
+        def _loss(w: np.ndarray) -> float:
+            return float(np.mean((preds @ w - y_val) ** 2))
+
+        res = minimize(
+            _loss,
+            init_w,
+            bounds=[(0.0, 1.0)] * k,
+            constraints={"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)},
+        )
+        self.weights = (
+            res.x / np.sum(res.x)
+            if res.success and np.sum(res.x) > 0
+            else init_w
+        )
+        return self
+
+    def predict_quantiles(
+        self, x: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return weighted (point, q05, q95) predictions."""
+        assert self.weights is not None
+        pts, los, his = [], [], []
+        for m in self.components:
+            p, l_q, h_q = m.predict_quantiles(x)
+            pts.append(p)
+            los.append(l_q)
+            his.append(h_q)
+        pt = np.column_stack(pts) @ self.weights
+        lo = np.column_stack(los) @ self.weights
+        hi = np.column_stack(his) @ self.weights
+        return pt, np.minimum(lo, pt), np.maximum(hi, pt)

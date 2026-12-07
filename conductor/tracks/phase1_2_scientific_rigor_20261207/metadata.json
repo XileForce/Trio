@@ -1,0 +1,9 @@
+{
+  "track_id": "phase1_2_scientific_rigor_20261207",
+  "type": "research_hardening",
+  "status": "awaiting_gate_1",
+  "baseline_head": "6ce78f3650e1bbe5efa8beef1dfdab3b05ebc2b9",
+  "merge_base_main": "0b29cd53415e7f0e668677749cad8daf81c68c2f",
+  "created_at": "2026-12-07T13:57:00-08:00",
+  "updated_at": "2026-12-07T14:38:00-08:00"
+}

@@ -178,3 +178,84 @@ class CausalTCNForecaster:
         lo = np.minimum(arr[:, 0].astype(np.float64), pt)
         hi = np.maximum(arr[:, 2].astype(np.float64), pt)
         return pt, lo, hi
+
+
+class _GRUNet(nn.Module):
+    """Compact 1-layer GRU outputting (q05, point, q95)."""
+
+    def __init__(self, in_channels: int, hidden: int = 32) -> None:
+        super().__init__()
+        self.gru = nn.GRU(in_channels, hidden, batch_first=True)
+        self.head = nn.Linear(hidden, 3)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (B, C, L) -> (B, L, C)
+        out, _ = self.gru(x.transpose(1, 2))
+        return self.head(out[:, -1, :])
+
+
+class CompactGRUForecaster(CausalTCNForecaster):
+    """Compact PyTorch GRU challenger trained on CUDA RTX 4060."""
+
+    name = "CompactGRU_GPU"
+
+    def fit(self, x_seq: np.ndarray, y: np.ndarray) -> CompactGRUForecaster:
+        """Train compact GRU on train sequences."""
+        torch.manual_seed(42)
+        n = x_seq.shape[0]
+        split = max(1, int(0.85 * n))
+        x_tr, y_tr = x_seq[:split], y[:split]
+        x_va, y_va = x_seq[split:], y[split:]
+
+        self.mean = np.mean(x_tr, axis=(0, 2), keepdims=True)
+        self.std = np.std(x_tr, axis=(0, 2), keepdims=True) + 1e-6
+
+        x_tr_n = ((x_tr - self.mean) / self.std).astype(np.float32)
+        x_va_n = ((x_va - self.mean) / self.std).astype(np.float32)
+
+        self.net = _GRUNet(in_channels=x_seq.shape[1], hidden=32).to(  # type: ignore[assignment]
+            self.device
+        )
+        opt = torch.optim.AdamW(self.net.parameters(), lr=self.lr)
+        ds = TensorDataset(
+            torch.from_numpy(x_tr_n),
+            torch.from_numpy(y_tr.astype(np.float32)),
+        )
+        loader = DataLoader(ds, batch_size=self.batch_size, shuffle=True)
+
+        best_val = float("inf")
+        best_state = None
+        x_va_t = torch.from_numpy(x_va_n).to(self.device)
+        y_va_t = torch.from_numpy(y_va.astype(np.float32)).to(self.device)
+
+        for _ in range(self.epochs):
+            self.net.train()
+            for bx, by in loader:
+                bx, by = bx.to(self.device), by.to(self.device)
+                opt.zero_grad()
+                out = self.net(bx)
+                loss = (
+                    F.huber_loss(out[:, 1], by, delta=10.0)
+                    + _pinball_loss(out[:, 0], by, 0.05)
+                    + _pinball_loss(out[:, 2], by, 0.95)
+                )
+                loss.backward()
+                opt.step()
+
+            if len(x_va) > 0:
+                self.net.eval()
+                with torch.no_grad():
+                    v_loss = float(
+                        F.huber_loss(
+                            self.net(x_va_t)[:, 1], y_va_t, delta=10.0
+                        ).item()
+                    )
+                if v_loss < best_val:
+                    best_val = v_loss
+                    best_state = {
+                        k: v.detach().cpu().clone()
+                        for k, v in self.net.state_dict().items()
+                    }
+        if best_state is not None:
+            self.net.load_state_dict(best_state)
+        return self

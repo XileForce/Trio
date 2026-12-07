@@ -959,8 +959,8 @@ def main() -> None:
     parser.add_argument(
         "--output-md",
         type=Path,
-        default=Path("docs/00_HEALTH_EXPORT_AUDIT.md"),
-        help="Output Markdown path",
+        default=Path("data_local/reports/00_HEALTH_EXPORT_AUDIT_PRIVATE.md"),
+        help="Output Markdown path (defaults to data_local/reports/)",
     )
     args = parser.parse_args()
 

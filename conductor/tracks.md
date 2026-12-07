@@ -7,3 +7,7 @@
 ---
 - [x] **Track: Phase 1 — Offline Python ML Proof-of-Value (Windows + RTX 4060 GPU)**
   *Link: [./tracks/phase1_offline_ml_mvp_20261207/index.md](./tracks/phase1_offline_ml_mvp_20261207/index.md)*
+
+---
+- [x] **Track: Phase 1.2 — Scientific Validity, Data Integrity & Model Optimization**
+  *Link: [./tracks/phase1_2_scientific_rigor_20261207/index.md](./tracks/phase1_2_scientific_rigor_20261207/index.md)*

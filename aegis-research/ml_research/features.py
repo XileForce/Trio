@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from ml_research.availability import resolve_point_in_time_cgm
 from ml_research.config import Phase1Config
 from ml_research.pkpd import compute_pkpd_features_at_cutoffs
 
@@ -22,6 +23,49 @@ FEATURE_GROUPS: tuple[str, ...] = (
     "quality_missingness",
     "manual_context",
 )
+
+STANDARD_FEATURE_GROUPS: tuple[str, ...] = (
+    "cgm_history",
+    "insulin_raw",
+    "pkpd_estimates",
+    "meals",
+    "circadian_time",
+    "exercise_context",
+    "heart_rate",
+    "energy_steps",
+    "sleep",
+    "hrv_rhr",
+    "data_quality",
+    "manual_context",
+)
+
+_STD_TO_LEGACY_GROUP: dict[str, str] = {
+    "cgm_history": "cgm_history",
+    "pkpd_iob_cob": "pkpd_estimates",
+    "insulin_raw": "insulin_raw",
+    "meals": "meals",
+    "circadian_time": "circadian_time",
+    "sleep": "sleep",
+    "quality_missingness": "data_quality",
+    "manual_context": "manual_context",
+}
+
+_ACTIVITY_STD_MAP: dict[str, str] = {
+    "hr_latest": "heart_rate",
+    "hr_mean_30m": "heart_rate",
+    "hr_mean_2h": "heart_rate",
+    "active_kcal_30m": "energy_steps",
+    "active_kcal_2h": "energy_steps",
+    "steps_1h": "energy_steps",
+    "steps_3h": "energy_steps",
+    "exercise_mins_30m": "exercise_context",
+    "workout_active_flag": "exercise_context",
+    "workout_elapsed_min": "exercise_context",
+    "workout_kcal_so_far": "exercise_context",
+    "mins_since_last_workout_end": "exercise_context",
+    "hrv_latest_ms": "hrv_rhr",
+    "rhr_latest_bpm": "hrv_rhr",
+}
 
 
 def _visible_cgm_slice(
@@ -77,6 +121,7 @@ def build_feature_matrix(
     groups_set = set(enabled_groups or FEATURE_GROUPS)
     n = len(cutoffs_utc)
 
+    cgm_raw_tbl = tables.get("cgm_raw")
     cgm_tbl = tables["cgm"]
     ins_tbl = tables["insulin"]
     meals_tbl = tables["meals"]
@@ -97,14 +142,16 @@ def build_feature_matrix(
     )
 
     # Pre-index CGM timestamps for fast lookup
+    use_pit_raw = (
+        cgm_raw_tbl is not None and len(cgm_raw_tbl.get("event_utc", [])) > 0
+    )
+    cgm_raw_avails = cgm_raw_tbl.get("available_utc", []) if cgm_raw_tbl else []
     cgm_events = cgm_tbl.get("event_utc", [])
     cgm_avails = cgm_tbl.get("available_utc", [])
     cgm_vals = cgm_tbl.get("glucose_mgdl", [])
     cgm_lh = cgm_tbl.get("local_hour", [])
     cgm_dow = cgm_tbl.get("day_of_week", [])
     cgm_tz = cgm_tbl.get("is_tz_shift", [])
-    cgm_warm = cgm_tbl.get("is_post_gap_warmup", [])
-    cgm_jump = cgm_tbl.get("is_anomalous_jump", [])
 
     # Pre-index wearables by type
     wear_by_type: dict[
@@ -263,28 +310,57 @@ def build_feature_matrix(
     for i in range(n):
         t = int(cutoffs_utc[i])
 
-        # --- CGM History & Quality ---
-        hi_c = bisect.bisect_right(cgm_events, t)
-        lo_c = bisect.bisect_left(cgm_events, t - 86400)
+        # --- CGM History & Quality (point-in-time resolved) ---
         vis_t: list[int] = []
         vis_v: list[float] = []
-        latest_idx = -1
+        last_lh = 0.0
+        last_dow = 0
         tz_recent = False
-        for j in range(lo_c, hi_c):
-            if cgm_avails[j] <= t:
-                vis_t.append(int(cgm_events[j]))
-                vis_v.append(float(cgm_vals[j]))
-                latest_idx = j
-                if cgm_tz[j]:
-                    tz_recent = True
+
+        if use_pit_raw and cgm_raw_tbl is not None:
+            vis_t, vis_v, _, v_lh, v_dow, v_tz = resolve_point_in_time_cgm(
+                cgm_raw_tbl, cgm_raw_avails, t, window_sec=86400
+            )
+            if vis_t:
+                last_lh = float(v_lh[-1])
+                last_dow = int(v_dow[-1])
+                tz_recent = any(v_tz)
+        else:
+            hi_c = bisect.bisect_right(cgm_events, t)
+            lo_c = bisect.bisect_left(cgm_events, t - 86400)
+            for j in range(lo_c, hi_c):
+                av = int(cgm_avails[j])
+                if 0 <= av <= t:
+                    vis_t.append(int(cgm_events[j]))
+                    vis_v.append(float(cgm_vals[j]))
+                    last_lh = float(cgm_lh[j])
+                    last_dow = int(cgm_dow[j])
+                    if cgm_tz[j]:
+                        tz_recent = True
 
         if vis_t:
             last_t = vis_t[-1]
             last_v = vis_v[-1]
             bg_now[i] = last_v
             cgm_age_sec[i] = float(t - last_t)
-            is_warmup[i] = 1.0 if cgm_warm[latest_idx] else 0.0
-            is_jump[i] = 1.0 if cgm_jump[latest_idx] else 0.0
+
+            # Causal warmup and anomalous jump strictly from visible slice
+            gap_trig = float(config.abstention.post_gap_trigger_sec)
+            warm_steps = config.abstention.post_gap_warmup_steps
+            w_left = 0
+            for k in range(1, len(vis_t)):
+                if float(vis_t[k] - vis_t[k - 1]) > gap_trig:
+                    w_left = warm_steps
+                elif w_left > 0:
+                    w_left -= 1
+            is_warmup[i] = 1.0 if w_left > 0 else 0.0
+
+            if len(vis_t) >= 2:
+                dt_m = (vis_t[-1] - vis_t[-2]) / 60.0
+                if 0.0 < dt_m <= 15.0:
+                    is_jump[i] = (
+                        1.0 if abs(vis_v[-1] - vis_v[-2]) / dt_m > 5.0 else 0.0
+                    )
 
             v_5 = _latest_before(vis_t, vis_v, t - 300, tol_sec=180)
             v_15 = _latest_before(vis_t, vis_v, t - 900, tol_sec=240)
@@ -322,9 +398,9 @@ def build_feature_matrix(
             bg_mean_24h[i] = float(np.mean(arr24))
             bg_std_24h[i] = float(np.std(arr24))
 
-            lh = float(cgm_lh[latest_idx]) + (t - last_t) / 3600.0
+            lh = last_lh + (t - last_t) / 3600.0
             lh_mod = lh % 24.0
-            dow_val = int(cgm_dow[latest_idx])
+            dow_val = last_dow
             lh_sin[i] = math.sin(2.0 * math.pi * lh_mod / 24.0)
             lh_cos[i] = math.cos(2.0 * math.pi * lh_mod / 24.0)
             dow_sin[i] = math.sin(2.0 * math.pi * dow_val / 7.0)
@@ -340,7 +416,7 @@ def build_feature_matrix(
             bo_30 = bo_2h = bo_6h = 0.0
             last_bolus_t: int | None = None
             for j in range(lo_i, hi_i):
-                if ins_avails[j] > t:
+                if ins_avails[j] < 0 or ins_avails[j] > t:
                     continue
                 st = ins_starts[j]
                 en = ins_ends[j]
@@ -387,7 +463,7 @@ def build_feature_matrix(
         lo_m = bisect.bisect_left(meal_ev, t - 21600)
         last_c_t: int | None = None
         for j in range(lo_m, hi_m):
-            if meal_av[j] > t:
+            if meal_av[j] < 0 or meal_av[j] > t:
                 continue
             ev = meal_ev[j]
             nt = meal_nt[j]
@@ -416,7 +492,7 @@ def build_feature_matrix(
             vals_2h: list[float] = []
             last_hr = float("nan")
             for j in range(lo_h, hi_h):
-                if hr_av[j] <= t:
+                if 0 <= hr_av[j] <= t:
                     v = hr_v[j]
                     last_hr = v
                     vals_2h.append(v)
@@ -437,7 +513,7 @@ def build_feature_matrix(
             sum_2h = 0.0
             seen_ae = False
             for j in range(lo_a, hi_a):
-                if ae_av[j] > t or ae_st[j] >= t:
+                if ae_av[j] < 0 or ae_av[j] > t or ae_st[j] >= t:
                     continue
                 eff_en = min(ae_en[j], t)
                 dur = max(1, ae_en[j] - ae_st[j])
@@ -461,7 +537,7 @@ def build_feature_matrix(
             s3h = 0.0
             seen_st = False
             for j in range(lo_s, hi_s):
-                if st_av[j] > t or st_st[j] >= t:
+                if st_av[j] < 0 or st_av[j] > t or st_st[j] >= t:
                     continue
                 eff_en = min(st_en[j], t)
                 dur = max(1, st_en[j] - st_st[j])
@@ -483,7 +559,7 @@ def build_feature_matrix(
             ex_30 = 0.0
             seen_ex = False
             for j in range(lo_ex, hi_ex):
-                if ex_av[j] > t or ex_st[j] >= t:
+                if ex_av[j] < 0 or ex_av[j] > t or ex_st[j] >= t:
                     continue
                 eff_en = min(ex_en[j], t)
                 dur = max(1, ex_en[j] - ex_st[j])
@@ -499,7 +575,7 @@ def build_feature_matrix(
             hv_st, _, hv_av, hv_v, _ = hrv_data
             hi_hv = bisect.bisect_right(hv_st, t)
             for j in range(hi_hv - 1, max(-1, hi_hv - 40), -1):
-                if hv_av[j] <= t:
+                if 0 <= hv_av[j] <= t:
                     hrv_latest[i] = hv_v[j]
                     break
 
@@ -507,7 +583,7 @@ def build_feature_matrix(
             rh_st, _, rh_av, rh_v, _ = rhr_data
             hi_rh = bisect.bisect_right(rh_st, t)
             for j in range(hi_rh - 1, max(-1, hi_rh - 20), -1):
-                if rh_av[j] <= t:
+                if 0 <= rh_av[j] <= t:
                     rhr_latest[i] = rh_v[j]
                     break
 
@@ -516,7 +592,7 @@ def build_feature_matrix(
         lo_w = bisect.bisect_left(wk_st, t - 7 * 86400)
         last_wk_end: int | None = None
         for j in range(lo_w, hi_w):
-            if wk_av[j] > t or wk_st[j] >= t:
+            if wk_av[j] < 0 or wk_av[j] > t or wk_st[j] >= t:
                 continue
             st = wk_st[j]
             en = wk_en[j]
@@ -542,7 +618,7 @@ def build_feature_matrix(
             last_sl_end: int | None = None
             has_sl = False
             for j in range(lo_sl, hi_sl):
-                if sl_av[j] > t or sl_st[j] >= t:
+                if sl_av[j] < 0 or sl_av[j] > t or sl_st[j] >= t:
                     continue
                 if "Asleep" not in sl_cat[j]:
                     continue
@@ -564,7 +640,7 @@ def build_feature_matrix(
         lo_mc = bisect.bisect_left(man_ev, t - 86400)
         seen_mc = False
         for j in range(lo_mc, hi_mc):
-            if man_av[j] > t:
+            if man_av[j] < 0 or man_av[j] > t:
                 continue
             seen_mc = True
             tag = man_tag[j]
@@ -586,7 +662,12 @@ def build_feature_matrix(
 
     for name, arr in cols.items():
         grp = col_groups[name]
-        if grp in groups_set:
+        std_grp = (
+            _ACTIVITY_STD_MAP[name]
+            if grp == "activity_hr" and name in _ACTIVITY_STD_MAP
+            else _STD_TO_LEGACY_GROUP.get(grp, grp)
+        )
+        if grp in groups_set or std_grp in groups_set:
             col_idx = len(feature_names)
             feature_names.append(name)
             group_map.setdefault(grp, []).append(col_idx)

@@ -9,6 +9,10 @@ from typing import Any
 import numpy as np
 
 from ml_research.config import Phase1Config
+from ml_research.insulin_quality import (
+    InsulinHistoryState,
+    assess_insulin_history_at_cutoff,
+)
 
 
 def insulin_curve_point(
@@ -89,6 +93,8 @@ def compute_pkpd_features_at_cutoffs(
         "cob_g": np.full(n, np.nan, dtype=np.float64),
         "carb_activity_g_min": np.full(n, np.nan, dtype=np.float64),
         "insulin_coverage_code": np.zeros(n, dtype=np.float64),
+        "insulin_basal_cov_frac": np.zeros(n, dtype=np.float64),
+        "insulin_longest_gap_min": np.full(n, dia_i, dtype=np.float64),
     }
     for h in horizons_min:
         out[f"est_bgi_{h}m"] = np.full(n, np.nan, dtype=np.float64)
@@ -119,28 +125,37 @@ def compute_pkpd_features_at_cutoffs(
 
     for idx in range(n):
         t = int(cutoffs_utc[idx])
+        iq = assess_insulin_history_at_cutoff(
+            t, insulin_tbl, required_lookback_min=dia_i
+        )
+        out["insulin_basal_cov_frac"][idx] = iq.basal_coverage_frac
+        out["insulin_longest_gap_min"][idx] = iq.longest_unexplained_gap_min
+
         # Binary search for insulin records starting before or at t
         hi_i = bisect.bisect_right(ins_starts, t)
         lo_i = bisect.bisect_left(ins_starts, t - dia_sec - 1800)
 
-        has_insulin = False
+        seen_ins: set[tuple[int, int, str, float]] = set()
         active_doses: list[tuple[float, float]] = []  # (mins_ago_at_t, units)
 
         for j in range(lo_i, hi_i):
-            if ins_avails[j] > t:
+            av = int(ins_avails[j])
+            if av < 0 or av > t:
                 continue
             st = ins_starts[j]
             en = ins_ends[j]
             u = float(ins_units[j])
+            key = (st, en, str(ins_reasons[j]), round(u, 4))
+            if key in seen_ins:
+                continue
+            seen_ins.add(key)
+
             if ins_reasons[j] == "basal" and en > st:
                 if st >= t:
                     continue
                 eff_en = min(en, t)
                 frac = (eff_en - st) / (en - st)
                 eff_u = u * frac
-                if eff_en >= t - dia_sec:
-                    has_insulin = True
-                # Subtract baseline basal proportionally
                 net_u = eff_u - base_basal_per_min * ((eff_en - st) / 60.0)
                 mid_t = 0.5 * (st + eff_en)
                 mins_ago = (t - mid_t) / 60.0
@@ -149,8 +164,6 @@ def compute_pkpd_features_at_cutoffs(
             else:
                 if st > t:
                     continue
-                if st >= t - dia_sec:
-                    has_insulin = True
                 mins_ago = (t - st) / 60.0
                 if 0.0 <= mins_ago < dia_i:
                     active_doses.append((mins_ago, u))
@@ -160,7 +173,7 @@ def compute_pkpd_features_at_cutoffs(
         lo_m = bisect.bisect_left(meal_events, t - carb_dur_sec)
         active_meals: list[tuple[float, float]] = []
         for j in range(lo_m, hi_m):
-            if meal_avails[j] <= t:
+            if 0 <= meal_avails[j] <= t:
                 mins_ago = (t - meal_events[j]) / 60.0
                 if 0.0 <= mins_ago < dur_c:
                     active_meals.append((mins_ago, meal_grams[j]))
@@ -174,7 +187,13 @@ def compute_pkpd_features_at_cutoffs(
         out["cob_g"][idx] = cob_now
         out["carb_activity_g_min"][idx] = carb_act_now
 
-        if not has_insulin:
+        if iq.state == InsulinHistoryState.PARTIAL:
+            out["insulin_coverage_code"][idx] = 1.0
+            continue
+        if iq.state not in {
+            InsulinHistoryState.COMPLETE,
+            InsulinHistoryState.CONFIRMED_NO_DELIVERY,
+        }:
             continue
 
         out["insulin_coverage_code"][idx] = 2.0

@@ -53,8 +53,15 @@ ALL_WEARABLE_TYPES = INTERVAL_DELAYED_WEARABLE_TYPES | POINT_WEARABLE_TYPES
 CGM_SCHEMA = pa.schema(
     [
         ("event_utc", pa.int64()),
+        ("event_end_utc", pa.int64()),
         ("hk_creation_utc", pa.int64()),
+        ("record_created_utc", pa.int64()),
+        ("first_observed_utc", pa.int64()),
         ("available_utc", pa.int64()),
+        ("availability_source", pa.string()),
+        ("availability_confidence", pa.string()),
+        ("availability_assumption", pa.string()),
+        ("record_revision", pa.int32()),
         ("creation_delay_sec", pa.float64()),
         ("glucose_mgdl", pa.float64()),
         ("source_name", pa.string()),
@@ -69,16 +76,51 @@ CGM_SCHEMA = pa.schema(
     ]
 )
 
+CGM_RAW_SCHEMA = pa.schema(
+    [
+        ("event_utc", pa.int64()),
+        ("event_end_utc", pa.int64()),
+        ("hk_creation_utc", pa.int64()),
+        ("record_created_utc", pa.int64()),
+        ("first_observed_utc", pa.int64()),
+        ("available_utc", pa.int64()),
+        ("availability_source", pa.string()),
+        ("availability_confidence", pa.string()),
+        ("availability_assumption", pa.string()),
+        ("record_revision", pa.int32()),
+        ("creation_delay_sec", pa.float64()),
+        ("glucose_mgdl", pa.float64()),
+        ("source_name", pa.string()),
+        ("source_priority", pa.int16()),
+        ("local_hour", pa.float32()),
+        ("day_of_week", pa.int8()),
+        ("utc_offset_min", pa.int16()),
+        ("is_tz_shift", pa.bool_()),
+    ]
+)
+
 INSULIN_SCHEMA = pa.schema(
     [
         ("start_utc", pa.int64()),
         ("end_utc", pa.int64()),
+        ("event_end_utc", pa.int64()),
         ("hk_creation_utc", pa.int64()),
+        ("record_created_utc", pa.int64()),
+        ("first_observed_utc", pa.int64()),
         ("available_utc", pa.int64()),
+        ("availability_source", pa.string()),
+        ("availability_confidence", pa.string()),
+        ("availability_assumption", pa.string()),
+        ("record_revision", pa.int32()),
         ("units", pa.float64()),
         ("delivery_reason", pa.string()),
         ("insulin_type", pa.string()),
         ("scheduled_basal_rate_u_hr", pa.float64()),
+        ("programmed_temp_basal_rate", pa.float64()),
+        ("is_automatically_issued", pa.int8()),
+        ("is_manually_entered", pa.int8()),
+        ("is_suspend", pa.int8()),
+        ("delivery_status", pa.string()),
         ("source_name", pa.string()),
     ]
 )
@@ -86,8 +128,15 @@ INSULIN_SCHEMA = pa.schema(
 MEALS_SCHEMA = pa.schema(
     [
         ("event_utc", pa.int64()),
+        ("event_end_utc", pa.int64()),
         ("hk_creation_utc", pa.int64()),
+        ("record_created_utc", pa.int64()),
+        ("first_observed_utc", pa.int64()),
         ("available_utc", pa.int64()),
+        ("availability_source", pa.string()),
+        ("availability_confidence", pa.string()),
+        ("availability_assumption", pa.string()),
+        ("record_revision", pa.int32()),
         ("nutrient_type", pa.string()),
         ("grams", pa.float64()),
         ("source_name", pa.string()),
@@ -101,6 +150,8 @@ MANUAL_CONTEXT_SCHEMA = pa.schema(
         ("available_utc", pa.int64()),
         ("tag", pa.string()),
         ("value", pa.float64()),
+        ("confirmed_state", pa.string()),
+        ("is_retrospective_entry", pa.bool_()),
     ]
 )
 
@@ -109,8 +160,15 @@ WEARABLES_SCHEMA = pa.schema(
         ("record_type", pa.string()),
         ("start_utc", pa.int64()),
         ("end_utc", pa.int64()),
+        ("event_end_utc", pa.int64()),
         ("hk_creation_utc", pa.int64()),
+        ("record_created_utc", pa.int64()),
+        ("first_observed_utc", pa.int64()),
         ("available_utc", pa.int64()),
+        ("availability_source", pa.string()),
+        ("availability_confidence", pa.string()),
+        ("availability_assumption", pa.string()),
+        ("record_revision", pa.int32()),
         ("value", pa.float64()),
         ("category", pa.string()),
         ("source_name", pa.string()),
@@ -121,8 +179,15 @@ WORKOUTS_SCHEMA = pa.schema(
     [
         ("start_utc", pa.int64()),
         ("end_utc", pa.int64()),
+        ("event_end_utc", pa.int64()),
         ("hk_creation_utc", pa.int64()),
+        ("record_created_utc", pa.int64()),
+        ("first_observed_utc", pa.int64()),
         ("available_utc", pa.int64()),
+        ("availability_source", pa.string()),
+        ("availability_confidence", pa.string()),
+        ("availability_assumption", pa.string()),
+        ("record_revision", pa.int32()),
         ("activity_type", pa.string()),
         ("duration_min", pa.float64()),
         ("total_kcal", pa.float64()),
@@ -170,6 +235,23 @@ def _deduplicate_cgm(
             row["source_name"], config.cgm_source_priority
         )
 
+    # Keep raw copies with priority & tz-shift before canonical deduplication
+    raw_sorted = [dict(r) for r in raw_rows]
+    raw_sorted.sort(
+        key=lambda r: (
+            r["event_utc"],
+            r["_rank"],
+            abs(r["creation_delay_sec"]),
+        )
+    )
+    prev_raw_off: int | None = None
+    for r in raw_sorted:
+        r["source_priority"] = int(r.pop("_rank"))
+        r["is_tz_shift"] = (
+            prev_raw_off is not None and r["utc_offset_min"] != prev_raw_off
+        )
+        prev_raw_off = r["utc_offset_min"]
+
     # Sort by timestamp, then best source priority, then smallest delay
     raw_rows.sort(
         key=lambda r: (
@@ -183,7 +265,7 @@ def _deduplicate_cgm(
     dropped = 0
     for row in raw_rows:
         if not kept:
-            kept.append(row)
+            kept.append(dict(row))
             continue
         prev = kept[-1]
         dt = row["event_utc"] - prev["event_utc"]
@@ -193,10 +275,10 @@ def _deduplicate_cgm(
                 prev["_rank"],
                 abs(prev["creation_delay_sec"]),
             ):
-                kept[-1] = row
+                kept[-1] = dict(row)
             dropped += 1
         else:
-            kept.append(row)
+            kept.append(dict(row))
 
     # Enrich quality, timezone shift, and gap/warmup flags causally
     warmup_left = 0
@@ -233,7 +315,13 @@ def _deduplicate_cgm(
             else:
                 row["is_anomalous_jump"] = False
 
-    return kept, dropped
+    return kept, dropped, raw_sorted
+
+
+def _deduplicate_cgm_compat_unpack(
+    raw_rows: list[dict[str, Any]], config: Phase1Config
+) -> tuple[list[dict[str, Any]], int, list[dict[str, Any]]]:
+    return _deduplicate_cgm(raw_rows, config)
 
 
 def _deduplicate_insulin(
@@ -276,13 +364,22 @@ def _read_manual_context_csv(
         for rec in reader:
             ev = int(rec["event_utc"])
             lg = int(rec.get("logged_utc", ev))
+            val = float(rec.get("value", 1.0))
+            if val >= 0.5:
+                c_state = "confirmed_present"
+            elif val == 0.0:
+                c_state = "confirmed_absent"
+            else:
+                c_state = "unknown"
             rows.append(
                 {
                     "event_utc": ev,
                     "logged_utc": lg,
                     "available_utc": max(ev, lg),
                     "tag": str(rec["tag"]).strip(),
-                    "value": float(rec.get("value", 1.0)),
+                    "value": val,
+                    "confirmed_state": c_state,
+                    "is_retrospective_entry": lg > (ev + 300),
                 }
             )
     rows.sort(key=lambda r: (r["event_utc"], r["tag"]))
@@ -374,8 +471,27 @@ def ingest_export(
                             cgm_raw.append(
                                 {
                                     "event_utc": ev_utc,
+                                    "event_end_utc": ev_utc,
                                     "hk_creation_utc": hk_c,
+                                    "record_created_utc": hk_c,
+                                    "first_observed_utc": -1,
                                     "available_utc": avail,
+                                    "availability_source": (
+                                        "record_created_utc"
+                                        if cfg.respect_hk_creation_on_cgm
+                                        else "event_utc"
+                                    ),
+                                    "availability_confidence": (
+                                        "medium"
+                                        if cfg.respect_hk_creation_on_cgm
+                                        else "oracle"
+                                    ),
+                                    "availability_assumption": (
+                                        "CONSERVATIVE_HISTORICAL_HEALTHKIT"
+                                        if cfg.respect_hk_creation_on_cgm
+                                        else "ORACLE_AVAILABILITY_RESEARCH_ONLY"
+                                    ),
+                                    "record_revision": 1,
                                     "creation_delay_sec": float(hk_c - ev_utc),
                                     "glucose_mgdl": float(bg_mgdl),
                                     "source_name": anonymize_source_name(
@@ -402,6 +518,11 @@ def ingest_export(
                             raw_reason = None
                             ins_type = ""
                             sched_rate = float("nan")
+                            prog_rate = float("nan")
+                            auto_issued = -1
+                            manual_ent = -1
+                            is_susp = -1
+                            sync_ver = 1
                             for ch in elem:
                                 if ch.tag == "MetadataEntry":
                                     k = ch.attrib.get("key")
@@ -426,18 +547,77 @@ def ingest_export(
                                             sched_rate = float(v)
                                         except ValueError:
                                             pass
+                                    elif (
+                                        k == "com.loopkit.InsulinKit."
+                                        "MetadataKeyProgrammedTempBasalRate"
+                                    ):
+                                        try:
+                                            prog_rate = float(v)
+                                        except ValueError:
+                                            pass
+                                    elif (
+                                        k == "com.loopkit.InsulinKit."
+                                        "MetadataKeyAutomaticallyIssued"
+                                    ):
+                                        auto_issued = (
+                                            1
+                                            if v.strip() in {"1", "true"}
+                                            else 0
+                                        )
+                                    elif (
+                                        k == "com.loopkit.InsulinKit."
+                                        "MetadataKeyManuallyEntered"
+                                    ):
+                                        manual_ent = (
+                                            1
+                                            if v.strip() in {"1", "true"}
+                                            else 0
+                                        )
+                                    elif (
+                                        k == "com.loopkit.InsulinKit."
+                                        "MetadataKeyIsSuspend"
+                                    ):
+                                        is_susp = (
+                                            1
+                                            if v.strip() in {"1", "true"}
+                                            else 0
+                                        )
+                                    elif k == "HKMetadataKeySyncVersion":
+                                        try:
+                                            sync_ver = int(float(v))
+                                        except ValueError:
+                                            pass
+                            r_bucket = _reason_bucket(raw_reason)
+                            deliv_status = (
+                                "confirmed_delivered"
+                                if r_bucket in {"basal", "bolus"}
+                                else "unknown"
+                            )
+                            end_clamped = max(st_utc, en_utc)
                             insulin_raw.append(
                                 {
                                     "start_utc": st_utc,
-                                    "end_utc": max(st_utc, en_utc),
+                                    "end_utc": end_clamped,
+                                    "event_end_utc": end_clamped,
                                     "hk_creation_utc": hk_c,
+                                    "record_created_utc": hk_c,
+                                    "first_observed_utc": -1,
                                     "available_utc": st_utc,
-                                    "units": float(units),
-                                    "delivery_reason": _reason_bucket(
-                                        raw_reason
+                                    "availability_source": "start_utc",
+                                    "availability_confidence": "oracle",
+                                    "availability_assumption": (
+                                        "ORACLE_AVAILABILITY_RESEARCH_ONLY"
                                     ),
+                                    "record_revision": sync_ver,
+                                    "units": float(units),
+                                    "delivery_reason": r_bucket,
                                     "insulin_type": ins_type,
                                     "scheduled_basal_rate_u_hr": sched_rate,
+                                    "programmed_temp_basal_rate": prog_rate,
+                                    "is_automatically_issued": auto_issued,
+                                    "is_manually_entered": manual_ent,
+                                    "is_suspend": is_susp,
+                                    "delivery_status": deliv_status,
                                     "source_name": anonymize_source_name(
                                         attrib.get("sourceName")
                                     ),
@@ -457,8 +637,17 @@ def ingest_export(
                             meals_raw.append(
                                 {
                                     "event_utc": ev_utc,
+                                    "event_end_utc": ev_utc,
                                     "hk_creation_utc": hk_c,
+                                    "record_created_utc": hk_c,
+                                    "first_observed_utc": -1,
                                     "available_utc": max(ev_utc, hk_c),
+                                    "availability_source": "record_created_utc",
+                                    "availability_confidence": "medium",
+                                    "availability_assumption": (
+                                        "CONSERVATIVE_HISTORICAL_HEALTHKIT"
+                                    ),
+                                    "record_revision": 1,
                                     "nutrient_type": MEAL_TYPE_MAP[rec_type],
                                     "grams": float(grams),
                                     "source_name": anonymize_source_name(
@@ -487,13 +676,23 @@ def ingest_export(
                                 val = float(attrib.get("value", "nan"))
                             except ValueError:
                                 val = float("nan")
+                        end_clamped = max(st_utc, en_utc)
                         wearables_raw.append(
                             {
                                 "record_type": rec_type,
                                 "start_utc": st_utc,
-                                "end_utc": max(st_utc, en_utc),
+                                "end_utc": end_clamped,
+                                "event_end_utc": end_clamped,
                                 "hk_creation_utc": hk_c,
+                                "record_created_utc": hk_c,
+                                "first_observed_utc": -1,
                                 "available_utc": avail,
+                                "availability_source": "record_created_utc",
+                                "availability_confidence": "medium",
+                                "availability_assumption": (
+                                    "CONSERVATIVE_HISTORICAL_HEALTHKIT"
+                                ),
+                                "record_revision": 1,
                                 "value": val,
                                 "category": cat,
                                 "source_name": anonymize_source_name(
@@ -532,12 +731,22 @@ def ingest_export(
                                 except ValueError:
                                     kcal = float("nan")
                                 break
+                    end_clamped = max(st_utc, en_utc)
                     workouts_raw.append(
                         {
                             "start_utc": st_utc,
-                            "end_utc": max(st_utc, en_utc),
+                            "end_utc": end_clamped,
+                            "event_end_utc": end_clamped,
                             "hk_creation_utc": hk_c,
+                            "record_created_utc": hk_c,
+                            "first_observed_utc": -1,
                             "available_utc": max(st_utc, hk_c),
+                            "availability_source": "record_created_utc",
+                            "availability_confidence": "medium",
+                            "availability_assumption": (
+                                "CONSERVATIVE_HISTORICAL_HEALTHKIT"
+                            ),
+                            "record_revision": 1,
                             "activity_type": attrib.get(
                                 "workoutActivityType", "Unknown"
                             ),
@@ -555,7 +764,7 @@ def ingest_export(
                 while elem.getprevious() is not None:
                     del parent[0]
 
-    cgm_rows, cgm_dropped = _deduplicate_cgm(cgm_raw, cfg)
+    cgm_rows, cgm_dropped, cgm_raw_rows = _deduplicate_cgm(cgm_raw, cfg)
     insulin_rows = _deduplicate_insulin(insulin_raw)
     meals_raw.sort(key=lambda r: (r["event_utc"], r["nutrient_type"]))
     wearables_raw.sort(key=lambda r: (r["start_utc"], r["record_type"]))
@@ -569,6 +778,8 @@ def ingest_export(
     manual_rows = _read_manual_context_csv(m_csv if m_csv.exists() else None)
 
     _write_table(cgm_rows, CGM_SCHEMA, out_dir / "cgm.parquet")
+    _write_table(cgm_rows, CGM_SCHEMA, out_dir / "cgm_canonical.parquet")
+    _write_table(cgm_raw_rows, CGM_RAW_SCHEMA, out_dir / "cgm_raw.parquet")
     _write_table(insulin_rows, INSULIN_SCHEMA, out_dir / "insulin.parquet")
     _write_table(meals_raw, MEALS_SCHEMA, out_dir / "meals.parquet")
     _write_table(
@@ -634,7 +845,12 @@ def load_processed_tables(
         "wearables",
         "workouts",
     )
-    return {
+    out = {
         name: pq.read_table(pdir / f"{name}.parquet").to_pydict()
         for name in names
     }
+    for opt in ("cgm_raw", "cgm_canonical"):
+        opt_p = pdir / f"{opt}.parquet"
+        if opt_p.exists():
+            out[opt] = pq.read_table(opt_p).to_pydict()
+    return out
