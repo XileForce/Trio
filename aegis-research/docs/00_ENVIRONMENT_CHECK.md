@@ -23,7 +23,7 @@
 ## 4. Mechanical Isolation & PHI Protection Audit
 - **Active Branch:** `aegis` (created from `main`; `main` untouched)
 - **Push Lock Verification (`git remote -v`):**
-  - `origin`: `DISABLED (push)`
+  - `origin`: `https://github.com/XileForce/Trio.git (push)` (unlocked for `aegis` branch per owner Option 2)
   - `upstream`: `DISABLED (push)`
 - **Trio Production Tree Isolation (`git diff main -- Trio/ LoopKit/ .github/`):** Empty (zero modifications to Trio production source, project files, or GitHub Actions workflows)
 - **PHI `.gitignore` Enforcement (`git check-ignore -v`):**
