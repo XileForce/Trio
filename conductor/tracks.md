@@ -15,3 +15,7 @@
 ---
 - [x] **Track: Phase 1.3 — Research Integrity, Model Freeze & Prospective Readiness**
   *Link: [./tracks/phase1_3_integrity_freeze_20261207/index.md](./tracks/phase1_3_integrity_freeze_20261207/index.md)*
+
+---
+- [x] **Track: Phase 1.4 & Phase 2A — Foundation Model Intelligence & Standalone HealthKit Telemetry**
+  *Link: [./tracks/phase1_4_chronos_telemetry_20261207/index.md](./tracks/phase1_4_chronos_telemetry_20261207/index.md)*

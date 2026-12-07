@@ -83,7 +83,8 @@ def test_freeze_and_prospective_embargo_enforcement(tmp_path: Path) -> None:
     ev_fut = evaluate_frozen_future_export(
         frz_dir, fut_proc, rep_fut, cfg, allow_public_synthetic=True
     )
-    assert ev_fut["status"] == "PROSPECTIVE_EVALUATION_COMPLETE"
+    assert ev_fut["status"] == "EVALUATION_EXECUTED"
+    assert ev_fut["sufficiency_status"] == "POST_FREEZE_DATA_ACCUMULATING"
     assert ev_fut["n_post_freeze_cutoffs"] > 100
     assert 30 in ev_fut["results"]
     assert set(ev_fut["results"][30].keys()) == {

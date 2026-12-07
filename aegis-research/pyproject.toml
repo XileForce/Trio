@@ -15,6 +15,9 @@ dependencies = [
     "pyyaml>=6.0",
     "psutil>=6.0",
     "torch>=2.6",
+    "chronos-forecasting==3.0.0",
+    "huggingface-hub==2.6.0",
+    "safetensors==0.8.0",
 ]
 
 [dependency-groups]

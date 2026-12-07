@@ -20,6 +20,7 @@ from ml_research.features import (
 )
 from ml_research.manifest import sha256_file
 from ml_research.privacy import assert_private_output_path
+from ml_research.provenance import compute_dataset_fingerprint
 
 PREPROCESSING_VERSION = "v3.0"
 
@@ -27,45 +28,8 @@ PREPROCESSING_VERSION = "v3.0"
 def compute_tables_fingerprint(
     tables: dict[str, dict[str, list[Any]]],
 ) -> str:
-    """Compute deterministic content + schema SHA-256 across all tables."""
-    h = hashlib.sha256()
-    for tbl_name in sorted(tables.keys()):
-        tbl = tables[tbl_name]
-        h.update(f"TABLE:{tbl_name}\n".encode("utf-8"))
-        for col_name in sorted(tbl.keys()):
-            col = tbl[col_name]
-            n_rows = len(col)
-            h.update(f"COL:{col_name}:LEN={n_rows}\n".encode("utf-8"))
-            if n_rows == 0:
-                continue
-            if n_rows <= 4096:
-                sample = col
-            else:
-                step = max(1, n_rows // 2048)
-                sample = col[::step] + col[-64:]
-            # Also hash exact start/end/values summary + full numeric/str digest
-            # when feasible (<200k elements) or dense strided + full length.
-            if n_rows <= 50000:
-                raw = json.dumps(col, default=str).encode("utf-8")
-                h.update(hashlib.sha256(raw).digest())
-            else:
-                # Hash deterministic chunks across the entire column
-                chunk = 10000
-                for start in range(0, n_rows, chunk):
-                    sub = col[start : start + chunk]
-                    if isinstance(sub[0], (int, float)) and not isinstance(
-                        sub[0], bool
-                    ):
-                        arr = np.asarray(sub, dtype=np.float64)
-                        h.update(arr.tobytes())
-                    else:
-                        h.update(
-                            "|".join(str(x) for x in sub).encode(
-                                "utf-8", errors="ignore"
-                            )
-                        )
-                _ = sample
-    return h.hexdigest()
+    """Delegate to authoritative typed compute_dataset_fingerprint."""
+    return compute_dataset_fingerprint(tables)
 
 
 def compute_feature_code_version() -> str:

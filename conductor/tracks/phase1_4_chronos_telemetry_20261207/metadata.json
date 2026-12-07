@@ -1,0 +1,9 @@
+{
+  "track_id": "phase1_4_chronos_telemetry_20261207",
+  "type": "foundation_model_and_telemetry",
+  "status": "awaiting_owner_gate",
+  "baseline_head": "3279ef97f335a6b8cfac961c93eba2787249a854",
+  "merge_base_main": "0b29cd53415e7f0e668677749cad8daf81c68c2f",
+  "created_at": "2026-12-07T15:39:00-08:00",
+  "updated_at": "2026-12-07T15:52:00-08:00"
+}

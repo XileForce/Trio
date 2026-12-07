@@ -1,4 +1,4 @@
-"""Executable frozen-model freeze & post-cutoff prospective evaluation."""
+"""Executable immutable freeze epochs & post-cutoff prospective evaluation."""
 
 from __future__ import annotations
 
@@ -21,8 +21,13 @@ from ml_research.availability import (
     SCENARIO_C1_NEAR_RT,
     AvailabilityScenario,
     apply_availability_scenario,
+    build_stable_prediction_grid,
 )
-from ml_research.cache import build_or_load_cached_features
+from ml_research.cache import (
+    PREPROCESSING_VERSION,
+    build_or_load_cached_features,
+    compute_feature_code_version,
+)
 from ml_research.calibration import AbstentionGate, SplitConformalCalibrator
 from ml_research.config import Phase1Config, load_config
 from ml_research.evaluation import (
@@ -33,12 +38,14 @@ from ml_research.evaluation import (
 from ml_research.ingest import load_processed_tables
 from ml_research.manifest import current_git_commit
 from ml_research.models import (
+    DampedLinearTrendModel,
     LightGBMForecaster,
     PersistenceModel,
     ResidualOverStatisticalModel,
     RidgeARModel,
 )
 from ml_research.privacy import assert_private_output_path
+from ml_research.provenance import compute_dataset_fingerprint
 from ml_research.targets import build_targets
 
 CHAMPION_GROUPS: tuple[str, ...] = (
@@ -67,22 +74,32 @@ def freeze_champion_models(
     horizons: tuple[int, ...] = (15, 30, 60),
     embargo_hours: float = 24.0,
     allow_public_synthetic: bool = False,
+    epoch_id: str | None = None,
+    min_observation_days: float = 14.0,
+    min_eval_rows: int = 2000,
 ) -> dict[str, Any]:
-    """Train & freeze RidgeAR, LightGBM_Direct, and LightGBM_Over_RidgeAR."""
-    fdir = assert_private_output_path(
+    """Train & freeze immutable epoch of champion bundles."""
+    base_fdir = assert_private_output_path(
         freeze_dir, allow_public_synthetic=allow_public_synthetic
     )
+    fdir = base_fdir / epoch_id if epoch_id else base_fdir
+    fm_path = fdir / "freeze_manifest.json"
+    if fm_path.exists():
+        raise FileExistsError(
+            f"Freeze epoch already exists and is immutable: {fm_path}"
+        )
     fdir.mkdir(parents=True, exist_ok=True)
+
     cfg = config or load_config()
     tables_raw = load_processed_tables(processed_dir)
     cgm_ev = np.asarray(tables_raw["cgm"]["event_utc"], dtype=np.int64)
     if len(cgm_ev) == 0:
         raise ValueError("Cannot freeze models on empty CGM dataset.")
 
+    data_fp = compute_dataset_fingerprint(tables_raw)
     dev_last_epoch = int(cgm_ev[-1])
     t_proj = apply_availability_scenario(tables_raw, scenario)
     cache_dir = Path(processed_dir).parent / "cache"
-    data_fp = dict_fingerprint({"n_cgm": len(cgm_ev)})
     x_mat, names, _, _ = build_or_load_cached_features(
         cache_dir,
         data_fp,
@@ -102,6 +119,7 @@ def freeze_champion_models(
     )
 
     cfg_hash = dict_fingerprint(dataclasses.asdict(cfg))
+    feat_code_hash = compute_feature_code_version()
     frozen_entries: list[dict[str, Any]] = []
     max_parity_diff = 0.0
 
@@ -120,11 +138,17 @@ def freeze_champion_models(
         ).fit_ood_reference(x_mat[tr], names)
         abs_ca, _ = gate.evaluate(x_mat[ca], names)
 
-        for fam, mdl_cls, saver in (
-            ("RidgeAR", RidgeARModel, save_ridge_ar_bundle),
-            ("LightGBM", LightGBMForecaster, save_lightgbm_bundle),
+        for fam, arch_id, mdl_cls, saver in (
+            ("RidgeAR", "ridge_ar_l2_v1", RidgeARModel, save_ridge_ar_bundle),
+            (
+                "LightGBM",
+                "lgbm_direct_quantile_v1",
+                LightGBMForecaster,
+                save_lightgbm_bundle,
+            ),
             (
                 "LightGBM_Over_RidgeAR",
+                "lgbm_residual_over_ridge_v1",
                 ResidualOverStatisticalModel,
                 save_residual_over_ridge_bundle,
             ),
@@ -136,6 +160,8 @@ def freeze_champion_models(
             )
             meta = {
                 "model_id": f"{scenario.scenario_id}_{h}m_{fam}",
+                "architecture_id": arch_id,
+                "feature_code_version": feat_code_hash,
                 "forecast_horizon": h,
                 "availability_scenario": scenario.label,
                 "controller_regime": "MULTI_ERA",
@@ -155,7 +181,6 @@ def freeze_champion_models(
                 meta,
                 allow_public_synthetic=allow_public_synthetic,
             )
-            # Immediate round-trip parity check
             loaded = load_frozen_bundle(
                 art_p,
                 man_p,
@@ -183,6 +208,7 @@ def freeze_champion_models(
                 {
                     "model_id": meta["model_id"],
                     "model_family": fam,
+                    "architecture_id": arch_id,
                     "horizon_min": h,
                     "artifact_path": str(art_p.name),
                     "manifest_path": str(man_p.name),
@@ -191,8 +217,12 @@ def freeze_champion_models(
             )
 
     freeze_manifest = {
-        "freeze_version": "phase1.3_v1",
+        "freeze_version": "phase1.4_v1",
+        "epoch_id": epoch_id or "default",
         "code_commit": current_git_commit(),
+        "feature_code_version": feat_code_hash,
+        "preprocessing_version": PREPROCESSING_VERSION,
+        "dataset_fingerprint": data_fp,
         "config_hash": cfg_hash,
         "scenario": dataclasses.asdict(scenario),
         "feature_names": names,
@@ -205,11 +235,14 @@ def freeze_champion_models(
         "earliest_prospective_cutoff_utc": _iso_utc(
             dev_last_epoch + int(embargo_hours * 3600)
         ),
+        "sufficiency_criteria": {
+            "min_observation_days": min_observation_days,
+            "min_eval_rows": min_eval_rows,
+        },
         "max_roundtrip_parity_diff": max_parity_diff,
         "models": frozen_entries,
         "prohibited_for_treatment": True,
     }
-    fm_path = fdir / "freeze_manifest.json"
     fm_path.write_text(json.dumps(freeze_manifest, indent=2), encoding="utf-8")
     return freeze_manifest
 
@@ -236,29 +269,43 @@ def evaluate_frozen_future_export(
     cfg_hash = dict_fingerprint(dataclasses.asdict(cfg))
     if fm.get("config_hash") != cfg_hash:
         raise ValueError("Frozen config_hash mismatch against current config.")
+    if (
+        fm.get("feature_code_version") is not None
+        and fm.get("feature_code_version") != compute_feature_code_version()
+    ):
+        raise ValueError(
+            "Feature-generation code hash mismatch vs frozen epoch."
+        )
 
     tables_raw = load_processed_tables(future_processed_dir)
     cgm_ev = np.asarray(tables_raw["cgm"]["event_utc"], dtype=np.int64)
     min_cutoff = int(fm["earliest_prospective_cutoff_epoch"])
-    post_mask = cgm_ev > min_cutoff
 
-    if int(np.sum(post_mask)) < 25:
+    # UTC-aligned 5-minute grid strictly after embargo
+    grid_start = ((min_cutoff // 300) + 1) * 300
+    grid_end = int(cgm_ev[-1]) if len(cgm_ev) else min_cutoff
+    grid_cutoffs = build_stable_prediction_grid(
+        grid_start, grid_end, step_sec=300
+    )
+
+    if len(grid_cutoffs) == 0:
         out = {
             "status": "NO_POST_FREEZE_DATA_AVAILABLE",
+            "sufficiency_status": "NO_POST_FREEZE_DATA_AVAILABLE",
             "earliest_prospective_cutoff_utc": fm[
                 "earliest_prospective_cutoff_utc"
             ],
-            "n_post_freeze_cutoffs": int(np.sum(post_mask)),
+            "n_post_freeze_cutoffs": 0,
+            "opportunity_accounting": {"total_scheduled": 0},
             "results": {},
         }
         rep_path.parent.mkdir(parents=True, exist_ok=True)
         rep_path.write_text(
-            "# Phase 1.3 Prospective Evaluation Report\n\n"
+            "# Phase 1.4 Prospective Evaluation Report\n\n"
             f"- **Status:** `{out['status']}`\n"
             f"- **Earliest Eligible Cutoff:** "
             f"`{out['earliest_prospective_cutoff_utc']}`\n"
-            f"- **Eligible Post-Freeze Cutoffs Found:** "
-            f"{out['n_post_freeze_cutoffs']}\n",
+            "- **Eligible Scheduled Opportunities Found:** 0\n",
             encoding="utf-8",
         )
         return out
@@ -267,12 +314,12 @@ def evaluate_frozen_future_export(
     scenario = AvailabilityScenario(**sc_dict)
     t_proj = apply_availability_scenario(tables_raw, scenario)
     cache_dir = Path(future_processed_dir).parent / "cache"
-    data_fp = dict_fingerprint({"n_cgm": len(cgm_ev), "prospective": True})
+    data_fp = compute_dataset_fingerprint(tables_raw)
     x_mat, names, _, _ = build_or_load_cached_features(
         cache_dir,
         data_fp,
         t_proj,
-        cgm_ev,
+        grid_cutoffs,
         cfg,
         scenario,
         tuple(fm["required_feature_groups"]),
@@ -281,10 +328,16 @@ def evaluate_frozen_future_export(
     if names != list(fm["feature_names"]):
         raise ValueError("Prospective feature schema mismatch vs frozen model.")
 
-    targets = build_targets(t_proj, cgm_ev, x_mat, names)
+    targets = build_targets(t_proj, grid_cutoffs, x_mat, names)
     bg_idx = names.index("bg_now")
+    roc_idx = names.index("bg_roc_15m")
     pers = PersistenceModel(bg_idx)
     eval_results: dict[int, dict[str, Any]] = {}
+    accounting: dict[int, dict[str, int]] = {}
+    crit = fm.get("sufficiency_criteria", {})
+    min_days = float(crit.get("min_observation_days", 14.0))
+    min_rows = int(crit.get("min_eval_rows", 2000))
+    obs_days = (int(grid_cutoffs[-1]) - int(grid_cutoffs[0])) / 86400.0
 
     for entry in fm["models"]:
         h = int(entry["horizon_min"])
@@ -296,56 +349,182 @@ def evaluate_frozen_future_export(
             expected_feature_names=names,
         )
         y = targets[f"y_bg_{h}m"]
-        valid = post_mask & ~np.isnan(y)
-        if int(np.sum(valid)) < 25:
+        matured = (grid_cutoffs + h * 60) <= grid_end
+        unmatured_cnt = int(np.sum(~matured))
+        missing_out_cnt = int(np.sum(matured & np.isnan(y)))
+        valid_out = matured & ~np.isnan(y)
+
+        try:
+            pt, lo_c, hi_c, ab, _ = loaded.predict(x_mat)
+            pred_fail = 0
+        except Exception:  # noqa: BLE001
+            pred_fail = len(grid_cutoffs)
+            accounting[h] = {
+                "total_scheduled": len(grid_cutoffs),
+                "usable_input": 0,
+                "successful_predictions": 0,
+                "abstentions": len(grid_cutoffs),
+                "missing_outcomes": missing_out_cnt,
+                "unmatured_outcomes": unmatured_cnt,
+                "prediction_failures": pred_fail,
+            }
             continue
-        pt, lo_c, hi_c, ab, _ = loaded.predict(x_mat[valid])
-        m_dict = compute_forecast_metrics(y[valid], pt, lo_c, hi_c, ab)
-        pt_p, _, _ = pers.predict_quantiles(x_mat[valid])
+
+        usable_mask = ~ab
+        succ_mask = valid_out & usable_mask
+        accounting[h] = {
+            "total_scheduled": len(grid_cutoffs),
+            "usable_input": int(np.sum(usable_mask)),
+            "successful_predictions": int(np.sum(succ_mask)),
+            "abstentions": int(np.sum(ab)),
+            "missing_outcomes": missing_out_cnt,
+            "unmatured_outcomes": unmatured_cnt,
+            "prediction_failures": pred_fail,
+        }
+        if int(np.sum(succ_mask)) < 25:
+            continue
+
+        m_dict = compute_forecast_metrics(
+            y[valid_out],
+            pt[valid_out],
+            lo_c[valid_out],
+            hi_c[valid_out],
+            ab[valid_out],
+        )
+        pt_p, _, _ = pers.predict_quantiles(x_mat[valid_out])
+        pt_d, _, _ = DampedLinearTrendModel(
+            bg_idx, roc_idx, h
+        ).predict_quantiles(x_mat[valid_out])
         m_dict["skill_vs_persistence"] = paired_skill_bootstrap(
-            y[valid], pt, pt_p, ~ab
+            y[valid_out], pt[valid_out], pt_p, ~ab[valid_out]
+        )
+        m_dict["skill_vs_damped_trend"] = paired_skill_bootstrap(
+            y[valid_out], pt[valid_out], pt_d, ~ab[valid_out]
         )
         eval_results.setdefault(h, {})[entry["model_family"]] = m_dict
 
+    # Matched RidgeAR comparison on each horizon
+    for h, models_map in eval_results.items():
+        if "RidgeAR" in models_map:
+            y = targets[f"y_bg_{h}m"]
+            matured = (grid_cutoffs + h * 60) <= grid_end
+            valid_out = matured & ~np.isnan(y)
+            ridge_entry = next(
+                e
+                for e in fm["models"]
+                if int(e["horizon_min"]) == h and e["model_family"] == "RidgeAR"
+            )
+            r_bundle = load_frozen_bundle(
+                fdir / ridge_entry["artifact_path"],
+                fdir / ridge_entry["manifest_path"],
+                cfg,
+                expected_config_hash=cfg_hash,
+                expected_feature_names=names,
+            )
+            pt_r, _, _, ab_r, _ = r_bundle.predict(x_mat[valid_out])
+            for fam, fam_entry in [
+                (
+                    f,
+                    next(
+                        e
+                        for e in fm["models"]
+                        if int(e["horizon_min"]) == h and e["model_family"] == f
+                    ),
+                )
+                for f in models_map
+                if f != "RidgeAR"
+            ]:
+                fb = load_frozen_bundle(
+                    fdir / fam_entry["artifact_path"],
+                    fdir / fam_entry["manifest_path"],
+                    cfg,
+                    expected_config_hash=cfg_hash,
+                    expected_feature_names=names,
+                )
+                pt_f, _, _, ab_f, _ = fb.predict(x_mat[valid_out])
+                models_map[fam]["skill_vs_ridge_ar"] = paired_skill_bootstrap(
+                    y[valid_out],
+                    pt_f,
+                    pt_r,
+                    (~ab_f) & (~ab_r),
+                )
+
+    max_succ = max(
+        (v["successful_predictions"] for v in accounting.values()), default=0
+    )
+    if not eval_results:
+        suff_status = (
+            "INSUFFICIENT_MATURED_OUTCOMES"
+            if obs_days < 1.0
+            else "POST_FREEZE_DATA_ACCUMULATING"
+        )
+    elif obs_days < min_days or max_succ < min_rows:
+        suff_status = "POST_FREEZE_DATA_ACCUMULATING"
+    else:
+        h30 = eval_results.get(30, {})
+        has_sig = any(
+            m.get("skill_vs_ridge_ar", {}).get("ci95_lo_pct", -1.0) > 0.0
+            for k, m in h30.items()
+            if k != "RidgeAR"
+        )
+        suff_status = (
+            "RESEARCH_EVIDENCE_SUFFICIENT"
+            if has_sig
+            else "RESEARCH_EVIDENCE_INCONCLUSIVE"
+        )
+
     out = {
-        "status": "PROSPECTIVE_EVALUATION_COMPLETE",
+        "status": "EVALUATION_EXECUTED",
+        "sufficiency_status": suff_status,
         "earliest_prospective_cutoff_utc": fm[
             "earliest_prospective_cutoff_utc"
         ],
-        "n_post_freeze_cutoffs": int(np.sum(post_mask)),
+        "n_post_freeze_cutoffs": len(grid_cutoffs),
+        "observation_days": round(obs_days, 2),
+        "opportunity_accounting": accounting,
         "results": eval_results,
     }
     lines = [
-        "# Phase 1.3 Prospective Evaluation Report",
+        "# Phase 1.4 Prospective Evaluation Report",
         "",
-        f"- **Status:** `{out['status']}`",
+        f"- **Execution Status:** `{out['status']}`",
+        f"- **Evidence Sufficiency:** `{suff_status}`",
         f"- **Earliest Eligible Cutoff:** "
         f"`{out['earliest_prospective_cutoff_utc']}`",
-        f"- **Eligible Post-Freeze Cutoffs:** {out['n_post_freeze_cutoffs']:,}",
+        f"- **Scheduled 5-Min Opportunities:** {len(grid_cutoffs):,} "
+        f"({out['observation_days']} days)",
         "",
     ]
     for h, models_map in sorted(eval_results.items()):
         lines.extend(
             [
                 f"## Horizon {h}m",
+                f"- Accounting: {accounting.get(h, {})}",
                 (
                     "| Model | n_eval | MAE | RMSE | PI90 Cov % | "
-                    "Skill vs Persist |"
+                    "Skill vs Persist | Skill vs RidgeAR |"
                 ),
-                "| --- | ---: | ---: | ---: | ---: | --- |",
+                "| --- | ---: | ---: | ---: | ---: | --- | --- |",
             ]
         )
         for fam, m in models_map.items():
-            sk = m.get("skill_vs_persistence", {})
-            sk_s = (
-                f"{sk['skill_pct']}% "
-                f"[{sk['ci95_lo_pct']}%, {sk['ci95_hi_pct']}%]"
-                if "skill_pct" in sk
+            sk_p = m.get("skill_vs_persistence", {})
+            sk_ps = (
+                f"{sk_p['skill_pct']}% "
+                f"[{sk_p['ci95_lo_pct']}%, {sk_p['ci95_hi_pct']}%]"
+                if "skill_pct" in sk_p
+                else "-"
+            )
+            sk_r = m.get("skill_vs_ridge_ar", {})
+            sk_rs = (
+                f"{sk_r['skill_pct']}% "
+                f"[{sk_r['ci95_lo_pct']}%, {sk_r['ci95_hi_pct']}%]"
+                if "skill_pct" in sk_r
                 else "-"
             )
             lines.append(
                 f"| {fam} | {m['n_eval']:,} | {m['mae']} | {m['rmse']} | "
-                f"{m['pi90_coverage_pct']}% | {sk_s} |"
+                f"{m['pi90_coverage_pct']}% | {sk_ps} | {sk_rs} |"
             )
         lines.append("")
     rep_path.parent.mkdir(parents=True, exist_ok=True)

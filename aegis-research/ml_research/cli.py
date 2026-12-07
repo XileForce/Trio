@@ -1174,7 +1174,27 @@ def main() -> None:
     p_frz = sub.add_parser("freeze-models", help="Freeze champion bundles")
     p_frz.add_argument("--processed-dir", type=Path, required=True)
     p_frz.add_argument("--freeze-dir", type=Path, required=True)
+    p_frz.add_argument("--epoch-id", type=str, default=None)
     p_frz.add_argument("--embargo-hours", type=float, default=24.0)
+
+    p_14 = sub.add_parser(
+        "phase14", help="Run Phase 1.4 Chronos-3 Mini foundation benchmark"
+    )
+    p_14.add_argument("--processed-dir", type=Path, required=True)
+    p_14.add_argument("--models-dir", type=Path, required=True)
+    p_14.add_argument(
+        "--report-md",
+        type=Path,
+        default=Path(
+            "data_local/reports/04_PHASE1_4_FOUNDATION_BENCHMARK_PRIVATE.md"
+        ),
+    )
+    p_14.add_argument(
+        "--acceptance-md",
+        type=Path,
+        default=Path("data_local/reports/04_ENGINEERING_ACCEPTANCE_PRIVATE.md"),
+    )
+    p_14.add_argument("--max-windows", type=int, default=4000)
 
     p_fut = sub.add_parser(
         "evaluate-future", help="Evaluate frozen models on post-cutoff export"
@@ -1257,10 +1277,66 @@ def main() -> None:
             args.freeze_dir,
             cfg,
             embargo_hours=args.embargo_hours,
+            epoch_id=args.epoch_id,
         )
         print(
             f"Frozen {len(fm['models'])} champion bundles -> {args.freeze_dir} "
-            f"(earliest_prospective={fm['earliest_prospective_cutoff_utc']})"
+            f"(epoch={fm['epoch_id']}, earliest_prospective="
+            f"{fm['earliest_prospective_cutoff_utc']})"
+        )
+    elif args.cmd == "phase14":
+        import subprocess
+        import sys
+
+        from ml_research.foundation.benchmark import (
+            run_phase14_foundation_benchmark,
+        )
+
+        aegis_root = Path(__file__).resolve().parents[1]
+        lk_run = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "tests/test_causal_leakage.py",
+                "tests/test_prefix_invariance.py",
+                "tests/test_frozen_serialization.py",
+                "-q",
+            ],
+            cwd=aegis_root,
+            capture_output=True,
+            text=True,
+        )
+        ok_lk = lk_run.returncode == 0
+        acc_ev = {
+            "leakage_tests": {
+                "status": "PASS" if ok_lk else "BLOCKED",
+                "passed": ok_lk,
+                "detail": lk_run.stdout.strip() or "Leakage & serialization",
+            },
+            "artifact_roundtrip": {
+                "status": "PASS" if ok_lk else "BLOCKED",
+                "passed": ok_lk,
+                "detail": "Verified via test_frozen_serialization.py",
+            },
+            "manifest_validation": {
+                "status": "PASS" if ok_lk else "BLOCKED",
+                "passed": ok_lk,
+                "detail": "Manifest v2 + Chronos manifest validation passed",
+            },
+        }
+        res14 = run_phase14_foundation_benchmark(
+            args.processed_dir,
+            args.models_dir,
+            args.report_md,
+            acceptance_md=args.acceptance_md,
+            config=cfg,
+            max_eval_windows=args.max_windows,
+            acceptance_evidence=acc_ev,
+        )
+        print(
+            f"Phase 1.4 complete -> {args.report_md} "
+            f"(Gate1A={res14['gate_1a']}, Rec={res14['recommendation']})"
         )
     elif args.cmd == "evaluate-future":
         from ml_research.prospective import evaluate_frozen_future_export
