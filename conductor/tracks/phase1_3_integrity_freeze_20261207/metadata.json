@@ -1,0 +1,8 @@
+{
+  "track_id": "phase1_3_integrity_freeze_20261207",
+  "type": "research_integrity_and_freeze",
+  "status": "awaiting_owner_gate",
+  "baseline_head": "257a9841f27aa2558735691cf0827539b6aa1443",
+  "created_at": "2026-12-07T14:47:00-08:00",
+  "updated_at": "2026-12-07T15:29:00-08:00"
+}

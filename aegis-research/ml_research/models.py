@@ -146,40 +146,56 @@ class LightGBMForecaster:
         n_estimators: int = 200,
         learning_rate: float = 0.05,
         num_leaves: int = 31,
+        fit_quantiles: bool = True,
     ) -> None:
         self.name = name
+        self.fit_quantiles = fit_quantiles
         self.params: dict[str, Any] = {
             "n_estimators": n_estimators,
             "learning_rate": learning_rate,
             "num_leaves": num_leaves,
             "subsample_for_bin": 50000,
             "min_child_samples": 20,
+            "force_col_wise": True,
             "n_jobs": -1,
             "verbose": -1,
             "random_state": 42,
         }
         self.m_pt = lgb.LGBMRegressor(**self.params)
-        self.m_lo = lgb.LGBMRegressor(
-            objective="quantile", alpha=0.05, **self.params
+        self.m_lo = (
+            lgb.LGBMRegressor(objective="quantile", alpha=0.05, **self.params)
+            if fit_quantiles
+            else None
         )
-        self.m_hi = lgb.LGBMRegressor(
-            objective="quantile", alpha=0.95, **self.params
+        self.m_hi = (
+            lgb.LGBMRegressor(objective="quantile", alpha=0.95, **self.params)
+            if fit_quantiles
+            else None
         )
 
     def fit(self, x: np.ndarray, y: np.ndarray) -> LightGBMForecaster:
-        """Fit point and quantile LightGBM heads on train."""
-        self.m_pt.fit(x, y)
-        self.m_lo.fit(x, y)
-        self.m_hi.fit(x, y)
+        """Fit point and optional quantile LightGBM heads on train."""
+        x32 = np.asarray(x, dtype=np.float32)
+        self.m_pt.fit(x32, y)
+        if (
+            self.fit_quantiles
+            and self.m_lo is not None
+            and self.m_hi is not None
+        ):
+            self.m_lo.fit(x32, y)
+            self.m_hi.fit(x32, y)
         return self
 
     def predict_quantiles(
         self, x: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return (point, q05, q95) predictions with crossing protection."""
-        pt = self.m_pt.predict(x)
-        lo = np.minimum(self.m_lo.predict(x), pt)
-        hi = np.maximum(self.m_hi.predict(x), pt)
+        x32 = np.asarray(x, dtype=np.float32)
+        pt = self.m_pt.predict(x32)
+        if not self.fit_quantiles or self.m_lo is None or self.m_hi is None:
+            return pt, pt.copy(), pt.copy()
+        lo = np.minimum(self.m_lo.predict(x32), pt)
+        hi = np.maximum(self.m_hi.predict(x32), pt)
         return pt, lo, hi
 
 
@@ -213,16 +229,27 @@ class XGBoostForecaster:
 
     def fit(self, x: np.ndarray, y: np.ndarray) -> XGBoostForecaster:
         """Fit point and multi-quantile XGBoost heads on train."""
-        self.m_pt.fit(x, y)
-        self.m_q.fit(x, y)
+        x32 = np.asarray(x, dtype=np.float32)
+        self.m_pt.fit(x32, y)
+        self.m_q.fit(x32, y)
         return self
 
     def predict_quantiles(
         self, x: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return (point, q05, q95) predictions."""
-        pt = self.m_pt.predict(x)
-        qs = self.m_q.predict(x)
+        x32 = np.asarray(x, dtype=np.float32)
+        if self.params.get("device") == "cuda":
+            dmat = xgb.DMatrix(x32)
+            pt = np.asarray(
+                self.m_pt.get_booster().predict(dmat), dtype=np.float64
+            )
+            qs = np.asarray(
+                self.m_q.get_booster().predict(dmat), dtype=np.float64
+            )
+        else:
+            pt = self.m_pt.predict(x32)
+            qs = self.m_q.predict(x32)
         lo = np.minimum(qs[:, 0], pt)
         hi = np.maximum(qs[:, 1], pt)
         return pt, lo, hi
@@ -236,6 +263,7 @@ class CalibratedGBDTClassifier:
         backend: str = "lightgbm",
         method: str = "sigmoid",
         n_estimators: int = 150,
+        device: str = "cpu",
     ) -> None:
         self.name = f"{backend.upper()}_Calibrated"
         self.backend = backend
@@ -245,6 +273,7 @@ class CalibratedGBDTClassifier:
                 n_estimators=n_estimators,
                 learning_rate=0.05,
                 num_leaves=31,
+                force_col_wise=True,
                 n_jobs=-1,
                 verbose=-1,
                 random_state=42,
@@ -255,6 +284,7 @@ class CalibratedGBDTClassifier:
                 learning_rate=0.05,
                 max_depth=4,
                 tree_method="hist",
+                device=device,
                 n_jobs=-1,
                 random_state=42,
             )

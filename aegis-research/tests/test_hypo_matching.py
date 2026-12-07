@@ -52,7 +52,8 @@ def test_hypo_matching_one_alarm_multiple_eps_and_fp_counting() -> None:
         cutoffs, bg, y_look, probs, abstained, horizon_min=60, threshold=0.50
     )
     assert res["n_episodes"] == 2
-    assert res["event_sensitivity"] == 1.0
+    assert res["tp_episodes"] == 1
+    assert res["event_sensitivity"] == 0.5
     assert res["fp_events_per_day"] > 0.0
     assert res["abstention_pre_pct"] > 0.0
     assert res["abstention_during_pct"] > 0.0
@@ -79,5 +80,40 @@ def test_rare_event_insufficient_data_and_regression_prob() -> None:
         np.zeros(len(cutoffs), dtype=bool),
         horizon_min=60,
     )
-    assert res["status"] == "INSUFFICIENT_DATA"
+    assert res["status"] == "INSUFFICIENT_DATA_RARE_EVENTS"
     assert res["n_episodes"] == 1
+
+
+def test_canonical_vs_available_separation_and_censoring() -> None:
+    """Canonical BG drives onset & censoring; 1 alarm cannot match 2 eps."""
+    cutoffs = np.arange(0, 120 * 300, 300, dtype=np.int64)
+    canon_bg = np.full(len(cutoffs), 115.0)
+    avail_bg = np.full(len(cutoffs), 115.0)
+    # Episode 1 at idx=40 (valid); Episode 2 at idx=50 (recurrent after 35m eug)
+    canon_bg[40:42] = 62.0
+    canon_bg[50:52] = 64.0
+    # Left-censored episode at idx=2 (< 60m from start) must be excluded
+    canon_bg[2:4] = 65.0
+
+    y_look = np.zeros(len(cutoffs))
+    y_look[28:40] = 1.0
+    y_look[42:50] = 1.0
+    # Continuous alarm from idx=35..49 (1 merged alarm episode)
+    probs = np.full(len(cutoffs), 0.05)
+    probs[35:49] = 0.85
+
+    res = evaluate_hypo_research(
+        cutoffs,
+        avail_bg,
+        y_look,
+        probs,
+        np.zeros(len(cutoffs), dtype=bool),
+        horizon_min=60,
+        threshold=0.5,
+        canonical_bg=canon_bg,
+        min_episodes_for_inference=2,
+    )
+    assert res["n_episodes"] == 2  # idx=2 left-censored excluded
+    assert res["n_recurrent"] == 1
+    assert res["tp_episodes"] == 1  # 1 alarm cannot claim 2 outcome episodes
+    assert res["event_sensitivity"] == 0.5

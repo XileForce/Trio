@@ -14,18 +14,17 @@ All artifacts are persisted via `ml_research/artifacts.py` using declarative, ve
 
 ### Serialization Inventory by Model Family
 
-| Model Family | Phase 1.2 Serialization Format | Core ML / Phase 2 Export Path | Notes & Readiness |
+Phase 1.3 freezes **only** the three supported research champion families (`RidgeAR`, `LightGBM`, `LightGBM_Over_RidgeAR`) with verified zero-pickle round-trip parity (`max_abs_diff < 1e-5`). Unsupported experimental families are explicitly marked below and excluded from frozen prospective evaluation.
+
+| Model Family | Phase 1.3 Frozen Support | Serialization Format | Core ML / Phase 2 Export Path |
 | --- | --- | --- | --- |
-| `Persistence` | Stateless rule | Native Swift / arithmetic | Ready (trivial) |
-| `RidgeAR` / `Linear` | JSON coefficients, intercept, scaler mean/scale, imputer medians | Native Swift dot-product or `coremltools` linear regressor | Ready (exact numerical parity) |
-| `BayesianRidge` | JSON posterior weights, alpha/lambda, scaler/imputer stats | Native Swift linear + analytic predictive variance | Ready (exact numerical parity) |
-| `PKPD` (Physiological) | JSON `PKPDConfig` & fitted constants (`isf`, `csf`, `dia_hours`, etc.) | Pure Swift physiological state estimator | Ready (no external ML runtime) |
-| `LightGBM` / `RecencyWeightedLightGBM` | LightGBM native text model (`model.txt`) + JSON preprocessing stats | `coremltools` tree ensemble converter or `LightGBM` C/Swift tree walker | Ready with `coremltools` conversion parity check in Phase 2 |
-| `ResidualOverStatistical` | Composite JSON manifest referencing base linear JSON + residual LightGBM `model.txt` | Two-stage linear + tree ensemble | Ready (sum of two exportable stages) |
-| `StackingEnsemble` | JSON meta-learner weights + sub-model manifest references | Swift meta-combination over exported sub-models | Ready (depends on base sub-models) |
-| `CompactGRU` (`PyTorch`) | `safetensors` (`state_dict` tensors) + JSON architecture config & scaler stats | `torch.export` / `coremltools` `MLProgram` (`ct.convert`) | Ready (small fixed-sequence tensor input, `<=24` steps) |
-| `ConformalCalibrator` | JSON quantile residuals (`q_lo`, `q_hi` / half-widths per horizon) | Native Swift post-processing | Ready |
-| Hypo Classifiers (`Logistic` / `LightGBM` + `Platt`/`Isotonic`) | JSON coefficients or LightGBM `model.txt` + JSON calibration curve | `coremltools` + Swift piecewise-linear / sigmoid post-processing | Ready |
+| `RidgeAR` | **Supported (Frozen Champion)** | Pure JSON (`coef`, `intercept`, `scaler`, `imputer`) | Native Swift dot-product or `coremltools` linear regressor |
+| `LightGBM` | **Supported (Frozen Champion)** | LightGBM native text (`model.txt` strings in JSON) + JSON gate/conformal | `coremltools` tree ensemble converter or C/Swift tree walker |
+| `LightGBM_Over_RidgeAR` | **Supported (Frozen Champion)** | Composite JSON (`RidgeAR` params + residual `LightGBM` text boosters) | Two-stage linear + tree ensemble |
+| `Persistence` | Stateless baseline | Stateless rule | Native Swift arithmetic |
+| `PKPD` (Physiological) | Research approximation only | JSON `PKPDConfig` & constants (not therapy settings) | Pure Swift physiological estimator |
+| `XGBoost` / `BayesianRidge` / `LightGBM_Recency` / `Ensemble_Convex` | **Unsupported for Freeze** | Not serialized in Phase 1.3 | Excluded from Phase 1.3 freeze |
+| `CompactGRU` / `CausalTCN` (`PyTorch`) | **Unsupported for Freeze** | Not serialized in Phase 1.3 (experimental challengers only) | Deferred unless sequence challengers outperform GBDTs |
 
 ---
 

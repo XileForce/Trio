@@ -89,14 +89,10 @@ class CausalTCNForecaster:
     ) -> np.ndarray:
         """Build causal sliding windows (N, C, seq_len) with zero leakage."""
         n, c = x_2d.shape
-        x_clean = np.nan_to_num(x_2d, nan=0.0).astype(np.float32)
-        out = np.zeros((n, c, seq_len), dtype=np.float32)
-        for i in range(n):
-            start = max(0, i - seq_len + 1)
-            win = x_clean[start : i + 1]
-            length = win.shape[0]
-            out[i, :, seq_len - length :] = win.T
-        return out
+        x_clean = np.nan_to_num(x_2d, nan=0.0).astype(np.float32, copy=False)
+        padded = np.zeros((n + seq_len - 1, c), dtype=np.float32)
+        padded[seq_len - 1 :] = x_clean
+        return np.lib.stride_tricks.sliding_window_view(padded, seq_len, axis=0)
 
     def fit(self, x_seq: np.ndarray, y: np.ndarray) -> CausalTCNForecaster:
         """Train TCN on train sequences using internal tail for early stop."""

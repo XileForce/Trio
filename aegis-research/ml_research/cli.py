@@ -1156,6 +1156,37 @@ def main() -> None:
     )
     p_12.add_argument("--fast", action="store_true")
 
+    p_13 = sub.add_parser("phase13", help="Run Phase 1.3 integrity benchmark")
+    p_13.add_argument("--processed-dir", type=Path, required=True)
+    p_13.add_argument("--models-dir", type=Path, required=True)
+    p_13.add_argument(
+        "--report-md",
+        type=Path,
+        default=Path("data_local/reports/03_PHASE1_3_BENCHMARK_PRIVATE.md"),
+    )
+    p_13.add_argument(
+        "--acceptance-md",
+        type=Path,
+        default=Path("data_local/reports/03_ENGINEERING_ACCEPTANCE_PRIVATE.md"),
+    )
+    p_13.add_argument("--fast", action="store_true")
+
+    p_frz = sub.add_parser("freeze-models", help="Freeze champion bundles")
+    p_frz.add_argument("--processed-dir", type=Path, required=True)
+    p_frz.add_argument("--freeze-dir", type=Path, required=True)
+    p_frz.add_argument("--embargo-hours", type=float, default=24.0)
+
+    p_fut = sub.add_parser(
+        "evaluate-future", help="Evaluate frozen models on post-cutoff export"
+    )
+    p_fut.add_argument("--freeze-dir", type=Path, required=True)
+    p_fut.add_argument("--future-processed-dir", type=Path, required=True)
+    p_fut.add_argument(
+        "--report-md",
+        type=Path,
+        default=Path("data_local/reports/03_PROSPECTIVE_EVAL_PRIVATE.md"),
+    )
+
     args = parser.parse_args()
     cfg = load_config()
     if args.cmd == "ingest":
@@ -1172,19 +1203,77 @@ def main() -> None:
             f"(C1={res['cohort1'].get('status')}, "
             f"C2={res['cohort2'].get('status')})"
         )
-    elif args.cmd == "phase12":
+    elif args.cmd in {"phase12", "phase13"}:
+        import subprocess
+        import sys
+
         from ml_research.phase12 import run_phase12
 
+        acc_ev = None
+        if args.cmd == "phase13":
+            aegis_root = Path(__file__).resolve().parents[1]
+            lk_run = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "tests/test_causal_leakage.py",
+                    "tests/test_prefix_invariance.py",
+                    "-q",
+                ],
+                cwd=aegis_root,
+                capture_output=True,
+                text=True,
+            )
+            acc_ev = {
+                "leakage_tests": {
+                    "status": "PASS" if lk_run.returncode == 0 else "BLOCKED",
+                    "passed": lk_run.returncode == 0,
+                    "detail": lk_run.stdout.strip()
+                    or lk_run.stderr.strip()
+                    or "Leakage & prefix-invariance suite",
+                }
+            }
+
+        acc_md = getattr(args, "acceptance_md", None)
         res12 = run_phase12(
             args.processed_dir,
             args.models_dir,
             args.report_md,
             cfg,
             run_full_sensitivity=not args.fast,
+            acceptance_evidence=acc_ev,
+            acceptance_report_md=acc_md,
         )
         print(
-            f"Phase 1.2 complete -> {args.report_md} "
-            f"(Decision={res12['final_decision']})"
+            f"{args.cmd} complete -> {args.report_md} "
+            f"(Gate1A={res12['gate_1a']}, Decision={res12['final_decision']})"
+        )
+    elif args.cmd == "freeze-models":
+        from ml_research.prospective import freeze_champion_models
+
+        fm = freeze_champion_models(
+            args.processed_dir,
+            args.freeze_dir,
+            cfg,
+            embargo_hours=args.embargo_hours,
+        )
+        print(
+            f"Frozen {len(fm['models'])} champion bundles -> {args.freeze_dir} "
+            f"(earliest_prospective={fm['earliest_prospective_cutoff_utc']})"
+        )
+    elif args.cmd == "evaluate-future":
+        from ml_research.prospective import evaluate_frozen_future_export
+
+        ev = evaluate_frozen_future_export(
+            args.freeze_dir,
+            args.future_processed_dir,
+            args.report_md,
+            cfg,
+        )
+        print(
+            f"Future evaluation -> {args.report_md} (status={ev['status']}, "
+            f"n_post_freeze={ev['n_post_freeze_cutoffs']})"
         )
 
 

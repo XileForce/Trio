@@ -14,7 +14,19 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
-from ml_research.artifacts import dict_fingerprint, save_lightgbm_bundle
+from ml_research.acceptance import (
+    check_privacy_containment_live,
+    check_trio_isolation_git,
+    evaluate_engineering_acceptance,
+    render_engineering_acceptance_md,
+)
+from ml_research.artifacts import (
+    dict_fingerprint,
+    load_frozen_bundle,
+    save_lightgbm_bundle,
+    save_residual_over_ridge_bundle,
+    save_ridge_ar_bundle,
+)
 from ml_research.availability import (
     DEFAULT_SCENARIOS,
     SCENARIO_A_ORACLE,
@@ -33,6 +45,7 @@ from ml_research.evaluation import (
     paired_skill_bootstrap,
     tune_pre_onset_threshold,
 )
+from ml_research.features import select_feature_columns
 from ml_research.hypo_research import (
     evaluate_hypo_research,
     regression_to_hypo_prob,
@@ -40,6 +53,7 @@ from ml_research.hypo_research import (
 from ml_research.ingest import load_processed_tables
 from ml_research.insulin_quality import (
     assess_insulin_history_at_cutoff,
+    insulin_tolerance_sensitivity,
 )
 from ml_research.models import (
     BayesianRidgeForecaster,
@@ -89,6 +103,7 @@ def _eval_scenario_forecast(
     data_fp: str,
     models_dir: Path | None,
     include_dl: bool = True,
+    allow_public_synthetic: bool = False,
 ) -> dict[str, Any]:
     """Evaluate all statistical & ML models under one availability scenario."""
     c2_groups = (
@@ -103,7 +118,14 @@ def _eval_scenario_forecast(
     )
     t_feat0 = time.perf_counter()
     x_mat, names, _, cache_hit = build_or_load_cached_features(
-        cache_dir, data_fp, tables_proj, cutoffs, cfg, scenario, c2_groups
+        cache_dir,
+        data_fp,
+        tables_proj,
+        cutoffs,
+        cfg,
+        scenario,
+        c2_groups,
+        allow_public_synthetic=allow_public_synthetic,
     )
     feat_sec = round(time.perf_counter() - t_feat0, 2)
     targets = build_targets(tables_proj, cutoffs, x_mat, names)
@@ -117,6 +139,24 @@ def _eval_scenario_forecast(
     bg_idx = idx_map["bg_now"]
     roc_idx = idx_map["bg_roc_15m"]
     xgb_dev = "cuda" if torch.cuda.is_available() else "cpu"
+
+    # Opportunity & abstention audit on holdout (even if all rows abstain)
+    opp_gate = AbstentionGate(cfg, requires_insulin=False).fit_ood_reference(
+        x_mat[splits.train_mask], names
+    )
+    ho_abs_all, ho_reasons_all = opp_gate.evaluate(
+        x_mat[splits.holdout_mask], names
+    )
+    reason_counts: dict[str, int] = {}
+    for flag, r_str in zip(ho_abs_all, ho_reasons_all):
+        if flag:
+            reason_counts[r_str] = reason_counts.get(r_str, 0) + 1
+    opportunity_audit = {
+        "n_holdout_opportunities": int(np.sum(splits.holdout_mask)),
+        "n_accepted": int(np.sum(~ho_abs_all)),
+        "n_abstained": int(np.sum(ho_abs_all)),
+        "abstention_reasons": reason_counts,
+    }
 
     horizons_out: dict[int, Any] = {}
     for h in (15, 30, 60):
@@ -193,26 +233,57 @@ def _eval_scenario_forecast(
 
             if (
                 models_dir is not None
-                and m_name == "LightGBM_Direct"
+                and m_name
+                in {"RidgeAR", "LightGBM_Direct", "LightGBM_Over_RidgeAR"}
                 and scenario.scenario_id in {"A_ORACLE", "C1_NEAR_RT"}
             ):
-                save_lightgbm_bundle(
-                    models_dir / "v2_bundles",
-                    mdl,
-                    names,
-                    cal,
-                    gate,
-                    metadata={
-                        "model_id": f"{scenario.scenario_id}_{h}m_LightGBM",
-                        "forecast_horizon": h,
-                        "availability_scenario": scenario.label,
-                        "controller_regime": "MULTI_ERA",
-                        "local_training_fingerprint": data_fp,
-                        "training_cutoff": _date_iso(int(cutoffs[tr][-1])),
-                        "config_hash": dict_fingerprint({"h": h}),
-                        "required_feature_groups": list(c2_groups),
-                    },
-                )
+                b_meta = {
+                    "model_id": f"{scenario.scenario_id}_{h}m_{m_name}",
+                    "forecast_horizon": h,
+                    "availability_scenario": scenario.label,
+                    "controller_regime": "MULTI_ERA",
+                    "local_training_fingerprint": data_fp,
+                    "training_cutoff": _date_iso(int(cutoffs[tr][-1])),
+                    "calibration_cutoff_utc": _date_iso(int(cutoffs[ca][-1])),
+                    "dev_holdout_end_utc": _date_iso(int(cutoffs[-1])),
+                    "config_hash": dict_fingerprint({"h": h}),
+                    "required_feature_groups": list(c2_groups),
+                }
+                if m_name == "LightGBM_Direct":
+                    save_lightgbm_bundle(
+                        models_dir / "v2_bundles",
+                        mdl,
+                        names,
+                        cal,
+                        gate,
+                        metadata=b_meta,
+                        allow_public_synthetic=allow_public_synthetic,
+                    )
+                elif (
+                    m_name == "RidgeAR" and scenario.scenario_id == "C1_NEAR_RT"
+                ):
+                    save_ridge_ar_bundle(
+                        models_dir / "v2_bundles",
+                        mdl,
+                        names,
+                        cal,
+                        gate,
+                        metadata=b_meta,
+                        allow_public_synthetic=allow_public_synthetic,
+                    )
+                elif (
+                    m_name == "LightGBM_Over_RidgeAR"
+                    and scenario.scenario_id == "C1_NEAR_RT"
+                ):
+                    save_residual_over_ridge_bundle(
+                        models_dir / "v2_bundles",
+                        mdl,
+                        names,
+                        cal,
+                        gate,
+                        metadata=b_meta,
+                        allow_public_synthetic=allow_public_synthetic,
+                    )
 
         # Stacking Ensemble (weights fitted on internal tr_val)
         if len(fitted_for_stack) == 3 and len(tr_val) >= 20:
@@ -329,6 +400,7 @@ def _eval_scenario_forecast(
         "is_simulated": scenario.is_simulated,
         "feature_build_sec": feat_sec,
         "cache_hit": cache_hit,
+        "opportunity_audit": opportunity_audit,
         "horizons": horizons_out,
     }
 
@@ -340,6 +412,7 @@ def _eval_insulin_complete_and_pkpd(
     scenario: AvailabilityScenario,
     cache_dir: Path,
     data_fp: str,
+    allow_public_synthetic: bool = False,
 ) -> dict[str, Any]:
     """Evaluate insulin-complete cohort + PK/PD sensitivity."""
     ins_st = tables_proj["insulin"]["start_utc"]
@@ -350,13 +423,20 @@ def _eval_insulin_complete_and_pkpd(
     if len(sub_cutoffs) < 200:
         return {"status": "INSUFFICIENT_DATA"}
 
-    # Audit InsulinHistoryQuality distribution
+    # Audit InsulinHistoryQuality distribution & tolerance sensitivity
     states: dict[str, int] = {}
     for t in sub_cutoffs:
         q = assess_insulin_history_at_cutoff(
             int(t), tables_proj["insulin"], cfg.pkpd.insulin_dia_min
         )
         states[q.state.value] = states.get(q.state.value, 0) + 1
+    tol_sens = insulin_tolerance_sensitivity(
+        sub_cutoffs,
+        tables_proj["insulin"],
+        coverages=(0.85, 0.95),
+        max_gaps_min=(15.0, 45.0),
+        required_lookback_min=cfg.pkpd.insulin_dia_min,
+    )
 
     splits = make_chronological_splits(
         sub_cutoffs,
@@ -422,10 +502,14 @@ def _eval_insulin_complete_and_pkpd(
             "direct",
         ),
         ("RidgeAR", RidgeARModel(), "direct"),
-        ("LightGBM_Direct", LightGBMForecaster(n_estimators=120), "direct"),
+        (
+            "LightGBM_Direct",
+            LightGBMForecaster(n_estimators=120, fit_quantiles=False),
+            "direct",
+        ),
         (
             "LightGBM_Residual_PKPD",
-            LightGBMForecaster(n_estimators=120),
+            LightGBMForecaster(n_estimators=120, fit_quantiles=False),
             "resid",
         ),
     ):
@@ -454,7 +538,9 @@ def _eval_insulin_complete_and_pkpd(
             "basal": round(base_b, 3),
             "isf": round(isf_f, 2),
             "csf": round(csf_f, 2),
+            "note": "research_approximation_only_not_therapy_settings",
         },
+        "tolerance_sensitivity": tol_sens,
         "mae_30m": out_m,
     }
 
@@ -476,6 +562,8 @@ def _eval_hypo_suite(
         x_mat[splits.train_mask], names
     )
 
+    xgb_dev = "cuda" if torch.cuda.is_available() else "cpu"
+    reg_cache: dict[int, tuple[Any, Any]] = {}
     results: dict[str, Any] = {}
     for target_key, h_min, bg_thr in (
         ("hypo_lt70_60m", 60, 70.0),
@@ -493,7 +581,7 @@ def _eval_hypo_suite(
             or int(np.sum(ho)) < 25
             or len(np.unique(y[tr])) < 2
         ):
-            results[target_key] = {"status": "INSUFFICIENT_DATA"}
+            results[target_key] = {"status": "INSUFFICIENT_DATA_RARE_EVENTS"}
             continue
 
         ca_all = splits.cal_mask
@@ -501,14 +589,17 @@ def _eval_hypo_suite(
         abs_ho, _ = gate.evaluate(x_mat[ho_all], names)
 
         cands: list[tuple[str, Any]] = [
-            ("Logistic_BG_Slope", SimpleLogisticBaseline(bg_idx, roc_idx)),
             (
-                "CalibratedLightGBM",
+                f"WindowAnyLowProb_Logistic_BG_Slope_{h_min}m",
+                SimpleLogisticBaseline(bg_idx, roc_idx),
+            ),
+            (
+                f"WindowAnyLowProb_CalibratedLightGBM_{h_min}m",
                 CalibratedGBDTClassifier("lightgbm", "sigmoid"),
             ),
             (
-                "CalibratedXGBoost",
-                CalibratedGBDTClassifier("xgboost", "sigmoid"),
+                f"WindowAnyLowProb_CalibratedXGBoost_{h_min}m",
+                CalibratedGBDTClassifier("xgboost", "sigmoid", device=xgb_dev),
             ),
         ]
         # Full regularized logistic
@@ -521,13 +612,17 @@ def _eval_hypo_suite(
             x_tr_s, y[tr].astype(int)
         )
 
-        # Regression-derived probs (LightGBM & BayesianRidge)
-        y_bg = targets.get(f"y_bg_{h_min}m", targets["y_bg_60m"])
-        tr_bg = splits.train_mask & ~np.isnan(y_bg)
-        lgb_reg = LightGBMForecaster(n_estimators=120).fit(
-            x_mat[tr_bg], y_bg[tr_bg]
-        )
-        bay_reg = BayesianRidgeForecaster().fit(x_mat[tr_bg], y_bg[tr_bg])
+        # Regression-derived endpoint probs (no silent 120m->60m fallback)
+        if h_min not in reg_cache:
+            y_bg = targets[f"y_bg_{h_min}m"]
+            tr_bg = splits.train_mask & ~np.isnan(y_bg)
+            lgb_reg = LightGBMForecaster(n_estimators=120).fit(
+                x_mat[tr_bg], y_bg[tr_bg]
+            )
+            bay_reg = BayesianRidgeForecaster().fit(x_mat[tr_bg], y_bg[tr_bg])
+            reg_cache[h_min] = (lgb_reg, bay_reg)
+        else:
+            lgb_reg, bay_reg = reg_cache[h_min]
 
         model_rows: dict[str, Any] = {}
         prob_sets: list[tuple[str, np.ndarray, np.ndarray]] = []
@@ -542,14 +637,14 @@ def _eval_hypo_suite(
             )
         prob_sets.append(
             (
-                "RegularizedLogistic_Full",
+                f"WindowAnyLowProb_RegLogistic_{h_min}m",
                 reg_lr.predict_proba(x_ca_s)[:, 1],
                 reg_lr.predict_proba(x_ho_s)[:, 1],
             )
         )
         for r_name, r_mdl in (
-            ("RegressionDerived_LightGBM", lgb_reg),
-            ("BayesianRegressionProb", bay_reg),
+            (f"EndpointProb_LightGBM_{h_min}m", lgb_reg),
+            (f"EndpointProb_BayesianRidge_{h_min}m", bay_reg),
         ):
             pt_c, lo_c, hi_c = r_mdl.predict_quantiles(x_mat[ca])
             pt_h, lo_h, hi_h = r_mdl.predict_quantiles(x_mat[ho])
@@ -561,6 +656,8 @@ def _eval_hypo_suite(
                 )
             )
 
+        canon_bg = targets.get("canonical_bg_at_t")
+        canon_ho = canon_bg[ho_all] if canon_bg is not None else None
         for m_name, p_ca, p_ho in prob_sets:
             p_ca_full = np.full(len(cutoffs), np.nan)
             p_ca_full[ca] = p_ca
@@ -584,6 +681,7 @@ def _eval_hypo_suite(
                 horizon_min=h_min,
                 threshold=thr,
                 bg_threshold=bg_thr,
+                canonical_bg=canon_ho,
             )
         results[target_key] = model_rows
     return results
@@ -659,6 +757,71 @@ def _eval_exercise_subtypes(
     return rows
 
 
+def _eval_c1_ablations(
+    x_full: np.ndarray,
+    names_full: list[str],
+    targets: dict[str, np.ndarray],
+    splits: Any,
+) -> list[dict[str, Any]]:
+    """Run modular feature ablations on C1_NEAR_RT (30m & 60m)."""
+    ablation_sets: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("cgm_only", ("cgm_history",)),
+        ("cgm+circadian", ("cgm_history", "circadian_time")),
+        ("cgm+heart_rate", ("cgm_history", "heart_rate")),
+        ("cgm+energy_steps", ("cgm_history", "energy_steps")),
+        ("cgm+sleep", ("cgm_history", "sleep")),
+        ("cgm+hrv_rhr", ("cgm_history", "hrv_rhr")),
+        (
+            "all_context",
+            (
+                "cgm_history",
+                "circadian_time",
+                "exercise_context",
+                "heart_rate",
+                "energy_steps",
+                "sleep",
+                "hrv_rhr",
+                "data_quality",
+            ),
+        ),
+    )
+    rows: list[dict[str, Any]] = []
+    for h in (30, 60):
+        y = targets[f"y_bg_{h}m"]
+        tr = splits.train_mask & ~np.isnan(y)
+        ho = splits.holdout_mask & ~np.isnan(y)
+        if int(np.sum(tr)) < 60 or int(np.sum(ho)) < 25:
+            continue
+        x_cgm, _, _ = select_feature_columns(
+            x_full, names_full, ("cgm_history",)
+        )
+        r_cgm = RidgeARModel().fit(x_cgm[tr], y[tr])
+        mae_r = float(
+            np.mean(np.abs(r_cgm.predict_quantiles(x_cgm[ho])[0] - y[ho]))
+        )
+        for ab_name, grps in ablation_sets:
+            x_sub, _, _ = select_feature_columns(x_full, names_full, grps)
+            lgb_m = LightGBMForecaster(
+                n_estimators=120, fit_quantiles=False
+            ).fit(x_sub[tr], y[tr])
+            mae_m = float(
+                np.mean(np.abs(lgb_m.predict_quantiles(x_sub[ho])[0] - y[ho]))
+            )
+            rows.append(
+                {
+                    "horizon": h,
+                    "ablation": ab_name,
+                    "n_features": x_sub.shape[1],
+                    "lgbm_mae": round(mae_m, 3),
+                    "ridge_cgm_mae": round(mae_r, 3),
+                    "skill_vs_ridge_cgm_pct": round(
+                        100.0 * (1.0 - mae_m / mae_r), 2
+                    ),
+                }
+            )
+    return rows
+
+
 def run_phase12(
     processed_dir: str | Path,
     models_dir: str | Path,
@@ -666,8 +829,10 @@ def run_phase12(
     config: Phase1Config | None = None,
     allow_public_synthetic: bool = False,
     run_full_sensitivity: bool = True,
+    acceptance_evidence: dict[str, dict[str, Any]] | None = None,
+    acceptance_report_md: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run complete Phase 1.2 evaluation and write private report."""
+    """Run complete Phase 1.3 evaluation and write private report."""
     rep_path = assert_private_output_path(
         report_md, allow_public_synthetic=allow_public_synthetic
     )
@@ -686,7 +851,7 @@ def run_phase12(
     m_dir = Path(models_dir)
     cgm_ev = np.asarray(tables_raw["cgm"]["event_utc"], dtype=np.int64)
 
-    # 1. Evaluate Primary Scenarios: A (Oracle), B (Conservative), C1 (Near-RT)
+    # 1. Evaluate Primary & Sensitivity Scenarios (including C5)
     scens_to_run = (
         (
             SCENARIO_A_ORACLE,
@@ -695,6 +860,7 @@ def run_phase12(
             DEFAULT_SCENARIOS["C2_MODERATE_DELAY"],
             DEFAULT_SCENARIOS["C3_DEXCOM_3H_EMBARGO"],
             DEFAULT_SCENARIOS["C4_INTERMITTENT_CTX"],
+            DEFAULT_SCENARIOS["C5_CORRELATED_GAPS"],
         )
         if run_full_sensitivity
         else (
@@ -705,10 +871,13 @@ def run_phase12(
     )
 
     scen_results: dict[str, Any] = {}
+    t_a_tables: dict[str, dict[str, list[Any]]] = {}
     t_c1_tables: dict[str, dict[str, list[Any]]] = {}
     for sc in scens_to_run:
         t_proj = apply_availability_scenario(tables_raw, sc)
-        if sc.scenario_id == "C1_NEAR_RT":
+        if sc.scenario_id == "A_ORACLE":
+            t_a_tables = t_proj
+        elif sc.scenario_id == "C1_NEAR_RT":
             t_c1_tables = t_proj
         scen_results[sc.scenario_id] = _eval_scenario_forecast(
             cgm_ev,
@@ -719,6 +888,7 @@ def run_phase12(
             data_fp,
             m_dir,
             include_dl=(sc.scenario_id in {"A_ORACLE", "C1_NEAR_RT"}),
+            allow_public_synthetic=allow_public_synthetic,
         )
 
     # Verify cache hit speed on C1
@@ -740,25 +910,40 @@ def run_phase12(
             "hrv_rhr",
             "data_quality",
         ),
+        allow_public_synthetic=allow_public_synthetic,
     )
     cache_read_sec = round(time.perf_counter() - t_c0, 3)
 
-    # 2. Insulin-Complete & PK/PD under Scenario A & C1
+    # 2. Insulin-Complete & PK/PD under Scenario A & C1 (reusing t_a_tables)
     ins_a = _eval_insulin_complete_and_pkpd(
         cgm_ev,
-        apply_availability_scenario(tables_raw, SCENARIO_A_ORACLE),
+        t_a_tables,
         cfg,
         SCENARIO_A_ORACLE,
         cache_dir,
         data_fp,
+        allow_public_synthetic=allow_public_synthetic,
     )
     ins_c1 = _eval_insulin_complete_and_pkpd(
-        cgm_ev, t_c1_tables, cfg, SCENARIO_C1_NEAR_RT, cache_dir, data_fp
+        cgm_ev,
+        t_c1_tables,
+        cfg,
+        SCENARIO_C1_NEAR_RT,
+        cache_dir,
+        data_fp,
+        allow_public_synthetic=allow_public_synthetic,
     )
 
     # 3. Regimes, Domain Shift & Trio Transfer under C1
     x_c1_full, names_c1_full, _, _ = build_or_load_cached_features(
-        cache_dir, data_fp, t_c1_tables, cgm_ev, cfg, SCENARIO_C1_NEAR_RT, None
+        cache_dir,
+        data_fp,
+        t_c1_tables,
+        cgm_ev,
+        cfg,
+        SCENARIO_C1_NEAR_RT,
+        None,
+        allow_public_synthetic=allow_public_synthetic,
     )
     regimes = classify_cutoffs_by_regime(cgm_ev, t_c1_tables)
     domain_shift = compute_domain_shift_report(
@@ -769,7 +954,38 @@ def run_phase12(
         cgm_ev, purge_gap_hours=cfg.splits.purge_gap_hours
     )
 
-    # 4. Rolling-Origin Folds on C1 (30m LightGBM vs RidgeAR)
+    ablations_c1 = _eval_c1_ablations(
+        x_c1_full, names_c1_full, t_c1_targets, c1_splits
+    )
+
+    trio_era_cmp: list[dict[str, Any]] = []
+    c1_30 = scen_results["C1_NEAR_RT"]["horizons"].get(30, {})
+    if c1_30.get("status") == "OK":
+        ho_m = c1_30["ho_mask"]
+        reg_ho = regimes[ho_m]
+        y_ho30 = c1_30["y_ho"]
+        pt_l, _, _, abs_l = c1_30["ho_preds"]["LightGBM_Direct"]
+        pt_r, _, _, _ = c1_30["ho_preds"]["RidgeAR"]
+        for grp_label, reg_mask in (
+            ("TRIO_ERA", reg_ho == "TRIO_ERA"),
+            ("OLDER_NON_TRIO", reg_ho != "TRIO_ERA"),
+        ):
+            m_ok = reg_mask & (~abs_l) & (~np.isnan(y_ho30))
+            cnt = int(np.sum(m_ok))
+            if cnt >= 20:
+                mae_l = float(np.mean(np.abs(pt_l[m_ok] - y_ho30[m_ok])))
+                mae_r = float(np.mean(np.abs(pt_r[m_ok] - y_ho30[m_ok])))
+                trio_era_cmp.append(
+                    {
+                        "era": grp_label,
+                        "n": cnt,
+                        "lgbm_mae": round(mae_l, 3),
+                        "ridge_mae": round(mae_r, 3),
+                        "skill_pct": round(100.0 * (1.0 - mae_l / mae_r), 2),
+                    }
+                )
+
+    # 4. Rolling-Origin Folds on C1 (30m, fit_quantiles=False)
     folds_out: list[dict[str, Any]] = []
     try:
         folds = make_rolling_origin_folds(cgm_ev, n_folds=4)
@@ -780,7 +996,7 @@ def run_phase12(
             if int(np.sum(tr_f)) < 50 or int(np.sum(ho_f)) < 25:
                 continue
             r_m = RidgeARModel().fit(x_c1_full[tr_f], y30[tr_f])
-            l_m = LightGBMForecaster(n_estimators=120).fit(
+            l_m = LightGBMForecaster(n_estimators=120, fit_quantiles=False).fit(
                 x_c1_full[tr_f], y30[tr_f]
             )
             mae_r = float(
@@ -841,8 +1057,104 @@ def run_phase12(
     peak_rss_mb = round(proc.memory_info().rss / (1024.0 * 1024.0), 2)
     total_sec = round(time.perf_counter() - t_start, 2)
 
-    # Determine Gate 1 status
-    gate_1a = "PASS"
+    # Real Evidence-Backed Engineering Acceptance (Gate 1A)
+    repo_root = Path(__file__).resolve().parents[2]
+    ev_map: dict[str, dict[str, Any]] = dict(acceptance_evidence or {})
+    ev_map.setdefault("privacy_enforcement", check_privacy_containment_live())
+    ev_map.setdefault(
+        "cache_correctness",
+        {
+            "status": "PASS" if hit_verify else "BLOCKED",
+            "passed": bool(hit_verify),
+            "detail": (
+                f"Atomic content-hashed cache hit verified ({cache_read_sec}s)"
+                if hit_verify
+                else "Cache hit verification failed"
+            ),
+        },
+    )
+    ev_map.setdefault(
+        "insulin_quality",
+        {
+            "status": "PASS" if ins_c1.get("status") == "OK" else "UNVERIFIED",
+            "passed": ins_c1.get("status") == "OK",
+            "detail": (
+                f"5-state insulin assessment under C1: {ins_c1.get('status')}"
+            ),
+        },
+    )
+    ev_map.setdefault("trio_isolation", check_trio_isolation_git(repo_root))
+
+    # Verify artifact round-trip and manifest validation on saved C1 bundles
+    b_dir = m_dir / "v2_bundles"
+    if (b_dir / "C1_NEAR_RT_30m_LightGBM_Direct.bundle.json").exists():
+        try:
+            probe_x = c1_30["x_ho"][: min(30, len(c1_30["x_ho"]))]
+            max_diff = 0.0
+            for m_nm, art_stem in (
+                ("RidgeAR", "C1_NEAR_RT_30m_RidgeAR"),
+                ("LightGBM_Direct", "C1_NEAR_RT_30m_LightGBM_Direct"),
+                (
+                    "LightGBM_Over_RidgeAR",
+                    "C1_NEAR_RT_30m_LightGBM_Over_RidgeAR",
+                ),
+            ):
+                ap = b_dir / f"{art_stem}.bundle.json"
+                mp = b_dir / f"{art_stem}.manifest_v2.json"
+                lb = load_frozen_bundle(ap, mp, cfg)
+                pt_r, lo_r, hi_r, _, _ = lb.predict(probe_x)
+                pt_o, lo_o, hi_o, _ = c1_30["ho_preds"][m_nm]
+                d = float(
+                    max(
+                        np.max(np.abs(pt_o[: len(probe_x)] - pt_r)),
+                        np.max(np.abs(lo_o[: len(probe_x)] - lo_r)),
+                        np.max(np.abs(hi_o[: len(probe_x)] - hi_r)),
+                    )
+                )
+                max_diff = max(max_diff, d)
+            ev_map.setdefault(
+                "artifact_roundtrip",
+                {
+                    "status": "PASS" if max_diff < 1e-4 else "BLOCKED",
+                    "passed": max_diff < 1e-4,
+                    "detail": (
+                        f"3-champion round-trip max_abs_diff={max_diff:.2e}"
+                    ),
+                },
+            )
+            ev_map.setdefault(
+                "manifest_validation",
+                {
+                    "status": "PASS",
+                    "passed": True,
+                    "detail": (
+                        "Manifest v2 SHA-256, schema, and safety flags "
+                        "verified on all 3 champions."
+                    ),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            ev_map.setdefault(
+                "artifact_roundtrip",
+                {"status": "BLOCKED", "passed": False, "detail": str(exc)},
+            )
+            ev_map.setdefault(
+                "manifest_validation",
+                {"status": "BLOCKED", "passed": False, "detail": str(exc)},
+            )
+
+    acc_res = evaluate_engineering_acceptance(ev_map)
+    gate_1a = acc_res["overall_status"]
+
+    if acceptance_report_md is not None:
+        acc_path = assert_private_output_path(
+            acceptance_report_md, allow_public_synthetic=allow_public_synthetic
+        )
+        acc_path.parent.mkdir(parents=True, exist_ok=True)
+        acc_path.write_text(
+            render_engineering_acceptance_md(acc_res), encoding="utf-8"
+        )
+
     gate_1b = (
         "PROMISING_OFFLINE_LIFT"
         if c1_30.get("status") == "OK"
@@ -854,11 +1166,12 @@ def run_phase12(
         else "RETAIN_STATISTICAL_BASELINE"
     )
     gate_1c = "PROSPECTIVE_VALIDATION_PENDING"
-    final_decision = (
-        "PROMISING_PROSPECTIVE_VALIDATION_PENDING"
-        if gate_1b == "PROMISING_OFFLINE_LIFT"
-        else "RETAIN_STATISTICAL_BASELINE"
-    )
+    if gate_1a == "BLOCKED":
+        final_decision = "BLOCKED_BY_ENGINEERING_GATE"
+    elif gate_1b == "PROMISING_OFFLINE_LIFT":
+        final_decision = "PROMISING_PROSPECTIVE_VALIDATION_PENDING"
+    else:
+        final_decision = "RETAIN_STATISTICAL_BASELINE"
 
     report_text = _render_phase12_report(
         scen_results=scen_results,
@@ -880,7 +1193,10 @@ def run_phase12(
             "gate_1b": gate_1b,
             "gate_1c": gate_1c,
             "final_decision": final_decision,
+            "acceptance": acc_res,
         },
+        ablations_c1=ablations_c1,
+        trio_era_cmp=trio_era_cmp,
     )
     rep_path.parent.mkdir(parents=True, exist_ok=True)
     rep_path.write_text(report_text, encoding="utf-8")
@@ -906,6 +1222,8 @@ def _render_phase12_report(
     wk_subtypes: list[dict[str, Any]],
     perf: dict[str, Any],
     gates: dict[str, Any],
+    ablations_c1: list[dict[str, Any]] | None = None,
+    trio_era_cmp: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = [
         "# Phase 1.2 — Scientific Validity & ML Benchmark Report",
@@ -955,11 +1273,20 @@ def _render_phase12_report(
         ["", "## 3. Forecast Performance Across Availability Scenarios"]
     )
     for sc_id, sc_data in scen_results.items():
+        opp = sc_data.get("opportunity_audit", {})
         lines.append(
             f"### Scenario `{sc_id}` (`{sc_data['label']}`, "
             f"feat_build={sc_data['feature_build_sec']}s, "
             f"cache_hit={sc_data['cache_hit']})"
         )
+        if opp:
+            n_opp = opp.get("n_holdout_opportunities", 0)
+            lines.append(
+                f"- **Opportunities:** {n_opp:,} "
+                f"| **Accepted:** {opp.get('n_accepted', 0):,} "
+                f"| **Abstained:** {opp.get('n_abstained', 0):,} "
+                f"| **Reasons:** {opp.get('abstention_reasons', {})}"
+            )
         for h, h_data in sc_data["horizons"].items():
             if h_data.get("status") != "OK":
                 lines.append(f"- {h}m: `INSUFFICIENT_DATA`")
@@ -1059,11 +1386,11 @@ def _render_phase12_report(
     )
     for t_key, models_dict in hypo_res.items():
         lines.append(f"### Target: `{t_key}`")
-        if (
-            isinstance(models_dict, dict)
-            and models_dict.get("status") == "INSUFFICIENT_DATA"
-        ):
-            lines.append("- `INSUFFICIENT_DATA`")
+        if isinstance(models_dict, dict) and models_dict.get("status") in {
+            "INSUFFICIENT_DATA",
+            "INSUFFICIENT_DATA_RARE_EVENTS",
+        }:
+            lines.append(f"- `{models_dict.get('status')}`")
             continue
         lines.extend(
             [
@@ -1114,6 +1441,40 @@ def _render_phase12_report(
                 f"| {r['reject_target_pct']}% | {r['n_accepted']:,} | "
                 f"{r['coverage_pct']}% | {r['model_mae']} | "
                 f"{r['matched_base_mae']} | {r['skill_pct']}% |"
+            )
+
+    if trio_era_cmp:
+        lines.extend(
+            [
+                "",
+                "### Trio-Era vs Older Controller Regimes (C1, 30m)",
+                "| Era | n | LightGBM MAE | RidgeAR MAE | Skill % |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in trio_era_cmp:
+            lines.append(
+                f"| `{row['era']}` | {row['n']:,} | {row['lgbm_mae']} | "
+                f"{row['ridge_mae']} | {row['skill_pct']}% |"
+            )
+
+    if ablations_c1:
+        lines.extend(
+            [
+                "",
+                "### C1 Feature Group Ablations vs CGM-Only RidgeAR",
+                (
+                    "| Horizon | Ablation | Features | LightGBM MAE | "
+                    "RidgeCGM MAE | Skill % |"
+                ),
+                "| ---: | --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for ab in ablations_c1:
+            lines.append(
+                f"| {ab['horizon']}m | `{ab['ablation']}` | "
+                f"{ab['n_features']} | {ab['lgbm_mae']} | "
+                f"{ab['ridge_cgm_mae']} | {ab['skill_vs_ridge_cgm_pct']}% |"
             )
 
     lines.extend(

@@ -31,7 +31,7 @@ def test_phase12_end_to_end_synthetic(tmp_path: Path) -> None:
         allow_public_synthetic=True,
         run_full_sensitivity=False,
     )
-    assert res["gate_1a"] == "PASS"
+    assert res["gate_1a"] == "UNVERIFIED"
     assert res["gate_1c"] == "PROSPECTIVE_VALIDATION_PENDING"
     assert report_md.exists()
     text = report_md.read_text(encoding="utf-8")

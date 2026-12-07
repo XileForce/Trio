@@ -12,6 +12,7 @@ BLOCKED_ARTIFACT_EXTENSIONS: frozenset[str] = frozenset(
         ".zip",
         ".parquet",
         ".csv",
+        ".tsv",
         ".sqlite",
         ".db",
         ".pkl",
@@ -24,10 +25,13 @@ BLOCKED_ARTIFACT_EXTENSIONS: frozenset[str] = frozenset(
         ".onnx",
         ".mlmodel",
         ".mlpackage",
+        ".safetensors",
+        ".bin",
         ".h5",
         ".hdf5",
         ".feather",
         ".ipc",
+        ".log",
     }
 )
 
@@ -85,26 +89,37 @@ def _norm_rel(path: str | Path) -> str:
     return str(path).replace("\\", "/").lstrip("./")
 
 
+_AEGIS_ROOT = Path(__file__).resolve().parents[1]
+_ALLOWED_PRIVATE_ROOTS: tuple[Path, ...] = (
+    (_AEGIS_ROOT / "data_local").resolve(strict=False),
+    (_AEGIS_ROOT / "models_local").resolve(strict=False),
+    (_AEGIS_ROOT / "exports").resolve(strict=False),
+    (_AEGIS_ROOT / "apple_health_export").resolve(strict=False),
+)
+
+
 def is_private_local_path(path: str | Path) -> bool:
-    """Return True if path resides inside gitignored local or temp dirs."""
-    norm = _norm_rel(path)
-    if any(
-        seg in norm
-        for seg in (
-            "data_local/",
-            "models_local/",
-            "exports/",
-            "apple_health_export/",
-        )
-    ):
-        return True
+    """Return True if resolved path resides strictly inside private dirs."""
     try:
-        resolved = Path(path).resolve()
-        tmp_root = Path(tempfile.gettempdir()).resolve()
-        if resolved == tmp_root or tmp_root in resolved.parents:
-            return True
+        p = Path(path)
+        if not p.is_absolute():
+            # Resolve relative to cwd, aegis-research root, or repo root
+            candidates = [
+                p.resolve(strict=False),
+                (_AEGIS_ROOT / p).resolve(strict=False),
+                (_AEGIS_ROOT.parent / p).resolve(strict=False),
+            ]
+        else:
+            candidates = [p.resolve(strict=False)]
+
+        tmp_root = Path(tempfile.gettempdir()).resolve(strict=False)
+        allowed = (*_ALLOWED_PRIVATE_ROOTS, tmp_root)
+        for resolved in candidates:
+            for root in allowed:
+                if resolved == root or root in resolved.parents:
+                    return True
     except OSError:
-        pass
+        return False
     return False
 
 
@@ -147,6 +162,13 @@ def scan_staged_or_file(
     ext = Path(norm).suffix.lower()
     if ext in BLOCKED_ARTIFACT_EXTENSIONS and not norm.endswith(".schema.json"):
         violations.append(f"blocked_artifact_extension:{ext}")
+
+    if (
+        lower_name.endswith(".bundle.json")
+        or lower_name.endswith(".manifest_v2.json")
+        or lower_name.endswith(".manifest.json")
+    ) and "schemas/" not in norm:
+        violations.append(f"blocked_model_artifact_json:{norm}")
 
     if "_private." in lower_name:
         violations.append(f"private_marked_filename:{norm}")

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import copy
+import hashlib
 from dataclasses import dataclass
 from typing import Any
+
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,9 @@ class AvailabilityScenario:
     require_completed_interval: bool = False
     context_dropout_frac: float = 0.0
     dropout_seed: int = 42
+    correlated_gap_block_sec: int = 0
+    correlated_gap_frac: float = 0.0
+    assumption_tag: str = "SIMULATED_ASSUMPTION_NOT_DEVICE_VERIFIED"
 
 
 SCENARIO_A_ORACLE = AvailabilityScenario(
@@ -98,6 +103,23 @@ SCENARIO_C4_INTERMITTENT_CTX = AvailabilityScenario(
     context_dropout_frac=0.30,
 )
 
+SCENARIO_C5_CORRELATED_GAPS = AvailabilityScenario(
+    scenario_id="C5_CORRELATED_GAPS",
+    label="SIMULATED_CORRELATED_GAPS_NOT_DEVICE_VERIFIED",
+    is_simulated=True,
+    cgm_delay_sec=180,
+    bolus_delay_sec=600,
+    basal_end_delay_sec=900,
+    meal_delay_sec=300,
+    wearable_delay_sec=600,
+    workout_end_delay_sec=600,
+    sleep_end_delay_sec=3600,
+    require_completed_interval=True,
+    context_dropout_frac=0.10,
+    correlated_gap_block_sec=7200,
+    correlated_gap_frac=0.15,
+)
+
 DEFAULT_SCENARIOS: dict[str, AvailabilityScenario] = {
     "A_ORACLE": SCENARIO_A_ORACLE,
     "B_CONSERVATIVE_HK": SCENARIO_B_CONSERVATIVE_HK,
@@ -105,7 +127,17 @@ DEFAULT_SCENARIOS: dict[str, AvailabilityScenario] = {
     "C2_MODERATE_DELAY": SCENARIO_C2_MODERATE_DELAY,
     "C3_DEXCOM_3H_EMBARGO": SCENARIO_C3_DEXCOM_3H_EMBARGO,
     "C4_INTERMITTENT_CTX": SCENARIO_C4_INTERMITTENT_CTX,
+    "C5_CORRELATED_GAPS": SCENARIO_C5_CORRELATED_GAPS,
 }
+
+
+def build_stable_prediction_grid(
+    t_start_utc: int, t_end_utc: int, step_sec: int = 300
+) -> np.ndarray:
+    """Build 5-min prediction grid independent of canonical CGM arrival."""
+    if t_end_utc < t_start_utc or step_sec <= 0:
+        return np.empty(0, dtype=np.int64)
+    return np.arange(t_start_utc, t_end_utc + 1, step_sec, dtype=np.int64)
 
 
 def resolve_point_in_time_cgm(
@@ -167,12 +199,28 @@ def resolve_point_in_time_cgm(
     return out_t, out_v, out_s, out_lh, out_dow, out_tz
 
 
-def _deterministic_keep(idx: int, seed: int, drop_frac: float) -> bool:
+def _deterministic_keep_record(
+    record_key: str,
+    event_ts: int,
+    seed: int,
+    drop_frac: float,
+    block_sec: int = 0,
+    block_drop_frac: float = 0.0,
+) -> bool:
+    """Stable record-identity & correlated-block dropout (prefix-invariant)."""
+    if block_sec > 0 and block_drop_frac > 0.0:
+        blk_id = event_ts // block_sec
+        bh = hashlib.blake2b(
+            f"blk:{seed}:{blk_id}".encode("utf-8"), digest_size=4
+        ).digest()
+        if (int.from_bytes(bh, "little") / 4294967296.0) < block_drop_frac:
+            return False
     if drop_frac <= 0.0:
         return True
-    # Deterministic hash mix so prefix invariance holds across append!
-    h = ((idx + 1) * 2654435761 ^ seed * 2246822519) & 0xFFFFFFFF
-    return (h / 4294967296.0) >= drop_frac
+    h = hashlib.blake2b(
+        f"{seed}:{record_key}".encode("utf-8"), digest_size=4
+    ).digest()
+    return (int.from_bytes(h, "little") / 4294967296.0) >= drop_frac
 
 
 def apply_availability_scenario(
@@ -180,8 +228,12 @@ def apply_availability_scenario(
     scenario: AvailabilityScenario,
 ) -> dict[str, dict[str, list[Any]]]:
     """Project tables under an availability scenario without mutating raw."""
-    out = copy.deepcopy(tables)
-    assumption = scenario.label
+    out = {k: dict(v) for k, v in tables.items()}
+    assumption = (
+        f"{scenario.label}|{scenario.assumption_tag}"
+        if scenario.is_simulated
+        else scenario.label
+    )
 
     def _set_avail(
         tbl: dict[str, list[Any]],
@@ -270,10 +322,20 @@ def apply_availability_scenario(
         ens = tbl.get("event_end_utc", tbl["end_utc"])
         recs = tbl.get("record_created_utc", tbl.get("hk_creation_utc", ens))
         rts = tbl["record_type"]
+        srcs = tbl.get("source_name", [""] * len(sts))
         av_w: list[int] = []
-        for idx, (rt, st, en, rc) in enumerate(zip(rts, sts, ens, recs)):
-            if not _deterministic_keep(
-                idx, scenario.dropout_seed, scenario.context_dropout_frac
+        has_drop = (
+            scenario.context_dropout_frac > 0.0
+            or scenario.correlated_gap_frac > 0.0
+        )
+        for rt, st, en, rc, src in zip(rts, sts, ens, recs, srcs):
+            if has_drop and not _deterministic_keep_record(
+                f"w:{rt}:{st}:{en}:{src}",
+                int(st),
+                scenario.dropout_seed,
+                scenario.context_dropout_frac,
+                scenario.correlated_gap_block_sec,
+                scenario.correlated_gap_frac,
             ):
                 av_w.append(-1)
                 continue
@@ -301,10 +363,20 @@ def apply_availability_scenario(
         sts = tbl["start_utc"]
         ens = tbl.get("event_end_utc", tbl["end_utc"])
         recs = tbl.get("record_created_utc", tbl.get("hk_creation_utc", ens))
+        wtypes = tbl.get("activity_type", [""] * len(sts))
         av_wk: list[int] = []
-        for idx, (st, en, rc) in enumerate(zip(sts, ens, recs)):
-            if not _deterministic_keep(
-                idx, scenario.dropout_seed + 17, scenario.context_dropout_frac
+        has_drop = (
+            scenario.context_dropout_frac > 0.0
+            or scenario.correlated_gap_frac > 0.0
+        )
+        for st, en, rc, wt in zip(sts, ens, recs, wtypes):
+            if has_drop and not _deterministic_keep_record(
+                f"wk:{wt}:{st}:{en}",
+                int(st),
+                scenario.dropout_seed + 17,
+                scenario.context_dropout_frac,
+                scenario.correlated_gap_block_sec,
+                scenario.correlated_gap_frac,
             ):
                 av_wk.append(-1)
                 continue

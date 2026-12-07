@@ -142,19 +142,35 @@ def paired_skill_bootstrap(
     rng = np.random.default_rng(seed)
     b_size = min(block_size, max(6, n // 6))
     n_blocks = max(1, math.ceil(n / b_size))
-    offsets = np.arange(b_size)
+    rem = n - (n_blocks - 1) * b_size
 
-    skills: list[float] = []
-    for _ in range(n_boot):
-        starts = rng.integers(0, n, size=n_blocks)
-        idx = (starts[:, None] + offsets[None, :]).ravel()[:n] % n
-        bm = float(np.mean(ae_m[idx]))
-        bb = float(np.mean(ae_b[idx]))
-        if bb > 1e-9:
-            skills.append(1.0 - (bm / bb))
+    # Exact O(N) circular prefix sums: identical to gathering n wrapped indices
+    ext_m = np.concatenate(([0.0], ae_m, ae_m[:b_size]))
+    ext_b = np.concatenate(([0.0], ae_b, ae_b[:b_size]))
+    cs_m = np.cumsum(ext_m)
+    cs_b = np.cumsum(ext_b)
 
-    ci_lo = float(np.quantile(skills, 0.025)) if skills else skill
-    ci_hi = float(np.quantile(skills, 0.975)) if skills else skill
+    blk_full_m = cs_m[b_size : n + b_size] - cs_m[:n]
+    blk_full_b = cs_b[b_size : n + b_size] - cs_b[:n]
+    blk_last_m = cs_m[rem : n + rem] - cs_m[:n]
+    blk_last_b = cs_b[rem : n + rem] - cs_b[:n]
+
+    starts = rng.integers(0, n, size=(n_boot, n_blocks))
+    if n_blocks > 1:
+        sum_m = (
+            blk_full_m[starts[:, :-1]].sum(axis=1) + blk_last_m[starts[:, -1]]
+        )
+        sum_b = (
+            blk_full_b[starts[:, :-1]].sum(axis=1) + blk_last_b[starts[:, -1]]
+        )
+    else:
+        sum_m = blk_last_m[starts[:, 0]]
+        sum_b = blk_last_b[starts[:, 0]]
+
+    valid_b = sum_b > 1e-9
+    skills_arr = 1.0 - (sum_m[valid_b] / sum_b[valid_b])
+    ci_lo = float(np.quantile(skills_arr, 0.025)) if len(skills_arr) else skill
+    ci_hi = float(np.quantile(skills_arr, 0.975)) if len(skills_arr) else skill
     return {
         "n_common": n,
         "skill_pct": round(100.0 * skill, 2),

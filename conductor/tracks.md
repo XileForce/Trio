@@ -11,3 +11,7 @@
 ---
 - [x] **Track: Phase 1.2 — Scientific Validity, Data Integrity & Model Optimization**
   *Link: [./tracks/phase1_2_scientific_rigor_20261207/index.md](./tracks/phase1_2_scientific_rigor_20261207/index.md)*
+
+---
+- [x] **Track: Phase 1.3 — Research Integrity, Model Freeze & Prospective Readiness**
+  *Link: [./tracks/phase1_3_integrity_freeze_20261207/index.md](./tracks/phase1_3_integrity_freeze_20261207/index.md)*

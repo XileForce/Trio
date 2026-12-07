@@ -54,8 +54,9 @@ def build_targets(
     )
 
     out: dict[str, np.ndarray] = {}
-    for h in (5, 15, 30, 60):
+    for h in (5, 15, 30, 60, 120):
         out[f"y_bg_{h}m"] = np.full(n, np.nan, dtype=np.float64)
+    out["canonical_bg_at_t"] = np.full(n, np.nan, dtype=np.float64)
 
     for h in (15, 30, 60):
         out[f"y_pkpd_base_{h}m"] = np.full(n, np.nan, dtype=np.float64)
@@ -76,7 +77,8 @@ def build_targets(
 
     for i in range(n):
         t = int(cutoffs_utc[i])
-        for h in (5, 15, 30, 60):
+        out["canonical_bg_at_t"][i] = _match_cgm_value(cgm_ev, cgm_v, t)
+        for h in (5, 15, 30, 60, 120):
             out[f"y_bg_{h}m"][i] = _match_cgm_value(cgm_ev, cgm_v, t + h * 60)
 
         # Track A PK/PD baseline & residual

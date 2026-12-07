@@ -67,6 +67,95 @@ _ACTIVITY_STD_MAP: dict[str, str] = {
     "rhr_latest_bpm": "hrv_rhr",
 }
 
+_COL_TO_LEGACY_GROUP: dict[str, str] = {
+    "bg_now": "cgm_history",
+    "cgm_age_sec": "cgm_history",
+    "bg_delta_5m": "cgm_history",
+    "bg_delta_15m": "cgm_history",
+    "bg_roc_5m": "cgm_history",
+    "bg_roc_15m": "cgm_history",
+    "bg_accel_15m": "cgm_history",
+    "bg_mean_30m": "cgm_history",
+    "bg_std_30m": "cgm_history",
+    "bg_min_60m": "cgm_history",
+    "bg_max_60m": "cgm_history",
+    "bg_mean_3h": "cgm_history",
+    "bg_std_3h": "cgm_history",
+    "bg_mean_24h": "cgm_history",
+    "bg_std_24h": "cgm_history",
+    "iob_u": "pkpd_iob_cob",
+    "insulin_activity_u_min": "pkpd_iob_cob",
+    "cob_g": "pkpd_iob_cob",
+    "carb_activity_g_min": "pkpd_iob_cob",
+    "est_bgi_5m": "pkpd_iob_cob",
+    "est_bgi_15m": "pkpd_iob_cob",
+    "est_bgi_30m": "pkpd_iob_cob",
+    "est_bgi_60m": "pkpd_iob_cob",
+    "est_pkpd_delta_15m": "pkpd_iob_cob",
+    "est_pkpd_delta_30m": "pkpd_iob_cob",
+    "est_pkpd_delta_60m": "pkpd_iob_cob",
+    "basal_u_30m": "insulin_raw",
+    "basal_u_2h": "insulin_raw",
+    "basal_u_6h": "insulin_raw",
+    "bolus_u_30m": "insulin_raw",
+    "bolus_u_2h": "insulin_raw",
+    "bolus_u_6h": "insulin_raw",
+    "mins_since_last_bolus": "insulin_raw",
+    "carbs_g_1h": "meals",
+    "carbs_g_3h": "meals",
+    "carbs_g_6h": "meals",
+    "fat_g_3h": "meals",
+    "protein_g_3h": "meals",
+    "mins_since_last_carb": "meals",
+    "sleep_mins_last_24h": "sleep",
+    "hours_since_sleep_end": "sleep",
+    "local_hour_sin": "circadian_time",
+    "local_hour_cos": "circadian_time",
+    "dow_sin": "circadian_time",
+    "dow_cos": "circadian_time",
+    "is_overnight_00_06": "circadian_time",
+    "is_tz_shift_recent_24h": "circadian_time",
+    "cgm_count_1h": "quality_missingness",
+    "cgm_count_6h": "quality_missingness",
+    "is_post_gap_warmup": "quality_missingness",
+    "is_anomalous_jump": "quality_missingness",
+    "insulin_coverage_code": "quality_missingness",
+    "watch_worn_flag": "quality_missingness",
+    "sleep_available_flag": "quality_missingness",
+    "manual_high_fat_meal_3h": "manual_context",
+    "manual_alcohol_6h": "manual_context",
+    "manual_illness_24h": "manual_context",
+    "manual_unknown_flag": "manual_context",
+    **{k: "activity_hr" for k in _ACTIVITY_STD_MAP},
+}
+
+
+def select_feature_columns(
+    x_all: np.ndarray,
+    names_all: list[str],
+    enabled_groups: tuple[str, ...] | None,
+) -> tuple[np.ndarray, list[str], dict[str, list[int]]]:
+    """Slice a superset feature matrix to enabled legacy/standard groups."""
+    groups_set = set(enabled_groups or FEATURE_GROUPS)
+    keep_idx: list[int] = []
+    out_names: list[str] = []
+    grp_map: dict[str, list[int]] = {}
+    for i, name in enumerate(names_all):
+        grp = _COL_TO_LEGACY_GROUP.get(name, "unknown")
+        std_grp = (
+            _ACTIVITY_STD_MAP[name]
+            if grp == "activity_hr" and name in _ACTIVITY_STD_MAP
+            else _STD_TO_LEGACY_GROUP.get(grp, grp)
+        )
+        if grp in groups_set or std_grp in groups_set:
+            new_idx = len(out_names)
+            keep_idx.append(i)
+            out_names.append(name)
+            grp_map.setdefault(grp, []).append(new_idx)
+    if not keep_idx:
+        return np.empty((x_all.shape[0], 0), dtype=np.float64), [], {}
+    return x_all[:, keep_idx], out_names, grp_map
+
 
 def _visible_cgm_slice(
     cgm_tbl: dict[str, list[Any]], t: int
@@ -106,6 +195,236 @@ def _latest_before(
                 best_dt = dt
                 best_val = vals[cand]
     return best_val
+
+
+def _vec_latest_before(
+    ev_arr: np.ndarray,
+    val_arr: np.ndarray,
+    lo_arr: np.ndarray,
+    hi_arr: np.ndarray,
+    target_t: np.ndarray,
+    tol_sec: int,
+) -> np.ndarray:
+    """Vectorized exact match to _latest_before over [lo, hi) slices."""
+    n = len(target_t)
+    out = np.full(n, np.nan, dtype=np.float64)
+    pos = np.searchsorted(ev_arr, target_t, side="right")
+    m_len = len(ev_arr)
+    for idx in range(n):
+        lo = int(lo_arr[idx])
+        hi = int(hi_arr[idx])
+        if hi <= lo:
+            continue
+        p = int(pos[idx])
+        t_last = int(ev_arr[hi - 1])
+        tgt = int(target_t[idx])
+        best_dt = tol_sec + 1
+        best_v = float("nan")
+        for cand in (p - 1, p):
+            if lo <= cand < hi and cand < m_len:
+                ev_c = int(ev_arr[cand])
+                if ev_c <= t_last:
+                    dt = abs(ev_c - tgt)
+                    if dt < best_dt:
+                        best_dt = dt
+                        best_v = float(val_arr[cand])
+        out[idx] = best_v
+    return out
+
+
+def _build_cgm_fast_path(
+    cutoffs_utc: np.ndarray,
+    ev_arr: np.ndarray,
+    val_arr: np.ndarray,
+    lh_arr: np.ndarray,
+    dow_arr: np.ndarray,
+    tz_arr: np.ndarray,
+    lo_arr: np.ndarray,
+    hi_arr: np.ndarray,
+    fast_idx: np.ndarray,
+    config: Phase1Config,
+    cols_out: dict[str, np.ndarray],
+) -> None:
+    """Populate CGM, circadian, and quality columns for duplicate-free rows."""
+    if len(fast_idx) == 0:
+        return
+    t_f = cutoffs_utc[fast_idx]
+    lo_f = lo_arr[fast_idx]
+    hi_f = hi_arr[fast_idx]
+    non_empty = hi_f > lo_f
+    if not np.any(non_empty):
+        return
+
+    fi = fast_idx[non_empty]
+    tf = t_f[non_empty]
+    lf = lo_f[non_empty]
+    hf = hi_f[non_empty]
+
+    last_idx = hf - 1
+    last_t = ev_arr[last_idx]
+    last_v = val_arr[last_idx]
+    cols_out["bg_now"][fi] = last_v
+    cols_out["cgm_age_sec"][fi] = (tf - last_t).astype(np.float64)
+
+    # Warmup: gap > gap_trig within last warm_steps edges in [lf, hf)
+    gap_trig = float(config.abstention.post_gap_trigger_sec)
+    warm_steps = config.abstention.post_gap_warmup_steps
+    gap_edge = np.zeros(len(ev_arr), dtype=np.int32)
+    if len(ev_arr) > 1:
+        gap_edge[1:] = (
+            (ev_arr[1:] - ev_arr[:-1]).astype(np.float64) > gap_trig
+        ).astype(np.int32)
+    cs_gap = np.concatenate(([0], np.cumsum(gap_edge)))
+    edge_start = np.maximum(lf + 1, hf - warm_steps)
+    edge_start = np.minimum(edge_start, hf)
+    cols_out["is_post_gap_warmup"][fi] = (
+        (cs_gap[hf] - cs_gap[edge_start]) > 0
+    ).astype(np.float64)
+
+    # Anomalous jump
+    has_2 = (hf - lf) >= 2
+    j_idx = fi[has_2]
+    if len(j_idx):
+        h2 = hf[has_2]
+        dt_m = (ev_arr[h2 - 1] - ev_arr[h2 - 2]) / 60.0
+        ok_dt = (dt_m > 0.0) & (dt_m <= 15.0)
+        dv = np.abs(val_arr[h2 - 1] - val_arr[h2 - 2])
+        jmp = np.zeros(len(j_idx), dtype=np.float64)
+        jmp[ok_dt] = (dv[ok_dt] / dt_m[ok_dt] > 5.0).astype(np.float64)
+        cols_out["is_anomalous_jump"][fi[~has_2]] = 0.0
+        cols_out["is_anomalous_jump"][j_idx] = jmp
+    else:
+        cols_out["is_anomalous_jump"][fi] = 0.0
+
+    # Deltas & RoC
+    v5 = _vec_latest_before(ev_arr, val_arr, lf, hf, tf - 300, 180)
+    v15 = _vec_latest_before(ev_arr, val_arr, lf, hf, tf - 900, 240)
+    v30 = _vec_latest_before(ev_arr, val_arr, lf, hf, tf - 1800, 300)
+
+    ok5 = ~np.isnan(v5)
+    cols_out["bg_delta_5m"][fi[ok5]] = last_v[ok5] - v5[ok5]
+    cols_out["bg_roc_5m"][fi[ok5]] = (last_v[ok5] - v5[ok5]) / 5.0
+
+    ok15 = ~np.isnan(v15)
+    cols_out["bg_delta_15m"][fi[ok15]] = last_v[ok15] - v15[ok15]
+    cols_out["bg_roc_15m"][fi[ok15]] = (last_v[ok15] - v15[ok15]) / 15.0
+    ok30 = ok15 & (~np.isnan(v30))
+    cols_out["bg_accel_15m"][fi[ok30]] = (last_v[ok30] - v15[ok30]) - (
+        v15[ok30] - v30[ok30]
+    )
+
+    # Prefix sums (shifted by 150 for numerical stability) for mean/std
+    v_shift = val_arr - 150.0
+    cs1 = np.concatenate(([0.0], np.cumsum(v_shift)))
+    cs2 = np.concatenate(([0.0], np.cumsum(v_shift * v_shift)))
+
+    p30 = np.maximum(lf, np.searchsorted(ev_arr, tf - 1800, side="left"))
+    p60 = np.maximum(lf, np.searchsorted(ev_arr, tf - 3600, side="left"))
+    p3h = np.maximum(lf, np.searchsorted(ev_arr, tf - 10800, side="left"))
+    p6h = np.maximum(lf, np.searchsorted(ev_arr, tf - 21600, side="left"))
+
+    cols_out["cgm_count_1h"][fi] = (hf - p60).astype(np.float64)
+    cols_out["cgm_count_6h"][fi] = (hf - p6h).astype(np.float64)
+
+    for start_arr, m_col, s_col in (
+        (p30, "bg_mean_30m", "bg_std_30m"),
+        (p3h, "bg_mean_3h", "bg_std_3h"),
+        (lf, "bg_mean_24h", "bg_std_24h"),
+    ):
+        cnt = hf - start_arr
+        ok = cnt >= 1
+        if np.any(ok):
+            s = start_arr[ok]
+            e = hf[ok]
+            c_f = cnt[ok].astype(np.float64)
+            mean_s = (cs1[e] - cs1[s]) / c_f
+            var_s = np.maximum(0.0, (cs2[e] - cs2[s]) / c_f - mean_s * mean_s)
+            cols_out[m_col][fi[ok]] = np.round(mean_s + 150.0, 9)
+            cols_out[s_col][fi[ok]] = np.round(np.sqrt(var_s), 9)
+
+    # 60m min/max
+    for k in range(len(fi)):
+        s60 = int(p60[k])
+        e60 = int(hf[k])
+        if e60 > s60:
+            sl = val_arr[s60:e60]
+            cols_out["bg_min_60m"][fi[k]] = float(np.min(sl))
+            cols_out["bg_max_60m"][fi[k]] = float(np.max(sl))
+
+    # Circadian time
+    lh = lh_arr[last_idx] + (tf - last_t) / 3600.0
+    lh_mod = np.mod(lh, 24.0)
+    dow_v = dow_arr[last_idx].astype(np.float64)
+    cols_out["local_hour_sin"][fi] = np.sin(2.0 * np.pi * lh_mod / 24.0)
+    cols_out["local_hour_cos"][fi] = np.cos(2.0 * np.pi * lh_mod / 24.0)
+    cols_out["dow_sin"][fi] = np.sin(2.0 * np.pi * dow_v / 7.0)
+    cols_out["dow_cos"][fi] = np.cos(2.0 * np.pi * dow_v / 7.0)
+    cols_out["is_overnight_00_06"][fi] = (
+        (lh_mod >= 0.0) & (lh_mod < 6.0)
+    ).astype(np.float64)
+    cs_tz = np.concatenate(([0], np.cumsum(tz_arr.astype(np.int32))))
+    cols_out["is_tz_shift_recent_24h"][fi] = (
+        (cs_tz[hf] - cs_tz[lf]) > 0
+    ).astype(np.float64)
+
+
+def _fill_wearable_monotonic_hr(
+    cutoffs_utc: np.ndarray,
+    hr_data: tuple[list[int], list[int], list[int], list[float], list[str]],
+    cols: dict[str, np.ndarray],
+) -> bool:
+    """Vectorized exact HR features when availability is monotonic."""
+    st = np.asarray(hr_data[0], dtype=np.int64)
+    av = np.asarray(hr_data[2], dtype=np.int64)
+    v = np.asarray(hr_data[3], dtype=np.float64)
+    if len(st) == 0 or not bool(np.all(av >= 0)):
+        return False
+    if not (
+        bool(np.all(av[1:] >= av[:-1])) and bool(np.all(st[1:] >= st[:-1]))
+    ):
+        return False
+    hi = np.minimum(
+        np.searchsorted(st, cutoffs_utc, side="right"),
+        np.searchsorted(av, cutoffs_utc, side="right"),
+    )
+    lo_2h = np.searchsorted(st, cutoffs_utc - 7200, side="left")
+    lo_30 = np.searchsorted(st, cutoffs_utc - 1800, side="left")
+    cs = np.concatenate(([0.0], np.cumsum(v)))
+    has_2h = hi > lo_2h
+    cols["hr_latest"][has_2h] = v[hi[has_2h] - 1]
+    cols["hr_mean_2h"][has_2h] = np.round(
+        (cs[hi[has_2h]] - cs[lo_2h[has_2h]]) / (hi[has_2h] - lo_2h[has_2h]), 9
+    )
+    cols["watch_worn_flag"][has_2h] = 1.0
+    has_30 = hi > lo_30
+    cols["hr_mean_30m"][has_30] = np.round(
+        (cs[hi[has_30]] - cs[lo_30[has_30]]) / (hi[has_30] - lo_30[has_30]), 9
+    )
+    return True
+
+
+def _fill_latest_wearable_monotonic(
+    cutoffs_utc: np.ndarray,
+    w_data: tuple[list[int], list[int], list[int], list[float], list[str]],
+    out_arr: np.ndarray,
+    lookback_count: int,
+) -> bool:
+    """Vectorized exact latest-before-cutoff for monotonic HRV/RHR."""
+    st = np.asarray(w_data[0], dtype=np.int64)
+    av = np.asarray(w_data[2], dtype=np.int64)
+    v = np.asarray(w_data[3], dtype=np.float64)
+    if len(st) == 0 or not bool(np.all(av >= 0)):
+        return False
+    if not (
+        bool(np.all(av[1:] >= av[:-1])) and bool(np.all(st[1:] >= st[:-1]))
+    ):
+        return False
+    hi_st = np.searchsorted(st, cutoffs_utc, side="right")
+    hi_av = np.searchsorted(av, cutoffs_utc, side="right")
+    idx = np.minimum(hi_st, hi_av) - 1
+    ok = (idx >= 0) & (idx >= hi_st - lookback_count)
+    out_arr[ok] = v[idx[ok]]
+    return True
 
 
 def build_feature_matrix(
@@ -307,7 +626,56 @@ def build_feature_matrix(
     ex_data = wear_by_type.get("HKQuantityTypeIdentifierAppleExerciseTime")
     sl_data = wear_by_type.get("HKCategoryTypeIdentifierSleepAnalysis")
 
-    for i in range(n):
+    # Vectorized CGM fast-path when monotonic & duplicate-free in [lo, hi)
+    raw_src = cgm_raw_tbl if use_pit_raw else cgm_tbl
+    ev_arr = np.asarray(raw_src.get("event_utc", []), dtype=np.int64)
+    av_arr = np.asarray(raw_src.get("available_utc", []), dtype=np.int64)
+    val_arr = np.asarray(raw_src.get("glucose_mgdl", []), dtype=np.float64)
+    lh_arr = np.asarray(raw_src.get("local_hour", []), dtype=np.float64)
+    dow_arr = np.asarray(raw_src.get("day_of_week", []), dtype=np.int64)
+    tz_arr = np.asarray(raw_src.get("is_tz_shift", []), dtype=bool)
+    is_mono_cgm = (
+        len(ev_arr) > 0
+        and bool(np.all(av_arr >= 0))
+        and bool(np.all(av_arr[1:] >= av_arr[:-1]))
+        and bool(np.all(ev_arr[1:] >= ev_arr[:-1]))
+    )
+    if is_mono_cgm and n > 0:
+        hi_arr = np.minimum(
+            np.searchsorted(ev_arr, cutoffs_utc, side="right"),
+            np.searchsorted(av_arr, cutoffs_utc, side="right"),
+        )
+        lo_arr = np.searchsorted(ev_arr, cutoffs_utc - 86400, side="left")
+        if use_pit_raw:
+            has_dup = np.zeros(len(ev_arr), dtype=np.int32)
+            if len(ev_arr) > 1:
+                has_dup[1:] = (ev_arr[1:] - ev_arr[:-1] <= 150).astype(np.int32)
+            cs_dup = np.concatenate(([0], np.cumsum(has_dup)))
+            lo_edge = np.minimum(lo_arr + 1, hi_arr)
+            is_fast = (hi_arr <= lo_arr + 1) | (
+                (cs_dup[hi_arr] - cs_dup[lo_edge]) == 0
+            )
+        else:
+            is_fast = np.ones(n, dtype=bool)
+        fast_idx = np.where(is_fast)[0]
+        slow_idx = np.where(~is_fast)[0]
+        _build_cgm_fast_path(
+            cutoffs_utc,
+            ev_arr,
+            val_arr,
+            lh_arr,
+            dow_arr,
+            tz_arr,
+            lo_arr,
+            hi_arr,
+            fast_idx,
+            config,
+            cols,
+        )
+    else:
+        slow_idx = np.arange(n, dtype=np.int64)
+
+    for i in slow_idx:
         t = int(cutoffs_utc[i])
 
         # --- CGM History & Quality (point-in-time resolved) ---
@@ -347,13 +715,15 @@ def build_feature_matrix(
             # Causal warmup and anomalous jump strictly from visible slice
             gap_trig = float(config.abstention.post_gap_trigger_sec)
             warm_steps = config.abstention.post_gap_warmup_steps
-            w_left = 0
-            for k in range(1, len(vis_t)):
-                if float(vis_t[k] - vis_t[k - 1]) > gap_trig:
-                    w_left = warm_steps
-                elif w_left > 0:
-                    w_left -= 1
-            is_warmup[i] = 1.0 if w_left > 0 else 0.0
+            k_start = max(1, len(vis_t) - warm_steps)
+            is_warmup[i] = (
+                1.0
+                if any(
+                    float(vis_t[k] - vis_t[k - 1]) > gap_trig
+                    for k in range(k_start, len(vis_t))
+                )
+                else 0.0
+            )
 
             if len(vis_t) >= 2:
                 dt_m = (vis_t[-1] - vis_t[-2]) / 60.0
@@ -384,19 +754,19 @@ def build_feature_matrix(
 
             if len(vis_v) - p_30 >= 1:
                 arr30 = np.asarray(vis_v[p_30:], dtype=np.float64)
-                bg_mean_30m[i] = float(np.mean(arr30))
-                bg_std_30m[i] = float(np.std(arr30))
+                bg_mean_30m[i] = round(float(np.mean(arr30)), 9)
+                bg_std_30m[i] = round(float(np.std(arr30)), 9)
             if len(vis_v) - p_60 >= 1:
                 arr60 = np.asarray(vis_v[p_60:], dtype=np.float64)
                 bg_min_60m[i] = float(np.min(arr60))
                 bg_max_60m[i] = float(np.max(arr60))
             if len(vis_v) - p_3h >= 1:
                 arr3h = np.asarray(vis_v[p_3h:], dtype=np.float64)
-                bg_mean_3h[i] = float(np.mean(arr3h))
-                bg_std_3h[i] = float(np.std(arr3h))
+                bg_mean_3h[i] = round(float(np.mean(arr3h)), 9)
+                bg_std_3h[i] = round(float(np.std(arr3h)), 9)
             arr24 = np.asarray(vis_v, dtype=np.float64)
-            bg_mean_24h[i] = float(np.mean(arr24))
-            bg_std_24h[i] = float(np.std(arr24))
+            bg_mean_24h[i] = round(float(np.mean(arr24)), 9)
+            bg_std_24h[i] = round(float(np.std(arr24)), 9)
 
             lh = last_lh + (t - last_t) / 3600.0
             lh_mod = lh % 24.0
@@ -408,8 +778,32 @@ def build_feature_matrix(
             is_overnight[i] = 1.0 if 0.0 <= lh_mod < 6.0 else 0.0
             is_tz_24h[i] = 1.0 if tz_recent else 0.0
 
+    # Vectorized fast paths for monotonic HR, HRV, RHR
+    hr_done = (
+        _fill_wearable_monotonic_hr(cutoffs_utc, hr_data, cols)
+        if hr_data is not None and n > 0
+        else True
+    )
+    hrv_done = (
+        _fill_latest_wearable_monotonic(cutoffs_utc, hrv_data, hrv_latest, 40)
+        if hrv_data is not None and n > 0
+        else True
+    )
+    rhr_done = (
+        _fill_latest_wearable_monotonic(cutoffs_utc, rhr_data, rhr_latest, 20)
+        if rhr_data is not None and n > 0
+        else True
+    )
+    has_ins = len(ins_starts) > 0
+    has_meals = len(meal_ev) > 0
+    has_wk = len(wk_st) > 0
+    has_man = len(man_ev) > 0
+
+    for i in range(n):
+        t = int(cutoffs_utc[i])
+
         # --- Raw Insulin (only when insulin_coverage_code > 0) ---
-        if pkpd["insulin_coverage_code"][i] > 0.0:
+        if has_ins and pkpd["insulin_coverage_code"][i] > 0.0:
             hi_i = bisect.bisect_right(ins_starts, t)
             lo_i = bisect.bisect_left(ins_starts, t - 21600 - 1800)
             b_30 = b_2h = b_6h = 0.0
@@ -459,32 +853,33 @@ def build_feature_matrix(
             )
 
         # --- Meals ---
-        hi_m = bisect.bisect_right(meal_ev, t)
-        lo_m = bisect.bisect_left(meal_ev, t - 21600)
-        last_c_t: int | None = None
-        for j in range(lo_m, hi_m):
-            if meal_av[j] < 0 or meal_av[j] > t:
-                continue
-            ev = meal_ev[j]
-            nt = meal_nt[j]
-            gr = float(meal_gr[j])
-            if nt == "carbs_g":
-                if ev >= t - 3600:
-                    carbs_1h[i] += gr
-                if ev >= t - 10800:
-                    carbs_3h[i] += gr
-                carbs_6h[i] += gr
-                if gr > 0 and (last_c_t is None or ev > last_c_t):
-                    last_c_t = ev
-            elif nt == "fat_g" and ev >= t - 10800:
-                fat_3h[i] += gr
-            elif nt == "protein_g" and ev >= t - 10800:
-                protein_3h[i] += gr
-        if last_c_t is not None:
-            mins_since_carb[i] = (t - last_c_t) / 60.0
+        if has_meals:
+            hi_m = bisect.bisect_right(meal_ev, t)
+            lo_m = bisect.bisect_left(meal_ev, t - 21600)
+            last_c_t: int | None = None
+            for j in range(lo_m, hi_m):
+                if meal_av[j] < 0 or meal_av[j] > t:
+                    continue
+                ev = meal_ev[j]
+                nt = meal_nt[j]
+                gr = float(meal_gr[j])
+                if nt == "carbs_g":
+                    if ev >= t - 3600:
+                        carbs_1h[i] += gr
+                    if ev >= t - 10800:
+                        carbs_3h[i] += gr
+                    carbs_6h[i] += gr
+                    if gr > 0 and (last_c_t is None or ev > last_c_t):
+                        last_c_t = ev
+                elif nt == "fat_g" and ev >= t - 10800:
+                    fat_3h[i] += gr
+                elif nt == "protein_g" and ev >= t - 10800:
+                    protein_3h[i] += gr
+            if last_c_t is not None:
+                mins_since_carb[i] = (t - last_c_t) / 60.0
 
         # --- Activity / HR / Workouts ---
-        if hr_data is not None:
+        if not hr_done and hr_data is not None:
             hr_st, _, hr_av, hr_v, _ = hr_data
             hi_h = bisect.bisect_right(hr_st, t)
             lo_h = bisect.bisect_left(hr_st, t - 7200)
@@ -500,10 +895,10 @@ def build_feature_matrix(
                         vals_30.append(v)
             if vals_2h:
                 hr_latest[i] = last_hr
-                hr_mean_2h[i] = float(np.mean(vals_2h))
+                hr_mean_2h[i] = round(float(np.mean(vals_2h)), 9)
                 watch_worn[i] = 1.0
             if vals_30:
-                hr_mean_30m[i] = float(np.mean(vals_30))
+                hr_mean_30m[i] = round(float(np.mean(vals_30)), 9)
 
         if ae_data is not None:
             ae_st, ae_en, ae_av, ae_v, _ = ae_data
@@ -571,7 +966,7 @@ def build_feature_matrix(
                 ex_mins_30m[i] = ex_30
                 watch_worn[i] = 1.0
 
-        if hrv_data is not None:
+        if not hrv_done and hrv_data is not None:
             hv_st, _, hv_av, hv_v, _ = hrv_data
             hi_hv = bisect.bisect_right(hv_st, t)
             for j in range(hi_hv - 1, max(-1, hi_hv - 40), -1):
@@ -579,7 +974,7 @@ def build_feature_matrix(
                     hrv_latest[i] = hv_v[j]
                     break
 
-        if rhr_data is not None:
+        if not rhr_done and rhr_data is not None:
             rh_st, _, rh_av, rh_v, _ = rhr_data
             hi_rh = bisect.bisect_right(rh_st, t)
             for j in range(hi_rh - 1, max(-1, hi_rh - 20), -1):
@@ -588,26 +983,27 @@ def build_feature_matrix(
                     break
 
         # Workouts with strict interval truncation at t
-        hi_w = bisect.bisect_right(wk_st, t)
-        lo_w = bisect.bisect_left(wk_st, t - 7 * 86400)
-        last_wk_end: int | None = None
-        for j in range(lo_w, hi_w):
-            if wk_av[j] < 0 or wk_av[j] > t or wk_st[j] >= t:
-                continue
-            st = wk_st[j]
-            en = wk_en[j]
-            if en > t:
-                wk_active[i] = 1.0
-                wk_elapsed[i] = (t - st) / 60.0
-                if not math.isnan(wk_kcal[j]) and en > st:
-                    wk_kcal_now[i] = wk_kcal[j] * ((t - st) / (en - st))
-            else:
-                if last_wk_end is None or en > last_wk_end:
-                    last_wk_end = en
-        if wk_active[i] == 1.0:
-            mins_since_wk[i] = 0.0
-        elif last_wk_end is not None:
-            mins_since_wk[i] = (t - last_wk_end) / 60.0
+        if has_wk:
+            hi_w = bisect.bisect_right(wk_st, t)
+            lo_w = bisect.bisect_left(wk_st, t - 7 * 86400)
+            last_wk_end: int | None = None
+            for j in range(lo_w, hi_w):
+                if wk_av[j] < 0 or wk_av[j] > t or wk_st[j] >= t:
+                    continue
+                st = wk_st[j]
+                en = wk_en[j]
+                if en > t:
+                    wk_active[i] = 1.0
+                    wk_elapsed[i] = (t - st) / 60.0
+                    if not math.isnan(wk_kcal[j]) and en > st:
+                        wk_kcal_now[i] = wk_kcal[j] * ((t - st) / (en - st))
+                else:
+                    if last_wk_end is None or en > last_wk_end:
+                        last_wk_end = en
+            if wk_active[i] == 1.0:
+                mins_since_wk[i] = 0.0
+            elif last_wk_end is not None:
+                mins_since_wk[i] = (t - last_wk_end) / 60.0
 
         # --- Sleep ---
         if sl_data is not None:
@@ -636,24 +1032,25 @@ def build_feature_matrix(
                     hrs_since_sleep[i] = (t - last_sl_end) / 3600.0
 
         # --- Manual Context ---
-        hi_mc = bisect.bisect_right(man_ev, t)
-        lo_mc = bisect.bisect_left(man_ev, t - 86400)
-        seen_mc = False
-        for j in range(lo_mc, hi_mc):
-            if man_av[j] < 0 or man_av[j] > t:
-                continue
-            seen_mc = True
-            tag = man_tag[j]
-            val = float(man_val[j])
-            ev = man_ev[j]
-            if tag == "high_fat_meal" and ev >= t - 10800:
-                man_fat[i] = val
-            elif tag == "alcohol" and ev >= t - 21600:
-                man_alc[i] = val
-            elif tag == "illness" and ev >= t - 86400:
-                man_ill[i] = val
-        if seen_mc:
-            man_unk[i] = 0.0
+        if has_man:
+            hi_mc = bisect.bisect_right(man_ev, t)
+            lo_mc = bisect.bisect_left(man_ev, t - 86400)
+            seen_mc = False
+            for j in range(lo_mc, hi_mc):
+                if man_av[j] < 0 or man_av[j] > t:
+                    continue
+                seen_mc = True
+                tag = man_tag[j]
+                val = float(man_val[j])
+                ev = man_ev[j]
+                if tag == "high_fat_meal" and ev >= t - 10800:
+                    man_fat[i] = val
+                elif tag == "alcohol" and ev >= t - 21600:
+                    man_alc[i] = val
+                elif tag == "illness" and ev >= t - 86400:
+                    man_ill[i] = val
+            if seen_mc:
+                man_unk[i] = 0.0
 
     # Assemble enabled feature columns in deterministic order
     feature_names: list[str] = []

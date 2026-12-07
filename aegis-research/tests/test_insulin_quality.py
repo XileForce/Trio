@@ -154,7 +154,7 @@ def test_confirmed_suspend_overlaps_duplicates_and_transition() -> None:
         ins_mix[k] = [ins_mix[k][i] for i in order]
 
     q_mix = assess_insulin_history_at_cutoff(cutoff, ins_mix, 360.0)
-    assert q_mix.state == InsulinHistoryState.COMPLETE
+    assert q_mix.state == InsulinHistoryState.HIGH_ESTIMATED_COVERAGE
     assert q_mix.n_duplicates == 1
     assert q_mix.n_overlaps >= 1
     assert q_mix.has_source_transition
@@ -188,3 +188,40 @@ def test_late_arriving_insulin_and_abstention_gate_incomplete() -> None:
     ab, reasons = gate.evaluate(x, names)
     assert ab[0] is np.True_
     assert reasons[0] == "ABSTAIN_INCOMPLETE_INSULIN_HISTORY"
+
+
+def test_confirmed_suspension_with_bolus_or_unknown_stream() -> None:
+    """Confirmed suspension is NOT proof of zero total insulin if bolus>0."""
+    from ml_research.insulin_quality import insulin_tolerance_sensitivity
+
+    t0 = 1_700_000_000
+    cutoff = t0 + 6 * 3600
+    ins = _make_basal(t0, 72)
+    ins["is_suspend"] = [1] * 72
+    ins["units"] = [0.0] * 72
+
+    q_no_bolus = assess_insulin_history_at_cutoff(
+        cutoff, ins, 360.0, bolus_stream_known=True
+    )
+    assert q_no_bolus.state == InsulinHistoryState.CONFIRMED_SUSPENSION
+    assert q_no_bolus.confirmed_zero_total_insulin is True
+
+    q_unknown_bolus = assess_insulin_history_at_cutoff(
+        cutoff, ins, 360.0, bolus_stream_known=False
+    )
+    assert q_unknown_bolus.confirmed_zero_total_insulin is False
+
+    ins["start_utc"].append(cutoff - 900)
+    ins["end_utc"].append(cutoff - 900)
+    ins["available_utc"].append(cutoff - 900)
+    ins["units"].append(3.0)
+    ins["delivery_reason"].append("bolus")
+    ins["source_name"].append("Trio")
+    ins["is_suspend"].append(0)
+    q_with_bolus = assess_insulin_history_at_cutoff(cutoff, ins, 360.0)
+    assert q_with_bolus.confirmed_zero_total_insulin is False
+
+    sens = insulin_tolerance_sensitivity(
+        np.array([cutoff], dtype=np.int64), _make_basal(t0, 72)
+    )
+    assert len(sens) == 16

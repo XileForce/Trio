@@ -62,6 +62,25 @@ def test_enforces_private_output_path_guard(tmp_path: Path) -> None:
     ok_tmp = assert_private_output_path(tmp_path / "report.md")
     assert ok_tmp.name == "report.md"
 
+    # Path traversal out of data_local/ must be blocked
+    with pytest.raises(PermissionError):
+        assert_private_output_path(Path("data_local/../docs/leak.md"))
+
+    # Symlink escape test (if OS permits symlinks)
+    esc_target = tmp_path.parent / "escaped.txt"
+    link_path = tmp_path / "link_out.txt"
+    try:
+        link_path.symlink_to(esc_target)
+    except OSError:
+        link_path = None
+    if link_path is not None:
+        with pytest.raises(PermissionError):
+            assert_private_output_path(link_path)
+
+    # Alternate blocked extensions (.safetensors, .bundle.json)
+    assert scan_staged_or_file("models/weights.safetensors")
+    assert scan_staged_or_file("aegis-research/docs/model.bundle.json")
+
 
 def test_public_synthetic_docs_pass_cleanly() -> None:
     """Sanitized synthetic methodology docs must have zero violations."""
