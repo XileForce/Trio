@@ -1,5 +1,5 @@
-# Foundation-model fine-tuning. Not installed in the working .venv.
+# Optional fine-tuning extra. Not part of the locked runtime requirements.
 -r requirements-foundation.txt
-peft>=0.14
+peft>=0.18.1,<1
 optuna>=4.0
 accelerate>=1.0
