@@ -20,6 +20,10 @@ from ml_research.mobile_export.chronos_pathways import (
     package_versions,
     runtime_facts,
 )
+from ml_research.mobile_export.conversion_status import (
+    blocked_report,
+    missing_conversion_packages,
+)
 from ml_research.models import LightGBMForecaster, ResidualOverStatisticalModel
 
 N_FEATURES = 60
@@ -173,6 +177,12 @@ def run_lightgbm_export_feasibility(out_dir: str | Path) -> dict[str, Any]:
     Returns:
         JSON-serializable feasibility report.
     """
+    missing = missing_conversion_packages()
+    if missing:
+        report = blocked_report(missing, kind="lightgbm_onnx_coreml")
+        report["runtime"] = runtime_facts()
+        report["packages"] = package_versions()
+        return report
     artifact_dir = Path(out_dir)
     artifact_dir.mkdir(parents=True, exist_ok=True)
     x_train, y_train, x_test, _y_test = _synthetic()
@@ -240,6 +250,7 @@ def run_lightgbm_export_feasibility(out_dir: str | Path) -> dict[str, Any]:
     import coremltools as ct
 
     return {
+        "status": "MEASURED",
         "runtime": runtime_facts(),
         "packages": package_versions(),
         "configuration": {

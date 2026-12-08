@@ -1,35 +1,85 @@
-"""Real export-feasibility checks for Chronos-3 Mini and LightGBM.
+"""Mobile export checks.
 
-Chronos checks load the pinned local checkpoint. They skip when that
-file is absent so a checkout without weights still runs the LightGBM
-checks. Nothing here claims iPhone compatibility.
+Conversion tests skip with an explicit BLOCKED reason when optional
+packages are absent. That skip is not a pass. The lightweight JSON
+exporter and the golden fixtures run with none of those packages.
 """
 
 from __future__ import annotations
 
+import ast
+import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from ml_research.foundation.chronos3 import CHRONOS3_MINI_WEIGHTS_SHA256
-from ml_research.mobile_export.chronos_pathways import (
-    run_chronos_export_feasibility,
+from ml_research.mobile_export.conversion_status import (
+    missing_conversion_packages,
 )
-from ml_research.mobile_export.lightgbm_mobile import (
-    run_lightgbm_export_feasibility,
+from ml_research.mobile_export.lightweight_contract import (
+    evaluate_lightweight,
+    evaluate_rows,
+    evaluate_tree,
+    validate_lightweight,
+)
+from ml_research.mobile_export.lightweight_export import (
+    export_lightgbm_direct,
+    export_lightgbm_hybrid,
+    export_ridge_ar,
+)
+from ml_research.models import (
+    LightGBMForecaster,
+    ResidualOverStatisticalModel,
+    RidgeARModel,
 )
 
+_FIXTURE = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "lightweight_golden_fixtures_v1.json"
+)
+_LIGHTWEIGHT_SOURCES = (
+    Path(__file__).resolve().parents[1]
+    / "ml_research"
+    / "mobile_export"
+    / "lightweight_contract.py",
+    Path(__file__).resolve().parents[1]
+    / "ml_research"
+    / "mobile_export"
+    / "lightweight_export.py",
+)
 _WEIGHTS = (
     Path(__file__).resolve().parents[1]
     / "models_local"
     / "chronos-3-mini"
     / "model.safetensors"
 )
+_PARITY = 1e-12
+
+
+def _skip_if_conversion_blocked() -> None:
+    missing = missing_conversion_packages()
+    if missing:
+        pytest.skip(
+            "BLOCKED: optional conversion packages are not installed "
+            f"({', '.join(missing)}). This is not a pass."
+        )
+
+
+def _gap(left: float, right: float) -> float:
+    return abs(float(left) - float(right))
 
 
 def test_lightgbm_direct_and_hybrid_export(tmp_path: Path) -> None:
     """ONNX matches Direct and Hybrid heads; Core ML sklearn does not."""
+    _skip_if_conversion_blocked()
+    from ml_research.mobile_export.lightgbm_mobile import (
+        run_lightgbm_export_feasibility,
+    )
+
     report = run_lightgbm_export_feasibility(tmp_path)
+    assert report["status"] == "MEASURED"
     direct_point = report["direct"]["heads"]["point"]
     assert direct_point["ok"]
     assert direct_point["onnxruntime_parity"]["max_abs"] < 1e-5
@@ -57,12 +107,16 @@ def test_lightgbm_direct_and_hybrid_export(tmp_path: Path) -> None:
     assert report["runtime"]["native_macos_mlmodel_execution"] is False
 
 
-@pytest.mark.skipif(
-    not _WEIGHTS.is_file(),
-    reason="Pinned Chronos-3 Mini weights are not in models_local",
-)
 def test_chronos_fixed_shape_parity_and_export_attempt(tmp_path: Path) -> None:
     """Eager parity holds, and export attempts record real blockers."""
+    if not _WEIGHTS.is_file():
+        pytest.skip("Pinned Chronos-3 Mini weights are not in models_local")
+    _skip_if_conversion_blocked()
+    from ml_research.foundation.chronos3 import CHRONOS3_MINI_WEIGHTS_SHA256
+    from ml_research.mobile_export.chronos_pathways import (
+        run_chronos_export_feasibility,
+    )
+
     report = run_chronos_export_feasibility(
         _WEIGHTS.parent,
         tmp_path,
@@ -96,3 +150,364 @@ def test_chronos_fixed_shape_parity_and_export_attempt(tmp_path: Path) -> None:
     dynamo = exports["onnx_dynamo"]
     if dynamo["ok"]:
         assert dynamo["onnxruntime_parity"]["max_abs"] < 1e-3
+
+
+def test_missing_conversion_packages_are_blocked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hiding the converters must not become a successful export."""
+    import importlib.util
+
+    real = importlib.util.find_spec
+
+    def hidden(name: str, package: str | None = None) -> object:
+        root = name.split(".", 1)[0]
+        if root in {
+            "coremltools",
+            "onnx",
+            "onnxruntime",
+            "onnxmltools",
+            "skl2onnx",
+        }:
+            return None
+        return real(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", hidden)
+    from ml_research.mobile_export.lightgbm_mobile import (
+        run_lightgbm_export_feasibility,
+    )
+    from ml_research.mobile_export.sequence_feasibility import (
+        run_sequence_export_feasibility,
+    )
+
+    lightgbm_report = run_lightgbm_export_feasibility(tmp_path / "lgb")
+    sequence_report = run_sequence_export_feasibility(tmp_path / "seq")
+    for report in (lightgbm_report, sequence_report):
+        assert report["status"] == "BLOCKED"
+        assert report["ok"] is False
+        assert report["iphone_compatibility_claimed"] is False
+        assert "coremltools" in report["missing_packages"]
+        assert "BLOCKED" in report["reason"]
+        assert (
+            report.get("direct", {}).get("heads", {}).get("point", {}).get("ok")
+            is not True
+        )
+
+
+def test_lightweight_sources_do_not_import_conversion_packages() -> None:
+    """The JSON path has to stay usable with zero conversion packages."""
+    forbidden = {
+        "onnx",
+        "onnxruntime",
+        "coremltools",
+        "onnxmltools",
+        "skl2onnx",
+    }
+    for path in _LIGHTWEIGHT_SOURCES:
+        tree = ast.parse(path.read_text())
+        modules: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules.update(
+                    alias.name.split(".", 1)[0] for alias in node.names
+                )
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules.add(node.module.split(".", 1)[0])
+        assert modules.isdisjoint(forbidden)
+
+
+def _fit_synthetic() -> tuple[np.ndarray, list[str], dict[str, object]]:
+    rng = np.random.default_rng(21)
+    rows = 500
+    bg = rng.normal(130.0, 12.0, rows)
+    matrix = np.column_stack(
+        [
+            bg,
+            bg + rng.normal(0.0, 3.0, rows),
+            rng.normal(0.0, 1.0, rows),
+            rng.normal(70.0, 5.0, rows),
+        ]
+    )
+    matrix = np.asarray(np.asarray(matrix, dtype=np.float32), dtype=np.float64)
+    matrix[rng.random(matrix.shape) < 0.08] = np.nan
+    target = 0.8 * np.nan_to_num(matrix[:, 0]) + rng.normal(0.0, 1.0, rows)
+    names = ["bg_now", "bg_lag_1", "bg_roc_15m", "hr"]
+    train = matrix[:400]
+    y_train = target[:400]
+    fitted = {
+        "ridge_ar": RidgeARModel(alpha=10.0).fit(train, y_train),
+        "lightgbm_direct": LightGBMForecaster(
+            "LightGBM_Direct", n_estimators=10, num_leaves=7
+        ).fit(train, y_train),
+        "lightgbm_hybrid_ridge": ResidualOverStatisticalModel(
+            n_estimators=8
+        ).fit(train, y_train),
+    }
+    return matrix[400:], names, fitted
+
+
+def test_lightweight_matches_research_classes() -> None:
+    """Evaluator parity against Ridge and LightGBM, including missing rows."""
+    holdout, names, fitted = _fit_synthetic()
+    ridge = export_ridge_ar(
+        fitted["ridge_ar"],
+        model_id="live-ridge",
+        horizon_minutes=60,
+        feature_names=names,
+        abstention=None,
+    )
+    direct = export_lightgbm_direct(
+        fitted["lightgbm_direct"],
+        holdout,
+        model_id="live-direct",
+        horizon_minutes=60,
+        feature_names=names,
+        calibration=None,
+        abstention=None,
+    )
+    hybrid = export_lightgbm_hybrid(
+        fitted["lightgbm_hybrid_ridge"],
+        holdout,
+        model_id="live-hybrid",
+        horizon_minutes=60,
+        feature_names=names,
+        calibration={
+            "method": "none",
+            "q_hat": None,
+            "lower_offset": 0.0,
+            "upper_offset": 0.0,
+        },
+        abstention=None,
+    )
+    artifacts = {
+        "ridge_ar": ridge,
+        "lightgbm_direct": direct,
+        "lightgbm_hybrid_ridge": hybrid,
+    }
+    flags = {
+        bool(node["default_left"])
+        for tree in direct["trees"]["trees"]
+        for node in tree["nodes"]
+        if not node["is_leaf"] and node["missing_type"] == "NaN"
+    }
+    assert flags
+    # Both directions are pinned in the golden branch probes. This live
+    # fit only has to contain a real NaN branch and match the library.
+    for family, artifact in artifacts.items():
+        outputs = evaluate_rows(artifact, holdout)
+        point, low, high = fitted[family].predict_quantiles(holdout)
+        for index, output in enumerate(outputs):
+            assert output["abstained"] is False
+            assert _gap(output["point"], point[index]) < _PARITY
+            assert _gap(output["q05"], low[index]) < _PARITY
+            assert _gap(output["q95"], high[index]) < _PARITY
+
+
+def test_zero_as_missing_matches_lightgbm() -> None:
+    """missing_type Zero uses the default branch for near-zero values."""
+    rng = np.random.default_rng(4)
+    features = rng.normal(size=(300, 3))
+    features[rng.random(features.shape) < 0.2] = 0.0
+    target = features[:, 0] - 0.5 * features[:, 1]
+    model = LightGBMForecaster(
+        "zero",
+        n_estimators=6,
+        learning_rate=0.1,
+        num_leaves=5,
+    )
+    for booster in (model.m_pt, model.m_lo, model.m_hi):
+        booster.set_params(min_child_samples=5, zero_as_missing=True, n_jobs=1)
+    model.fit(features, target)
+    types: set[str] = set()
+
+    def collect(node: dict) -> None:
+        if "split_feature" not in node:
+            return
+        types.add(str(node["missing_type"]))
+        collect(node["left_child"])
+        collect(node["right_child"])
+
+    for info in model.m_pt.booster_.dump_model()["tree_info"]:
+        collect(info["tree_structure"])
+    assert "Zero" in types
+    exported = export_lightgbm_direct(
+        model,
+        features[:20],
+        model_id="zero-as-missing",
+        horizon_minutes=30,
+        feature_names=["a", "b", "c"],
+        calibration=None,
+        abstention=None,
+    )
+    probe = features[:20].copy()
+    probe[:, 0] = 0.0
+    point, low, high = model.predict_quantiles(probe)
+    outputs = evaluate_rows(exported, probe)
+    for index, output in enumerate(outputs):
+        assert _gap(output["point"], point[index]) < _PARITY
+        assert _gap(output["q05"], low[index]) < _PARITY
+        assert _gap(output["q95"], high[index]) < _PARITY
+
+
+def test_golden_fixtures_match_evaluator_exactly() -> None:
+    """Committed fixtures are the Swift parity contract."""
+    document = json.loads(_FIXTURE.read_text())
+    models = document["models"]
+    assert set(models) == {
+        "ridge_ar",
+        "lightgbm_direct",
+        "lightgbm_hybrid_ridge",
+    }
+    saw_abstain = False
+    saw_missing = False
+    saw_library = False
+    for case in document["cases"]:
+        output = evaluate_lightweight(
+            models[case["model_family"]], case["features"]
+        )
+        assert output["abstained"] is case["expected"]["abstained"]
+        if output["abstained"]:
+            saw_abstain = True
+            assert output["point"] is None
+            continue
+        for key in ("point", "q05", "q95"):
+            assert output[key] == case["expected"][key]
+        if any(value is None for value in case["features"]):
+            saw_missing = True
+        if "library" in case:
+            saw_library = True
+            for key in ("point", "q05", "q95"):
+                assert _gap(output[key], case["library"][key]) < _PARITY
+    assert saw_abstain and saw_missing and saw_library
+    directions = set()
+    for probe in document["branch_probes"]:
+        directions.add(probe["default_left"])
+        model = models["lightgbm_direct"]
+        tree = model["trees"]["trees"][int(probe["tree_index"])]
+        start = int(probe["node_id"])
+        assert (
+            evaluate_tree(tree, probe["left_features"], start=start)
+            == probe["expected_left_leaf"]
+        )
+        assert (
+            evaluate_tree(tree, probe["right_features"], start=start)
+            == probe["expected_right_leaf"]
+        )
+        assert (
+            evaluate_tree(tree, probe["missing_features"], start=start)
+            == probe["expected_missing_leaf"]
+        )
+        assert probe["expected_missing_leaf"] == (
+            probe["expected_left_leaf"]
+            if probe["default_left"]
+            else probe["expected_right_leaf"]
+        )
+        assert probe["expected_left_leaf"] != probe["expected_right_leaf"]
+    assert directions == {True, False}
+
+
+def test_malformed_lightweight_artifacts_are_rejected() -> None:
+    """The bounded contract rejects unsupported or corrupt documents."""
+    document = json.loads(_FIXTURE.read_text())
+    good = document["models"]["ridge_ar"]
+    validate_lightweight(good)
+    broken = json.loads(json.dumps(good))
+    broken["schema_version"] = "aegis.lightweight_model.v0"
+    with pytest.raises(ValueError, match="schema_version"):
+        validate_lightweight(broken)
+    broken = json.loads(json.dumps(good))
+    broken["ridge"]["coefficients"] = broken["ridge"]["coefficients"][:-1]
+    broken.pop("integrity_sha256")
+    from ml_research.mobile_export.lightweight_contract import with_integrity
+
+    broken = with_integrity(broken)
+    with pytest.raises(ValueError, match="coefficients"):
+        validate_lightweight(broken)
+    direct = json.loads(json.dumps(document["models"]["lightgbm_direct"]))
+    node = direct["trees"]["trees"][0]["nodes"][0]
+    assert node["is_leaf"] is False
+    node["left_child"] = 0
+    node["right_child"] = 0
+    direct.pop("integrity_sha256")
+    direct = with_integrity(direct)
+    with pytest.raises(ValueError, match="tree walk"):
+        evaluate_lightweight(direct, document["cases"][0]["features"])
+    direct = json.loads(json.dumps(document["models"]["lightgbm_direct"]))
+    direct["integrity_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="integrity"):
+        validate_lightweight(direct)
+
+
+def test_sequence_and_chronos_probe(tmp_path: Path) -> None:
+    """Compact exports and the time-boxed Chronos probe stay honest."""
+    from ml_research.mobile_export.chronos_conversion import (
+        run_chronos_conversion_probe,
+    )
+
+    probe = run_chronos_conversion_probe(tmp_path / "probe")
+    assert probe["outcome"] == "MOBILE_EXPORT_BLOCKED"
+    assert probe["iphone_compatibility_claimed"] is False
+    assert probe["full_checkpoint_converted"] is False
+    assert probe["contracts"]["cgm_24h"]["context_steps"] == 288
+    assert probe["contracts"]["contextual_7d"]["context_steps"] == 2016
+    numbers = probe["asinh_numerical"]
+    assert (
+        numbers["float32_grid"]["max_abs"]
+        > numbers["stable_sign_log"]["max_abs"]
+    )
+    assert numbers["stable_sign_log"]["max_abs"] < 1e-5
+    assert numbers["large_negative_overflows"] is True
+    if "coremltools" in missing_conversion_packages():
+        assert probe["status"] == "BLOCKED"
+        assert probe["micro_ops"]["fixed_shape_rank2_pad"]["ok"] is False
+    else:
+        assert probe["micro_ops"]["fixed_shape_rank2_pad"]["ok"] is True
+        assert probe["micro_ops"]["dynamic_rank2_pad"]["ok"] is False
+        assert probe["micro_ops"]["asinh_log_sqrt_graph"]["ok"] is True
+
+    _skip_if_conversion_blocked()
+    from ml_research.mobile_export.sequence_feasibility import (
+        run_sequence_export_feasibility,
+    )
+    from ml_research.mobile_export.tree_coreml import run_tree_ensemble_bypass
+
+    report = run_sequence_export_feasibility(tmp_path / "sequence")
+    assert report["status"] == "MEASURED"
+    assert report["iphone_compatibility_claimed"] is False
+    lstm = report["models"]["compact_lstm"]
+    assert "LSTM" in lstm["onnx"]["operators"]
+    assert lstm["onnx"]["opset"] == 18
+    assert lstm["onnx"]["onnxruntime_parity"]["max_abs"] < 1e-5
+    assert lstm["coreml"]["fp32"]["ok"] is True
+    assert lstm["coreml"]["fp16"]["ok"] is True
+    assert lstm["coreml"]["fp32"]["predict"]["ok"] is False
+    assert lstm["coreml"]["fp32"]["fp16_parity"] is None
+    assert lstm["outcome"] == "NATIVE_VALIDATION_REQUIRED"
+    stock = report["models"]["patchtst_stock_encoder"]
+    assert stock["onnx"]["ok"] is True
+    assert stock["onnx"]["onnxruntime_parity"]["max_abs"] < 1e-5
+    assert stock["coreml"]["fp32"]["ok"] is False
+    assert stock["outcome"] == "MOBILE_EXPORT_BLOCKED"
+    explicit = report["models"]["patchtst_explicit_attention"]
+    assert "MatMul" in explicit["onnx"]["operators"]
+    assert explicit["onnx"]["onnxruntime_parity"]["max_abs"] < 1e-5
+    assert explicit["coreml"]["fp32"]["ok"] is True
+    assert explicit["coreml"]["fp16"]["ok"] is True
+    assert explicit["coreml"]["fp32"]["predict"]["ok"] is False
+    assert explicit["outcome"] == "NATIVE_VALIDATION_REQUIRED"
+    ios = report["ios_onnxruntime"]
+    assert ios["native_ios_execution"] is False
+    assert ios["ios_framework_bytes"] is None
+    assert ios["linux_cpu_package_bytes"] > 0
+    document = json.loads(_FIXTURE.read_text())
+    bypass = run_tree_ensemble_bypass(
+        document["models"]["lightgbm_direct"],
+        tmp_path / "trees",
+        head="point",
+    )
+    assert bypass["ok"] is True
+    assert bypass["missing_semantics_equivalent"] is False
+    assert bypass["outcome"] == "NATIVE_VALIDATION_REQUIRED"
+    assert bypass["iphone_compatibility_claimed"] is False
+    assert bypass["spec_bytes"] > 0
+    assert bypass["predict"]["executed"] is False
