@@ -19,6 +19,7 @@ from ml_research.foundation.phase15_dev import (
     roc_mgdl_per_min,
     select_context_finalists,
     slice_mae,
+    trim_future_covariates,
     window_regime_flags,
 )
 
@@ -188,6 +189,21 @@ def test_event_report_does_not_tune_a_small_episode_count() -> None:
     assert report["n_episodes"] < 10
     assert report["estimand"] == "interval_minimum"
     assert report["threshold_policy"] == "prespecified_0.20_not_tuned"
+
+
+def test_shorter_horizon_trims_future_covariates_only() -> None:
+    window = {
+        "target": np.zeros(8),
+        "future_covariates": {"tod_sin": np.arange(24, dtype=np.float32)},
+    }
+    trimmed = trim_future_covariates([window], 6)
+    assert trimmed[0]["future_covariates"]["tod_sin"].shape == (6,)
+    assert np.array_equal(
+        trimmed[0]["future_covariates"]["tod_sin"], np.arange(6)
+    )
+    assert len(window["future_covariates"]["tod_sin"]) == 24
+    plain = trim_future_covariates([{"target": np.zeros(4)}], 6)
+    assert "future_covariates" not in plain[0]
 
 
 def test_future_physiology_fails_the_window_audit() -> None:

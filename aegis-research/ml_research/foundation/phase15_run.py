@@ -64,6 +64,7 @@ from ml_research.foundation.phase15_dev import (
     roc_mgdl_per_min,
     select_context_finalists,
     slice_mae,
+    trim_future_covariates,
     window_regime_flags,
 )
 from ml_research.foundation.schedule import (
@@ -572,6 +573,8 @@ def _predict_event_quantiles(
         )
         profile = False
         _accumulate_timing(timing, meta, len(windows))
+        if timing["single_window_latency_sec"] is not None:
+            profile = False
         parts_end.append(end_q)
         for horizon, steps in ((30, 6), (60, 12), (120, 24)):
             min_q, min_meta = _forward(
@@ -581,9 +584,11 @@ def _predict_event_quantiles(
                 context_length=context_len,
                 aggregation="min",
                 cache_dir=cache_dir,
-                profile=False,
+                profile=profile,
             )
             _accumulate_timing(timing, min_meta, len(windows))
+            if timing["single_window_latency_sec"] is not None:
+                profile = False
             parts_min[horizon].append(min_q)
         if (start // CHUNK) % 20 == 0:
             print(
@@ -1097,6 +1102,7 @@ def _forward(
     profile: bool,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     batch = batch_size_for_context(context_length)
+    windows = trim_future_covariates(windows, prediction_length)
     while True:
         try:
             return forecaster.predict_quantiles_batched(

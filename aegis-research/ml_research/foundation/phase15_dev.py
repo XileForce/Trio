@@ -330,6 +330,30 @@ def path_minimum(median_path: np.ndarray, horizon_min: int) -> np.ndarray:
     return np.min(median_path[:, :width], axis=1)
 
 
+def trim_future_covariates(
+    windows: list[dict[str, Any]], prediction_length: int
+) -> list[dict[str, Any]]:
+    """Keep the first ``prediction_length`` future steps.
+
+    Windows are built for the longest horizon. A shorter aggregation
+    request must see a future covariate of that same length. The original
+    window is left unchanged.
+    """
+    trimmed: list[dict[str, Any]] = []
+    for window in windows:
+        future = window.get("future_covariates")
+        if not future:
+            trimmed.append(window)
+            continue
+        copied = dict(window)
+        copied["future_covariates"] = {
+            key: np.asarray(values)[:prediction_length]
+            for key, values in future.items()
+        }
+        trimmed.append(copied)
+    return trimmed
+
+
 def audit_model_window(window: dict[str, Any], mode: str) -> dict[str, Any]:
     """Check that a built window only passes the declared covariates."""
     from ml_research.foundation.context import (
