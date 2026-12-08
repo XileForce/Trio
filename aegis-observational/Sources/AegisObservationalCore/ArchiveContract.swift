@@ -78,6 +78,30 @@ public enum UTCTimestamp {
         return .orderedSame
     }
 
+    public static func fromUnixSeconds(_ seconds: Int64) -> String? {
+        let dayLength: Int64 = 86_400
+        var days = seconds / dayLength
+        var remainder = seconds % dayLength
+        if remainder < 0 {
+            remainder += dayLength
+            days -= 1
+        }
+        guard let dayCount = Int(exactly: days) else { return nil }
+        let civil = civilFromDays(dayCount)
+        let parts = Parts(
+            year: civil.0,
+            month: civil.1,
+            day: civil.2,
+            hour: Int(remainder / 3600),
+            minute: Int((remainder % 3600) / 60),
+            second: Int(remainder % 60),
+            fraction: ""
+        )
+        let formatted = format(parts)
+        guard validate(formatted) else { return nil }
+        return formatted
+    }
+
     public static func addMinutes(_ value: String, minutes: Int) -> String? {
         guard var parts = parse(value) else { return nil }
         var total = parts.hour * 60 + parts.minute + minutes
@@ -340,6 +364,8 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
     public var observations: [MaturedObservation]
     public var maturityStatus: String
     public var treatmentRegimeProvenance: [String: String]
+    /// Present when the export stored the regime as a single label rather than a field map.
+    public var treatmentRegimeLabel: String?
 
     public init(
         outcomeID: String,
@@ -347,7 +373,8 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         linkedAtUTC: String,
         observations: [MaturedObservation],
         maturityStatus: String,
-        treatmentRegimeProvenance: [String: String] = [:]
+        treatmentRegimeProvenance: [String: String] = [:],
+        treatmentRegimeLabel: String? = nil
     ) {
         self.outcomeID = outcomeID
         self.recordID = recordID
@@ -355,6 +382,7 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         self.observations = observations
         self.maturityStatus = maturityStatus
         self.treatmentRegimeProvenance = treatmentRegimeProvenance
+        self.treatmentRegimeLabel = treatmentRegimeLabel
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -364,6 +392,36 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         case observations
         case maturityStatus = "maturity_status"
         case treatmentRegimeProvenance = "treatment_regime_provenance"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        outcomeID = try container.decode(String.self, forKey: .outcomeID)
+        recordID = try container.decode(String.self, forKey: .recordID)
+        linkedAtUTC = try container.decode(String.self, forKey: .linkedAtUTC)
+        observations = try container.decode([MaturedObservation].self, forKey: .observations)
+        maturityStatus = try container.decode(String.self, forKey: .maturityStatus)
+        if let label = try? container.decode(String.self, forKey: .treatmentRegimeProvenance) {
+            treatmentRegimeLabel = label
+            treatmentRegimeProvenance = [:]
+        } else {
+            treatmentRegimeProvenance = try container.decode([String: String].self, forKey: .treatmentRegimeProvenance)
+            treatmentRegimeLabel = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(outcomeID, forKey: .outcomeID)
+        try container.encode(recordID, forKey: .recordID)
+        try container.encode(linkedAtUTC, forKey: .linkedAtUTC)
+        try container.encode(observations, forKey: .observations)
+        try container.encode(maturityStatus, forKey: .maturityStatus)
+        if let treatmentRegimeLabel, treatmentRegimeProvenance.isEmpty {
+            try container.encode(treatmentRegimeLabel, forKey: .treatmentRegimeProvenance)
+        } else {
+            try container.encode(treatmentRegimeProvenance, forKey: .treatmentRegimeProvenance)
+        }
     }
 }
 
@@ -394,6 +452,8 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
     public var records: [ArchiveRecord]
     public var maturedOutcomes: [MaturedOutcome]
     public var revisions: [ArchiveRevision]
+    /// Annotation carried beside the hashed contract. It is not part of `integrity_sha256`.
+    public var shadowPredictionMeaning: String?
     public var integritySHA256: String
 
     public init(
@@ -404,6 +464,7 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
         records: [ArchiveRecord],
         maturedOutcomes: [MaturedOutcome],
         revisions: [ArchiveRevision] = [],
+        shadowPredictionMeaning: String? = nil,
         integritySHA256: String = ""
     ) {
         self.schemaVersion = schemaVersion
@@ -413,6 +474,7 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
         self.records = records
         self.maturedOutcomes = maturedOutcomes
         self.revisions = revisions
+        self.shadowPredictionMeaning = shadowPredictionMeaning
         self.integritySHA256 = integritySHA256
     }
 
@@ -420,33 +482,64 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
         try validateStructure()
         var copy = self
         copy.integritySHA256 = ""
-        copy.integritySHA256 = SHA256Digest.hex(try CanonicalJSON.encode(copy))
+        let encoded = try CanonicalJSON.encode(copy)
+        copy.integritySHA256 = try Self.integrityDigest(ofJSON: encoded)
         return copy
     }
 
     public func validate() throws {
         try validateStructure()
-        var copy = self
-        let claimed = integritySHA256
-        copy.integritySHA256 = ""
-        let actual = SHA256Digest.hex(try CanonicalJSON.encode(copy))
-        guard claimed == actual, claimed.isEmpty == false else {
+        let encoded = try CanonicalJSON.encode(self)
+        let actual = try Self.integrityDigest(ofJSON: encoded)
+        guard integritySHA256 == actual, integritySHA256.isEmpty == false else {
             throw ArchiveContractError.integrityMismatch
         }
     }
 
     public static func decodeValidated(from data: Data) throws -> AegisArchiveV1 {
         try rejectBannedKeys(in: data)
+        let digest = try integrityDigest(ofJSON: data)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let claimed = object["integrity_sha256"] as? String,
+              claimed == digest,
+              claimed.isEmpty == false
+        else {
+            throw ArchiveContractError.integrityMismatch
+        }
+        let normalized = try JSONSerialization.data(withJSONObject: normalizeImportedJSON(object))
         let archive: AegisArchiveV1
         do {
-            archive = try JSONDecoder().decode(AegisArchiveV1.self, from: data)
+            archive = try JSONDecoder().decode(AegisArchiveV1.self, from: normalized)
         } catch let error as ArchiveContractError {
             throw error
         } catch {
             throw ArchiveContractError.malformed("undecodable")
         }
-        try archive.validate()
+        try archive.validateStructure()
         return archive
+    }
+
+    /// SHA-256 of the compact sorted JSON object with `integrity_sha256` and the
+    /// unhashed `shadow_prediction_meaning` annotation removed.
+    static func integrityDigest(ofJSON data: Data) throws -> String {
+        let object: Any
+        do {
+            object = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            throw ArchiveContractError.malformed("json")
+        }
+        guard var root = object as? [String: Any] else {
+            throw ArchiveContractError.malformed("json")
+        }
+        root.removeValue(forKey: "integrity_sha256")
+        root.removeValue(forKey: "shadow_prediction_meaning")
+        let canonical: String
+        do {
+            canonical = try PythonCanonicalJSON.renderFoundation(root)
+        } catch {
+            throw ArchiveContractError.malformed("canonical")
+        }
+        return SHA256Digest.hex(Data(canonical.utf8))
     }
 
     public func canonicalData() throws -> Data {
@@ -557,7 +650,7 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
             guard UTCTimestamp.validate(outcome.linkedAtUTC) else {
                 throw ArchiveContractError.malformed("linked_at")
             }
-            guard ["pending", "mature", "incomplete", "unknown"].contains(outcome.maturityStatus) else {
+            guard ["pending", "mature", "matured", "incomplete", "unknown"].contains(outcome.maturityStatus) else {
                 throw ArchiveContractError.unknownValue("maturity_status")
             }
             try validateGlucose(
@@ -677,6 +770,55 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
         case records
         case maturedOutcomes = "matured_outcomes"
         case revisions
+        case shadowPredictionMeaning = "shadow_prediction_meaning"
         case integritySHA256 = "integrity_sha256"
+    }
+
+    private static let timestampKeys: Set<String> = [
+        "created_at_utc",
+        "origin_timestamp_utc",
+        "availability_timestamp_utc",
+        "timestamp_utc",
+        "generated_at_utc",
+        "linked_at_utc",
+    ]
+
+    private static func normalizeImportedJSON(_ value: Any) -> Any {
+        if let dictionary = value as? [String: Any] {
+            var copy: [String: Any] = [:]
+            for (key, child) in dictionary {
+                if key == "resource_metrics", let metrics = child as? [String: Any] {
+                    copy[key] = metrics.mapValues { metricText($0) }
+                } else if timestampKeys.contains(key), let seconds = unixSeconds(child) {
+                    copy[key] = UTCTimestamp.fromUnixSeconds(seconds) ?? child
+                } else {
+                    copy[key] = normalizeImportedJSON(child)
+                }
+            }
+            return copy
+        }
+        if let array = value as? [Any] {
+            return array.map { normalizeImportedJSON($0) }
+        }
+        return value
+    }
+
+    private static func unixSeconds(_ value: Any) -> Int64? {
+        guard let number = value as? NSNumber else { return nil }
+        let type = String(cString: number.objCType)
+        guard type != "d", type != "f", type != "c", type != "B" else { return nil }
+        return number.int64Value
+    }
+
+    private static func metricText(_ value: Any) -> Any {
+        guard let number = value as? NSNumber else { return value }
+        let type = String(cString: number.objCType)
+        if type == "c" || type == "B" {
+            return number.boolValue ? "true" : "false"
+        }
+        if type == "d" || type == "f" {
+            return String(number.doubleValue)
+        }
+        return String(number.int64Value)
     }
 }

@@ -51,9 +51,9 @@ There is no writable therapy-setting interface, no pump driver, no Trio database
 
 ## 5. Artifact integrity
 
-`aegis.lightweight_model.v1` artifacts carry `integrity_sha256`. The digest is SHA-256 of the canonical sorted-key JSON with the integrity field empty. A mismatch is rejected. The evaluator also rejects unknown families, NaN thresholds, tree cycles, unreachable structure that fails the walk, and artifacts outside these bounds: 64 trees, depth 8, 256 nodes per tree, 128 features.
+`aegis.lightweight_model.v1` artifacts carry `integrity_sha256`. The digest is SHA-256 of the UTF-8 JSON object with that field removed. Keys are sorted. Separators are comma and colon with no spaces. Whole-number floats keep a decimal (Python `json.dumps` spelling, which `String(Double)` matches on this toolchain). A mismatch is rejected before prediction. The evaluator also rejects unknown families, a `decision_type` other than `<=`, unknown `missing_type`, NaN thresholds, tree cycles, unreachable nodes, unfolded shrinkage, and artifacts outside these bounds: 64 trees, depth 8, 256 nodes per tree, 128 features.
 
-`aegis.archive.v1` uses the same canonical SHA-256 over the archive with `integrity_sha256` empty. Storage record files and the manifest carry checksums. `inspect()` verifies checksums one record at a time. A mismatch is reported as corrupt and is not rewritten into an empty store.
+`aegis.archive.v1` uses that same compact digest. `shadow_prediction_meaning` is kept on the archive and left out of the hash. Unix-second timestamps in the Python fixture are checked in that original form, then stored as UTC `Z` strings. Integer `resource_metrics` values are stored as their decimal text. A regime label stored as a string stays a label. `maturity_status` `matured` is accepted alongside `mature`. Storage record files and the manifest carry their own checksums. `inspect()` verifies checksums one record at a time. A mismatch is reported as corrupt and is not rewritten into an empty store.
 
 SHA-256 is implemented in `SHA256Digest.swift`. CryptoKit is not imported, so the digest is available on Linux and Apple from the same source.
 
@@ -137,26 +137,34 @@ Apple-only code (Mach resident memory, `ProcessInfo` thermal and Low Power, UIKi
 
 ## 11. Numerical parity
 
-The Swift evaluator in `LightweightModel.swift` implements `aegis.lightweight_model.v1` and the existing `ResearchModel` protocol.
+The Swift evaluator in `LightweightModel.swift` decodes the Python `aegis.lightweight_model.v1` JSON directly and implements the contract in `phase16-mobile-portability.md`.
 
 Families:
 
-- `ridge_ar` requires a ridge block and an empty tree list.
-- `lightgbm_direct` requires trees and no ridge block.
-- `lightgbm_hybrid_ridge` requires both. The point is ridge plus the LightGBM residual (`base_score + learning_rate * sum of leaves`).
+- `ridge_ar` imputes medians, then applies `(x - mean) / std` (a std of 0 is treated as 1), then `intercept + dot`. `fixed_offset` sets q05 and q95 to `point - 25` and `point + 25` in the golden artifact.
+- `lightgbm_direct` sums the point trees on the raw row. Medians are stored and not applied. Quantile heads are crossed with `min`/`max` against the point, then `additive` offsets are applied. The point is unchanged.
+- `lightgbm_hybrid_ridge` adds the ridge point to a residual tree scored on the raw row. Residual heads are crossed against the residual point before the ridge point is added. Calibration on the golden artifact is `none`.
 
-Preprocessing imputes, then applies `(x - center) * scale` for present features. A remaining sentinel or NaN is missing. Tree splits use `<=`. A missing feature follows `default_left`. Quantiles are `point + offset + learning_rate * head trees`, then calibration `scale * value + bias`. Abstention follows the artifact rule. `evaluate` reads `cgm_lag_N` and converts a feature to an integer index only when the Double is already an integer.
+Tree output is `base_score + learning_rate * sum(leaf_value)`. `learning_rate` is 1. `training_learning_rate` is not applied again. Splits use `<=`. Missing values follow LightGBM 4.7: `NaN` uses `default_left`, `None` substitutes 0 and then compares, `Zero` treats `abs(value) <= 1e-35` as `default_left`. Abstention uses the raw row: finite count below `min_finite_features`, missing fraction strictly greater than `max_missing_fraction`, or a finite `bg_now` outside the inclusive CGM bounds. A missing CGM value does not range-abstain.
 
-`LightweightModelTests` checks exact `Double` equality on dyadic rationals: preprocessing order, ridge dot product, missing branch, `<=` threshold, hybrid residual, quantiles, calibration, and abstention. No output is rounded to force a match.
+`GoldenParityTests` loads `Tests/Fixtures/lightweight_golden_fixtures_v1.json`, the tracked copy of the Python bundle (30 cases, 2 branch probes, 3 models). Comparison to `expected` is exact `Double` equality. No output is rounded.
 
-The Python fixture file `/cursor/stores/bc-cfd738ce-271e-4daf-b3e1-93cca0ae5b8f/internal/lightweight_golden_fixtures_v1.json` was not loaded by `swift test`. Its preprocessing layout (`imputer_medians` arrays) is not the Swift `preprocessing` object. Cross-language parity against that file is not claimed.
+| Family | Max abs error vs `expected` | Max abs error vs `library` |
+|---|---|---|
+| `ridge_ar` | 0 | 1.4210854715202004e-14 |
+| `lightgbm_direct` | 0 | 0 |
+| `lightgbm_hybrid_ridge` | 0 | 2.842170943040401e-14 |
+
+The library column is the gap already present between the stored `expected` and `library` numbers. Swift matched `expected` exactly, so those are the Swift-to-library errors. All of them are under `1e-12`. Both branch probes matched the recorded leaves exactly, including the missing-value side.
+
+`ArchiveGoldenTests` loads `Tests/Fixtures/synthetic_archive_v1.json` (48 records, 48 matured outcomes). Integrity matches the Python digest. After unix timestamps are stored as UTC strings, sealing and decoding again compares equal field for field.
 
 Linux test run, America/Los_Angeles:
 
 - Command: `swift test --package-path /agent/repos/Trio/aegis-observational`
 - Toolchain: Swift 6.2.3 (`swift-6.2.3-RELEASE`), target `x86_64-unknown-linux-gnu`
-- Finished: 9:57 AM Pacific on Dec 8, 2026 (`2026-12-08 17:57:05Z`)
-- Result: 44 tests, 0 failures, exit 0
+- Finished: 10:12 AM Pacific on Dec 8, 2026 (`2026-12-08 18:12:37Z`)
+- Result: 46 tests, 0 failures, exit 0
 - Compiler diagnostics: no `warning:` or `error:` lines in the log
 
 SwiftUI view bodies are not compiled on Linux. The chart and dashboard view models, and a source scan of the settings view, are.
@@ -197,8 +205,8 @@ If a later change embeds it in the Trio process, these risks remain and are not 
 
 | Category | Items |
 |---|---|
-| Allowed now | Isolated package on synthetic and prerecorded fixtures. Linux `swift test` of the logic above. Explicit deletion while disabled. Local bounded storage, export, and checksum inspection. Retrospective view models. Evaluation of a validated `aegis.lightweight_model.v1` artifact inside the session after research is enabled. |
-| Deferred | Embedding in the Trio process. HealthKit supplementary context on a device. The fifth main-dashboard curve. Live overlays, alerts, widgets, and Live Activities. ONNX Runtime and Core ML export (spec 15.2 and 15.3). Loading `lightweight_golden_fixtures_v1.json` through a Python-to-Swift translator. Any on-device or continuous training. |
+| Allowed now | Isolated package on synthetic and prerecorded fixtures. Linux `swift test` of the logic above. Explicit deletion while disabled. Local bounded storage, export, and checksum inspection. Retrospective view models. Evaluation of a validated `aegis.lightweight_model.v1` artifact inside the session after research is enabled. Python-to-Swift parity on `lightweight_golden_fixtures_v1.json` and `synthetic_archive_v1.json`. |
+| Deferred | Embedding in the Trio process. HealthKit supplementary context on a device. The fifth main-dashboard curve. Live overlays, alerts, widgets, and Live Activities. ONNX Runtime and Core ML export (spec 15.2 and 15.3). Any on-device or continuous training. |
 | Native validation required | iOS/macOS compilation of Darwin, UIKit, file protection, and SwiftUI. `xcodebuild` and `xtool` were not available on this host. Apple resource readings and file protection are not claimed to work until that build is run. |
 | Prohibited | Pump drivers and treatment-control dependencies. Writable therapy settings. Opening Trio's database. Live experimental forecasts used for treatment. Automatic model promotion. Edits under `Trio/`, `LoopKit/`, `aegis-research/`, `aegis-telemetry/`, `.github/`, or `main`. Production signing, CI, TestFlight, or installation on a phone. |
 

@@ -15,23 +15,25 @@ public enum LightweightModelError: Error, Equatable, Sendable {
     case featureCountMismatch(Int, Int)
 }
 
-public struct PreprocessingSpec: Codable, Equatable, Sendable {
-    public var impute: [String: Double]
-    public var scale: [String: Double]
-    public var center: [String: Double]
+/// Medians and optional z-score parameters, aligned with `feature_names`.
+/// Ridge uses both. Direct LightGBM stores medians and does not apply them.
+public struct PreprocessingSpec: Equatable, Sendable {
+    public var imputerMedians: [Double]
+    public var scalerMeans: [Double]?
+    public var scalerStds: [Double]?
 
     public init(
-        impute: [String: Double] = [:],
-        scale: [String: Double] = [:],
-        center: [String: Double] = [:]
+        imputerMedians: [Double],
+        scalerMeans: [Double]? = nil,
+        scalerStds: [Double]? = nil
     ) {
-        self.impute = impute
-        self.scale = scale
-        self.center = center
+        self.imputerMedians = imputerMedians
+        self.scalerMeans = scalerMeans
+        self.scalerStds = scalerStds
     }
 }
 
-public struct RidgeSpec: Codable, Equatable, Sendable {
+public struct RidgeSpec: Equatable, Sendable {
     public var intercept: Double
     public var coefficients: [Double]
 
@@ -41,53 +43,70 @@ public struct RidgeSpec: Codable, Equatable, Sendable {
     }
 }
 
-public struct LightweightNode: Codable, Equatable, Sendable {
+public struct LightweightNode: Equatable, Sendable {
+    public var nodeID: Int
+    public var isLeaf: Bool
     public var featureIndex: Int?
     public var threshold: Double?
-    public var left: Int?
-    public var right: Int?
     public var defaultLeft: Bool?
+    public var missingType: String?
+    public var decisionType: String?
+    public var leftChild: Int?
+    public var rightChild: Int?
     public var leafValue: Double?
 
     public init(
+        nodeID: Int,
+        isLeaf: Bool,
         featureIndex: Int? = nil,
         threshold: Double? = nil,
-        left: Int? = nil,
-        right: Int? = nil,
         defaultLeft: Bool? = nil,
+        missingType: String? = nil,
+        decisionType: String? = nil,
+        leftChild: Int? = nil,
+        rightChild: Int? = nil,
         leafValue: Double? = nil
     ) {
+        self.nodeID = nodeID
+        self.isLeaf = isLeaf
         self.featureIndex = featureIndex
         self.threshold = threshold
-        self.left = left
-        self.right = right
         self.defaultLeft = defaultLeft
+        self.missingType = missingType
+        self.decisionType = decisionType
+        self.leftChild = leftChild
+        self.rightChild = rightChild
         self.leafValue = leafValue
     }
 
-    public static func leaf(_ value: Double) -> LightweightNode {
-        LightweightNode(leafValue: value)
+    public static func leaf(_ value: Double, nodeID: Int) -> LightweightNode {
+        LightweightNode(nodeID: nodeID, isLeaf: true, leafValue: value)
     }
 
     public static func split(
+        nodeID: Int,
         feature: Int,
         threshold: Double,
         left: Int,
         right: Int,
-        defaultLeft: Bool
+        defaultLeft: Bool,
+        missingType: String = "NaN"
     ) -> LightweightNode {
         LightweightNode(
+            nodeID: nodeID,
+            isLeaf: false,
             featureIndex: feature,
             threshold: threshold,
-            left: left,
-            right: right,
             defaultLeft: defaultLeft,
-            leafValue: nil
+            missingType: missingType,
+            decisionType: "<=",
+            leftChild: left,
+            rightChild: right
         )
     }
 }
 
-public struct LightweightTree: Codable, Equatable, Sendable {
+public struct LightweightTree: Equatable, Sendable {
     public var nodes: [LightweightNode]
 
     public init(nodes: [LightweightNode]) {
@@ -95,41 +114,71 @@ public struct LightweightTree: Codable, Equatable, Sendable {
     }
 }
 
-public struct QuantileHead: Codable, Equatable, Sendable {
-    public var quantile: String
-    public var offset: Double
+/// One LightGBM booster. `learning_rate` is the export multiplier (1 in the
+/// golden artifacts). `training_learning_rate` is recorded and not applied.
+/// Dumped `leaf_value` is already the contribution.
+public struct TreeBooster: Equatable, Sendable {
+    public var baseScore: Double
+    public var learningRate: Double
+    public var trainingLearningRate: Double
+    public var shrinkageFoldedIntoLeaves: Bool
     public var trees: [LightweightTree]
 
-    public init(quantile: String, offset: Double, trees: [LightweightTree] = []) {
-        self.quantile = quantile
-        self.offset = offset
+    public init(
+        baseScore: Double = 0,
+        learningRate: Double = 1,
+        trainingLearningRate: Double = 1,
+        shrinkageFoldedIntoLeaves: Bool = true,
+        trees: [LightweightTree]
+    ) {
+        self.baseScore = baseScore
+        self.learningRate = learningRate
+        self.trainingLearningRate = trainingLearningRate
+        self.shrinkageFoldedIntoLeaves = shrinkageFoldedIntoLeaves
         self.trees = trees
     }
 }
 
-public struct CalibrationSpec: Codable, Equatable, Sendable {
-    public var kind: String
-    public var scale: Double
-    public var bias: Double
+public struct QuantileHead: Equatable, Sendable {
+    public var trees: TreeBooster
 
-    public init(kind: String = "identity", scale: Double = 1, bias: Double = 0) {
-        self.kind = kind
-        self.scale = scale
-        self.bias = bias
+    public init(trees: TreeBooster) {
+        self.trees = trees
     }
-
-    public static let identity = CalibrationSpec()
 }
 
-public struct AbstentionSpec: Codable, Equatable, Sendable {
-    public var maxMissingFraction: Double
-    public var minimumMgDl: Double
-    public var maximumMgDl: Double
+public struct CalibrationSpec: Equatable, Sendable {
+    public var method: String
+    public var qHat: Double?
+    public var lowerOffset: Double
+    public var upperOffset: Double
 
-    public init(maxMissingFraction: Double, minimumMgDl: Double, maximumMgDl: Double) {
+    public init(method: String, qHat: Double? = nil, lowerOffset: Double = 0, upperOffset: Double = 0) {
+        self.method = method
+        self.qHat = qHat
+        self.lowerOffset = lowerOffset
+        self.upperOffset = upperOffset
+    }
+
+    public static let none = CalibrationSpec(method: "none")
+}
+
+public struct AbstentionSpec: Equatable, Sendable {
+    public var minFiniteFeatures: Int
+    public var maxMissingFraction: Double
+    public var minCgmMgDl: Double
+    public var maxCgmMgDl: Double
+
+    public init(
+        minFiniteFeatures: Int,
+        maxMissingFraction: Double,
+        minCgmMgDl: Double,
+        maxCgmMgDl: Double
+    ) {
+        self.minFiniteFeatures = minFiniteFeatures
         self.maxMissingFraction = maxMissingFraction
-        self.minimumMgDl = minimumMgDl
-        self.maximumMgDl = maximumMgDl
+        self.minCgmMgDl = minCgmMgDl
+        self.maxCgmMgDl = maxCgmMgDl
     }
 }
 
@@ -138,6 +187,9 @@ public struct LightweightPrediction: Equatable, Sendable {
     public var quantiles: [String: Double]
     public var abstained: Bool
     public var abstentionReason: String?
+
+    public var q05: Double? { quantiles["0.05"] }
+    public var q95: Double? { quantiles["0.95"] }
 
     public init(
         pointMgDl: Double?,
@@ -152,32 +204,35 @@ public struct LightweightPrediction: Equatable, Sendable {
     }
 }
 
-/// Frozen `aegis.lightweight_model.v1` artifact.
+/// Frozen `aegis.lightweight_model.v1` artifact, decoded from the Python export.
 ///
-/// Point formula, applied after preprocessing:
-/// `ridge = intercept + dot(coefficients, x)`
-/// `lightgbm = base_score + learning_rate * sum(tree leaves)`
-/// `hybrid = ridge + lightgbm`
-/// `point = calibration.scale * family + calibration.bias`
-/// `quantile = point + offset + learning_rate * sum(head trees)`
+/// `ridge_ar`: impute medians, then `(x - mean) / std` (a std of 0 is 1), then
+/// `intercept + dot`. `fixed_offset` replaces the interval with
+/// `point + lower_offset` and `point + upper_offset`.
 ///
-/// A split sends `value <= threshold` left. A missing input (NaN or the
-/// sentinel, and not imputed) follows `default_left` and is not compared to the threshold.
-public struct LightweightModelArtifact: Codable, Equatable, Sendable {
+/// `lightgbm_direct`: point trees see the raw row. Medians are not applied.
+/// Quantile heads are summed, crossed with `min`/`max` against the point, then calibrated.
+///
+/// `lightgbm_hybrid_ridge`: ridge uses the scaled row. Residual trees use the raw row.
+/// Residual heads are crossed against the residual point, then the ridge point is added.
+///
+/// Tree output is `base_score + learning_rate * sum(leaf_value)`.
+/// A split sends `value <= threshold` left. Missing values follow LightGBM 4.7
+/// `missing_type`: `NaN` uses `default_left`, `None` substitutes 0 then compares,
+/// `Zero` substitutes 0 for NaN and treats `abs(value) <= 1e-35` as `default_left`.
+public struct LightweightModelArtifact: Equatable, Sendable {
     public var schemaVersion: String
     public var modelID: String
     public var modelFamily: String
     public var horizonMinutes: Int
     public var featureNames: [String]
-    public var missingSentinel: Double
+    public var missingSentinel: Double?
     public var preprocessing: PreprocessingSpec
-    public var ridge: RidgeSpec?
-    public var trees: [LightweightTree]
-    public var baseScore: Double
-    public var learningRate: Double
-    public var quantileHeads: [QuantileHead]
     public var calibration: CalibrationSpec
     public var abstention: AbstentionSpec
+    public var ridge: RidgeSpec?
+    public var trees: TreeBooster?
+    public var quantileHeads: [String: QuantileHead]
     public var integritySHA256: String
 
     public init(
@@ -186,15 +241,13 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         modelFamily: String,
         horizonMinutes: Int,
         featureNames: [String],
-        missingSentinel: Double,
-        preprocessing: PreprocessingSpec = PreprocessingSpec(),
-        ridge: RidgeSpec? = nil,
-        trees: [LightweightTree] = [],
-        baseScore: Double = 0,
-        learningRate: Double = 1,
-        quantileHeads: [QuantileHead] = [],
-        calibration: CalibrationSpec = .identity,
+        missingSentinel: Double? = nil,
+        preprocessing: PreprocessingSpec,
+        calibration: CalibrationSpec = .none,
         abstention: AbstentionSpec,
+        ridge: RidgeSpec? = nil,
+        trees: TreeBooster? = nil,
+        quantileHeads: [String: QuantileHead] = [:],
         integritySHA256: String = ""
     ) {
         self.schemaVersion = schemaVersion
@@ -204,13 +257,11 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         self.featureNames = featureNames
         self.missingSentinel = missingSentinel
         self.preprocessing = preprocessing
-        self.ridge = ridge
-        self.trees = trees
-        self.baseScore = baseScore
-        self.learningRate = learningRate
-        self.quantileHeads = quantileHeads
         self.calibration = calibration
         self.abstention = abstention
+        self.ridge = ridge
+        self.trees = trees
+        self.quantileHeads = quantileHeads
         self.integritySHA256 = integritySHA256
     }
 
@@ -218,71 +269,87 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         try validateStructure()
         var copy = self
         copy.integritySHA256 = ""
-        let bytes = try CanonicalJSON.encode(copy)
-        copy.integritySHA256 = SHA256Digest.hex(bytes)
+        let body = try copy.canonicalBody()
+        copy.integritySHA256 = SHA256Digest.hex(Data(body.utf8))
         return copy
     }
 
+    public func canonicalBody() throws -> String {
+        try PythonCanonicalJSON.render(canonicalPairs())
+    }
+
+    public func canonicalData() throws -> Data {
+        var pairs = try canonicalPairs()
+        pairs.append(("integrity_sha256", .string(integritySHA256)))
+        return Data(try PythonCanonicalJSON.render(pairs).utf8)
+    }
+
     public func predict(_ features: [Double]) throws -> LightweightPrediction {
-        try validateStructure()
+        try predict(features.map { value -> Double? in
+            if value.isNaN { return nil }
+            if let missingSentinel, value == missingSentinel { return nil }
+            return value
+        })
+    }
+
+    public func predict(_ features: [Double?]) throws -> LightweightPrediction {
+        try validateIntegrity()
         guard features.count == featureNames.count else {
             throw LightweightModelError.featureCountMismatch(features.count, featureNames.count)
         }
-        let prepared = preprocess(features)
-        if prepared.missingFraction > abstention.maxMissingFraction {
-            return abstain("missing_fraction")
+        if let reason = abstain(features) {
+            return abstained(reason)
         }
-        let familyPoint: Double
         switch modelFamily {
         case "ridge_ar":
-            guard let ridge else { return abstain("ridge_missing") }
-            if prepared.missing.contains(where: { $0 }) {
-                return abstain("feature_missing")
-            }
-            familyPoint = ridgePoint(ridge, prepared.values)
+            let point = try ridgePoint(features)
+            let calibrated = try applyCalibration(point: point, q05: point, q95: point)
+            return publish(calibrated)
         case "lightgbm_direct":
-            familyPoint = try lightGBMPoint(prepared.values, prepared.missing)
+            let point = try boosterScore(try requireTrees(), features)
+            let raw05 = try boosterScore(try requireHead("0.05"), features)
+            let raw95 = try boosterScore(try requireHead("0.95"), features)
+            let crossed = try applyCalibration(
+                point: point,
+                q05: min(raw05, point),
+                q95: max(raw95, point)
+            )
+            return publish(crossed)
         case "lightgbm_hybrid_ridge":
-            guard let ridge else { return abstain("ridge_missing") }
-            if prepared.missing.contains(where: { $0 }) {
-                return abstain("feature_missing")
-            }
-            familyPoint = ridgePoint(ridge, prepared.values) + (try lightGBMPoint(prepared.values, prepared.missing))
+            let statistical = try ridgePoint(features)
+            let residual = try boosterScore(try requireTrees(), features)
+            let raw05 = try boosterScore(try requireHead("0.05"), features)
+            let raw95 = try boosterScore(try requireHead("0.95"), features)
+            let crossed05 = min(raw05, residual)
+            let crossed95 = max(raw95, residual)
+            let calibrated = try applyCalibration(
+                point: statistical + residual,
+                q05: statistical + crossed05,
+                q95: statistical + crossed95
+            )
+            return publish(calibrated)
         default:
             throw LightweightModelError.unsupportedFamily(modelFamily)
         }
-        let point = calibration.scale * familyPoint + calibration.bias
-        guard point.isFinite,
-              point >= abstention.minimumMgDl,
-              point <= abstention.maximumMgDl
-        else {
-            return abstain("outside_range")
+    }
+
+    /// Leaf reached by one point-booster tree. Branch probes use this.
+    public func pointTreeLeaf(treeIndex: Int, features: [Double?]) throws -> Double {
+        try validateIntegrity()
+        guard features.count == featureNames.count else {
+            throw LightweightModelError.featureCountMismatch(features.count, featureNames.count)
         }
-        var quantiles: [String: Double] = [:]
-        for head in quantileHeads {
-            var extra = 0.0
-            for tree in head.trees {
-                extra += try walk(tree, features: prepared.values, missing: prepared.missing)
-            }
-            let value = point + head.offset + learningRate * extra
-            guard value.isFinite else { return abstain("non_finite_quantile") }
-            quantiles[head.quantile] = value
+        let booster = try requireTrees()
+        guard booster.trees.indices.contains(treeIndex) else {
+            throw LightweightModelError.bounds("tree_index")
         }
-        return LightweightPrediction(
-            pointMgDl: point,
-            quantiles: quantiles,
-            abstained: false,
-            abstentionReason: nil
-        )
+        return try walk(booster.trees[treeIndex], features: features)
     }
 
     public func validateIntegrity() throws {
         try validateStructure()
-        var copy = self
-        let claimed = integritySHA256
-        copy.integritySHA256 = ""
-        let bytes = try CanonicalJSON.encode(copy)
-        guard SHA256Digest.hex(bytes) == claimed, !claimed.isEmpty else {
+        let body = try canonicalBody()
+        guard integritySHA256.isEmpty == false, SHA256Digest.hex(Data(body.utf8)) == integritySHA256 else {
             throw LightweightModelError.hashMismatch
         }
     }
@@ -299,93 +366,116 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         guard Set(featureNames).count == featureNames.count else {
             throw LightweightModelError.malformed("duplicate_feature")
         }
-        guard missingSentinel.isFinite, baseScore.isFinite, learningRate.isFinite else {
-            throw LightweightModelError.malformed("non_finite_scalar")
+        if let missingSentinel {
+            guard missingSentinel.isFinite else { throw LightweightModelError.malformed("non_finite_scalar") }
         }
-        let names = Set(featureNames)
-        for key in preprocessing.impute.keys where names.contains(key) == false {
-            throw LightweightModelError.malformed("unknown_impute_feature")
+        guard preprocessing.imputerMedians.count == featureNames.count else {
+            throw LightweightModelError.malformed("imputer_medians")
         }
-        for key in preprocessing.scale.keys where names.contains(key) == false {
-            throw LightweightModelError.malformed("unknown_scale_feature")
-        }
-        for key in preprocessing.center.keys where names.contains(key) == false {
-            throw LightweightModelError.malformed("unknown_center_feature")
-        }
-        for value in preprocessing.impute.values where value.isFinite == false {
+        guard preprocessing.imputerMedians.allSatisfy(\.isFinite) else {
             throw LightweightModelError.malformed("non_finite_impute")
         }
-        for value in preprocessing.scale.values where value.isFinite == false {
-            throw LightweightModelError.malformed("non_finite_scale")
+        switch (preprocessing.scalerMeans, preprocessing.scalerStds) {
+        case (nil, nil):
+            break
+        case let (means?, stds?):
+            guard means.count == featureNames.count, stds.count == featureNames.count else {
+                throw LightweightModelError.malformed("scaler")
+            }
+            guard means.allSatisfy(\.isFinite), stds.allSatisfy(\.isFinite) else {
+                throw LightweightModelError.malformed("non_finite_scaler")
+            }
+        default:
+            throw LightweightModelError.malformed("scaler")
         }
-        for value in preprocessing.center.values where value.isFinite == false {
-            throw LightweightModelError.malformed("non_finite_center")
-        }
+        try validateCalibration()
+        try validateAbstention()
         switch modelFamily {
         case "ridge_ar":
-            guard let ridge, trees.isEmpty else { throw LightweightModelError.malformed("ridge_shape") }
-            guard ridge.coefficients.count == featureNames.count, ridge.intercept.isFinite else {
-                throw LightweightModelError.malformed("ridge_coefficients")
+            guard let ridge, trees == nil, quantileHeads.isEmpty else {
+                throw LightweightModelError.malformed("ridge_shape")
             }
-            guard ridge.coefficients.allSatisfy(\.isFinite) else {
-                throw LightweightModelError.malformed("ridge_coefficients")
-            }
+            try validateRidge(ridge)
         case "lightgbm_direct":
-            guard ridge == nil, trees.isEmpty == false else {
+            guard ridge == nil, let trees, trees.trees.isEmpty == false else {
                 throw LightweightModelError.malformed("lightgbm_shape")
             }
+            guard quantileHeads.keys.sorted() == ["0.05", "0.95"] else {
+                throw LightweightModelError.malformed("quantile_head")
+            }
         case "lightgbm_hybrid_ridge":
-            guard let ridge, trees.isEmpty == false else {
+            guard let ridge, let trees, trees.trees.isEmpty == false else {
                 throw LightweightModelError.malformed("hybrid_shape")
             }
-            guard ridge.coefficients.count == featureNames.count, ridge.intercept.isFinite else {
-                throw LightweightModelError.malformed("ridge_coefficients")
-            }
-            guard ridge.coefficients.allSatisfy(\.isFinite) else {
-                throw LightweightModelError.malformed("ridge_coefficients")
+            try validateRidge(ridge)
+            guard quantileHeads.keys.sorted() == ["0.05", "0.95"] else {
+                throw LightweightModelError.malformed("quantile_head")
             }
         default:
             throw LightweightModelError.unsupportedFamily(modelFamily)
         }
-        let headTrees = quantileHeads.reduce(0) { $0 + $1.trees.count }
-        if trees.count + headTrees > LightweightModelLimits.maxTrees {
+        var treeCount = trees?.trees.count ?? 0
+        if let trees {
+            try validate(trees)
+        }
+        for head in quantileHeads.values {
+            treeCount += head.trees.trees.count
+            try validate(head.trees)
+        }
+        if treeCount > LightweightModelLimits.maxTrees {
             throw LightweightModelError.bounds("tree_count")
         }
-        for tree in trees {
-            try validate(tree)
+    }
+
+    private func validateRidge(_ ridge: RidgeSpec) throws {
+        guard ridge.coefficients.count == featureNames.count, ridge.intercept.isFinite else {
+            throw LightweightModelError.malformed("ridge_coefficients")
         }
-        guard abstention.maxMissingFraction.isFinite,
-              abstention.maxMissingFraction >= 0,
-              abstention.maxMissingFraction <= 1,
-              abstention.minimumMgDl.isFinite,
-              abstention.maximumMgDl.isFinite,
-              abstention.minimumMgDl < abstention.maximumMgDl
-        else {
-            throw LightweightModelError.malformed("abstention")
+        guard ridge.coefficients.allSatisfy(\.isFinite) else {
+            throw LightweightModelError.malformed("ridge_coefficients")
         }
-        switch calibration.kind {
-        case "identity":
-            guard calibration.scale == 1, calibration.bias == 0 else {
-                throw LightweightModelError.malformed("identity_calibration")
+    }
+
+    private func validateCalibration() throws {
+        guard calibration.lowerOffset.isFinite, calibration.upperOffset.isFinite else {
+            throw LightweightModelError.malformed("calibration")
+        }
+        switch calibration.method {
+        case "none", "fixed_offset", "additive":
+            if let qHat = calibration.qHat {
+                guard qHat.isFinite else { throw LightweightModelError.malformed("calibration") }
             }
-        case "linear":
-            guard calibration.scale.isFinite, calibration.bias.isFinite else {
+        case "split_conformal":
+            guard let qHat = calibration.qHat, qHat.isFinite else {
                 throw LightweightModelError.malformed("calibration")
             }
         default:
-            throw LightweightModelError.malformed("calibration_kind")
+            throw LightweightModelError.malformed("calibration_method")
         }
-        var seenQuantiles: Set<String> = []
-        for head in quantileHeads {
-            guard seenQuantiles.insert(head.quantile).inserted else {
-                throw LightweightModelError.malformed("duplicate_quantile")
-            }
-            guard let numeric = Double(head.quantile), numeric > 0, numeric < 1, head.offset.isFinite else {
-                throw LightweightModelError.malformed("quantile_head")
-            }
-            for tree in head.trees {
-                try validate(tree)
-            }
+    }
+
+    private func validateAbstention() throws {
+        guard abstention.minFiniteFeatures >= 0,
+              abstention.maxMissingFraction.isFinite,
+              abstention.maxMissingFraction >= 0,
+              abstention.maxMissingFraction <= 1,
+              abstention.minCgmMgDl.isFinite,
+              abstention.maxCgmMgDl.isFinite,
+              abstention.minCgmMgDl < abstention.maxCgmMgDl
+        else {
+            throw LightweightModelError.malformed("abstention")
+        }
+    }
+
+    private func validate(_ booster: TreeBooster) throws {
+        guard booster.baseScore.isFinite, booster.learningRate.isFinite, booster.trainingLearningRate.isFinite else {
+            throw LightweightModelError.malformed("non_finite_scalar")
+        }
+        guard booster.shrinkageFoldedIntoLeaves else {
+            throw LightweightModelError.malformed("shrinkage_not_folded")
+        }
+        for tree in booster.trees {
+            try validate(tree)
         }
     }
 
@@ -393,44 +483,62 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         guard tree.nodes.isEmpty == false, tree.nodes.count <= LightweightModelLimits.maxNodesPerTree else {
             throw LightweightModelError.bounds("node_count")
         }
-        var seen = [Bool](repeating: false, count: tree.nodes.count)
-        try walkStructure(tree, index: 0, depth: 0, seen: &seen)
-        if seen.contains(false) {
+        var byID: [Int: LightweightNode] = [:]
+        for node in tree.nodes {
+            guard byID.updateValue(node, forKey: node.nodeID) == nil else {
+                throw LightweightModelError.malformed("duplicate_node")
+            }
+        }
+        guard byID[0] != nil else { throw LightweightModelError.malformed("root") }
+        var seen: Set<Int> = []
+        try walkStructure(0, depth: 0, byID: byID, seen: &seen, stack: [])
+        if seen.count != byID.count {
             throw LightweightModelError.malformed("unreachable_node")
         }
     }
 
     private func walkStructure(
-        _ tree: LightweightTree,
-        index: Int,
+        _ nodeID: Int,
         depth: Int,
-        seen: inout [Bool]
+        byID: [Int: LightweightNode],
+        seen: inout Set<Int>,
+        stack: [Int]
     ) throws {
-        guard index >= 0, index < tree.nodes.count, seen[index] == false else {
-            throw LightweightModelError.malformed("tree_cycle_or_index")
-        }
         if depth > LightweightModelLimits.maxDepth {
             throw LightweightModelError.bounds("depth")
         }
-        seen[index] = true
-        let node = tree.nodes[index]
-        if let leaf = node.leafValue {
-            guard leaf.isFinite,
+        if stack.contains(nodeID) {
+            throw LightweightModelError.malformed("tree_cycle_or_index")
+        }
+        guard let node = byID[nodeID] else {
+            throw LightweightModelError.malformed("tree_cycle_or_index")
+        }
+        seen.insert(nodeID)
+        if node.isLeaf {
+            guard let leaf = node.leafValue, leaf.isFinite,
                   node.threshold == nil,
-                  node.left == nil,
-                  node.right == nil,
+                  node.leftChild == nil,
+                  node.rightChild == nil,
                   node.featureIndex == nil,
-                  node.defaultLeft == nil
+                  node.defaultLeft == nil,
+                  node.missingType == nil,
+                  node.decisionType == nil
             else {
                 throw LightweightModelError.malformed("leaf_shape")
             }
             return
         }
+        guard node.decisionType == "<=" else {
+            throw LightweightModelError.malformed("decision_type")
+        }
+        guard let missingType = node.missingType, ["NaN", "None", "Zero"].contains(missingType) else {
+            throw LightweightModelError.malformed("missing_type")
+        }
         guard let feature = node.featureIndex,
               let threshold = node.threshold,
-              let left = node.left,
-              let right = node.right,
-              let _ = node.defaultLeft
+              let left = node.leftChild,
+              let right = node.rightChild,
+              node.defaultLeft != nil
         else {
             throw LightweightModelError.malformed("split_shape")
         }
@@ -438,92 +546,410 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         guard feature >= 0, feature < featureNames.count else {
             throw LightweightModelError.bounds("feature_index")
         }
-        try walkStructure(tree, index: left, depth: depth + 1, seen: &seen)
-        try walkStructure(tree, index: right, depth: depth + 1, seen: &seen)
+        var next = stack
+        next.append(nodeID)
+        try walkStructure(left, depth: depth + 1, byID: byID, seen: &seen, stack: next)
+        try walkStructure(right, depth: depth + 1, byID: byID, seen: &seen, stack: next)
     }
 
-    private struct PreparedFeatures {
-        var values: [Double]
-        var missing: [Bool]
-        var missingFraction: Double
-    }
-
-    private func preprocess(_ raw: [Double]) -> PreparedFeatures {
-        var values = raw
-        var missing = [Bool](repeating: false, count: raw.count)
-        for index in raw.indices {
-            let name = featureNames[index]
-            let isMissing = raw[index].isNaN || raw[index] == missingSentinel
-            if isMissing, let imputed = preprocessing.impute[name] {
-                values[index] = imputed
-                missing[index] = false
-            } else if isMissing {
-                values[index] = missingSentinel
-                missing[index] = true
-            } else {
-                let center = preprocessing.center[name] ?? 0
-                let scale = preprocessing.scale[name] ?? 1
-                values[index] = (raw[index] - center) * scale
-                missing[index] = false
+    private func abstain(_ features: [Double?]) -> String? {
+        let finite = features.reduce(0) { $0 + (isMissing($1) ? 0 : 1) }
+        let missing = features.count - finite
+        if finite < abstention.minFiniteFeatures {
+            return "min_finite_features"
+        }
+        if Double(missing) / Double(features.count) > abstention.maxMissingFraction {
+            return "missing_fraction"
+        }
+        let cgmIndex = featureNames.firstIndex(of: "bg_now") ?? 0
+        let cgm = features[cgmIndex]
+        if isMissing(cgm) == false, let cgm {
+            if cgm < abstention.minCgmMgDl || cgm > abstention.maxCgmMgDl {
+                return "outside_range"
             }
         }
-        let missingCount = missing.filter { $0 }.count
-        let fraction = Double(missingCount) / Double(raw.count)
-        return PreparedFeatures(values: values, missing: missing, missingFraction: fraction)
+        return nil
     }
 
-    private func ridgePoint(_ ridge: RidgeSpec, _ values: [Double]) -> Double {
+    private func ridgePoint(_ features: [Double?]) throws -> Double {
+        guard let ridge else { throw LightweightModelError.malformed("ridge_missing") }
         var total = ridge.intercept
-        for index in values.indices {
-            total += ridge.coefficients[index] * values[index]
+        for index in features.indices {
+            var value = isMissing(features[index]) ? preprocessing.imputerMedians[index] : features[index]!
+            if let means = preprocessing.scalerMeans, let stds = preprocessing.scalerStds {
+                var std = stds[index]
+                if std == 0 { std = 1 }
+                value = (value - means[index]) / std
+            }
+            total += ridge.coefficients[index] * value
         }
         return total
     }
 
-    private func lightGBMPoint(_ values: [Double], _ missing: [Bool]) throws -> Double {
-        var total = baseScore
-        for tree in trees {
-            total += learningRate * (try walk(tree, features: values, missing: missing))
+    private func requireTrees() throws -> TreeBooster {
+        guard let trees else { throw LightweightModelError.malformed("trees_missing") }
+        return trees
+    }
+
+    private func requireHead(_ key: String) throws -> TreeBooster {
+        guard let head = quantileHeads[key] else {
+            throw LightweightModelError.malformed("quantile_head")
+        }
+        return head.trees
+    }
+
+    private func boosterScore(_ booster: TreeBooster, _ features: [Double?]) throws -> Double {
+        var total = booster.baseScore
+        for tree in booster.trees {
+            total += booster.learningRate * (try walk(tree, features: features))
         }
         return total
     }
 
-    private func walk(_ tree: LightweightTree, features: [Double], missing: [Bool]) throws -> Double {
-        var index = 0
+    private func walk(_ tree: LightweightTree, features: [Double?]) throws -> Double {
+        var byID: [Int: LightweightNode] = [:]
+        for node in tree.nodes {
+            byID[node.nodeID] = node
+        }
+        var nodeID = 0
         var depth = 0
+        var seen: Set<Int> = []
         while true {
             if depth > LightweightModelLimits.maxDepth {
                 throw LightweightModelError.bounds("depth")
             }
-            let node = tree.nodes[index]
-            if let leaf = node.leafValue {
+            guard seen.insert(nodeID).inserted, let node = byID[nodeID] else {
+                throw LightweightModelError.malformed("tree_cycle_or_index")
+            }
+            if node.isLeaf {
+                guard let leaf = node.leafValue else {
+                    throw LightweightModelError.malformed("leaf_shape")
+                }
                 return leaf
             }
             guard let feature = node.featureIndex,
                   let threshold = node.threshold,
-                  let left = node.left,
-                  let right = node.right,
-                  let defaultLeft = node.defaultLeft
+                  let left = node.leftChild,
+                  let right = node.rightChild,
+                  let defaultLeft = node.defaultLeft,
+                  let missingType = node.missingType
             else {
                 throw LightweightModelError.malformed("split_shape")
             }
-            let goLeft: Bool
-            if missing[feature] || features[feature].isNaN || features[feature] == missingSentinel {
-                goLeft = defaultLeft
-            } else if features[feature] <= threshold {
-                goLeft = true
-            } else {
-                goLeft = false
-            }
-            index = goLeft ? left : right
+            let raw = feature < features.count ? features[feature] : nil
+            let goLeft = try branchLeft(
+                missingType: missingType,
+                value: raw,
+                threshold: threshold,
+                defaultLeft: defaultLeft
+            )
+            nodeID = goLeft ? left : right
             depth += 1
         }
     }
 
-    private func abstain(_ reason: String) -> LightweightPrediction {
+    private func branchLeft(
+        missingType: String,
+        value: Double?,
+        threshold: Double,
+        defaultLeft: Bool
+    ) throws -> Bool {
+        let missing = isMissing(value)
+        switch missingType {
+        case "NaN":
+            if missing { return defaultLeft }
+            return value! <= threshold
+        case "None":
+            let substituted = missing ? 0 : value!
+            return substituted <= threshold
+        case "Zero":
+            let substituted = missing ? 0 : value!
+            if abs(substituted) <= 1e-35 { return defaultLeft }
+            return substituted <= threshold
+        default:
+            throw LightweightModelError.malformed("missing_type")
+        }
+    }
+
+    private func isMissing(_ value: Double?) -> Bool {
+        guard let value else { return true }
+        if value.isNaN { return true }
+        if let missingSentinel, value == missingSentinel { return true }
+        return false
+    }
+
+    private func applyCalibration(point: Double, q05: Double, q95: Double) throws -> (Double, Double, Double) {
+        switch calibration.method {
+        case "none":
+            return (point, q05, q95)
+        case "fixed_offset":
+            return (point, point + calibration.lowerOffset, point + calibration.upperOffset)
+        case "additive":
+            return (point, q05 + calibration.lowerOffset, q95 + calibration.upperOffset)
+        case "split_conformal":
+            guard let qHat = calibration.qHat else {
+                throw LightweightModelError.malformed("calibration")
+            }
+            return (point, point - qHat, point + qHat)
+        default:
+            throw LightweightModelError.malformed("calibration_method")
+        }
+    }
+
+    private func publish(_ values: (Double, Double, Double)) -> LightweightPrediction {
+        let (point, q05, q95) = values
+        guard point.isFinite, q05.isFinite, q95.isFinite else {
+            return abstained("non_finite")
+        }
+        return LightweightPrediction(
+            pointMgDl: point,
+            quantiles: ["0.05": q05, "0.95": q95],
+            abstained: false,
+            abstentionReason: nil
+        )
+    }
+
+    private func abstained(_ reason: String) -> LightweightPrediction {
         LightweightPrediction(pointMgDl: nil, quantiles: [:], abstained: true, abstentionReason: reason)
     }
 
+    private func canonicalPairs() throws -> [(String, PythonCanonicalJSON.Value)] {
+        var pairs: [(String, PythonCanonicalJSON.Value)] = [
+            ("abstention", try abstention.canonicalValue()),
+            ("calibration", try calibration.canonicalValue()),
+            ("feature_names", .array(featureNames.map { .string($0) })),
+            ("horizon_minutes", .int(horizonMinutes)),
+            ("missing_sentinel", try PythonCanonicalJSON.optionalDouble(missingSentinel)),
+            ("model_family", .string(modelFamily)),
+            ("model_id", .string(modelID)),
+            ("preprocessing", try preprocessing.canonicalValue()),
+            ("schema_version", .string(schemaVersion)),
+        ]
+        if quantileHeads.isEmpty == false {
+            var heads: [(String, PythonCanonicalJSON.Value)] = []
+            for key in quantileHeads.keys.sorted() {
+                heads.append((key, try quantileHeads[key]!.canonicalValue()))
+            }
+            pairs.append(("quantile_heads", .object(heads)))
+        }
+        if let ridge {
+            pairs.append(("ridge", try ridge.canonicalValue()))
+        }
+        if let trees {
+            pairs.append(("trees", try trees.canonicalValue()))
+        }
+        return pairs
+    }
+}
+
+extension PreprocessingSpec {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        var pairs: [(String, PythonCanonicalJSON.Value)] = [
+            ("imputer_medians", try PythonCanonicalJSON.doubles(imputerMedians)),
+        ]
+        if let scalerMeans {
+            pairs.append(("scaler_means", try PythonCanonicalJSON.doubles(scalerMeans)))
+        }
+        if let scalerStds {
+            pairs.append(("scaler_stds", try PythonCanonicalJSON.doubles(scalerStds)))
+        }
+        return .object(pairs)
+    }
+}
+
+extension RidgeSpec {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        .object([
+            ("coefficients", try PythonCanonicalJSON.doubles(coefficients)),
+            ("intercept", try PythonCanonicalJSON.finiteDouble(intercept)),
+        ])
+    }
+}
+
+extension CalibrationSpec {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        .object([
+            ("lower_offset", try PythonCanonicalJSON.finiteDouble(lowerOffset)),
+            ("method", .string(method)),
+            ("q_hat", try PythonCanonicalJSON.optionalDouble(qHat)),
+            ("upper_offset", try PythonCanonicalJSON.finiteDouble(upperOffset)),
+        ])
+    }
+}
+
+extension AbstentionSpec {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        .object([
+            ("max_cgm_mg_dl", try PythonCanonicalJSON.finiteDouble(maxCgmMgDl)),
+            ("max_missing_fraction", try PythonCanonicalJSON.finiteDouble(maxMissingFraction)),
+            ("min_cgm_mg_dl", try PythonCanonicalJSON.finiteDouble(minCgmMgDl)),
+            ("min_finite_features", .int(minFiniteFeatures)),
+        ])
+    }
+}
+
+extension QuantileHead {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        .object([("trees", try trees.canonicalValue())])
+    }
+}
+
+extension TreeBooster {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        .object([
+            ("base_score", try PythonCanonicalJSON.finiteDouble(baseScore)),
+            ("learning_rate", try PythonCanonicalJSON.finiteDouble(learningRate)),
+            ("shrinkage_folded_into_leaves", .bool(shrinkageFoldedIntoLeaves)),
+            ("training_learning_rate", try PythonCanonicalJSON.finiteDouble(trainingLearningRate)),
+            ("trees", .array(try trees.map { try $0.canonicalValue() })),
+        ])
+    }
+}
+
+extension LightweightTree {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        .object([("nodes", .array(try nodes.map { try $0.canonicalValue() }))])
+    }
+}
+
+extension LightweightNode {
+    func canonicalValue() throws -> PythonCanonicalJSON.Value {
+        if isLeaf {
+            guard let leafValue else { throw LightweightModelError.malformed("leaf_shape") }
+            return .object([
+                ("is_leaf", .bool(true)),
+                ("leaf_value", try PythonCanonicalJSON.finiteDouble(leafValue)),
+                ("node_id", .int(nodeID)),
+            ])
+        }
+        guard let decisionType, let defaultLeft, let featureIndex, let leftChild, let missingType, let rightChild, let threshold else {
+            throw LightweightModelError.malformed("split_shape")
+        }
+        return .object([
+            ("decision_type", .string(decisionType)),
+            ("default_left", .bool(defaultLeft)),
+            ("feature_index", .int(featureIndex)),
+            ("is_leaf", .bool(false)),
+            ("left_child", .int(leftChild)),
+            ("missing_type", .string(missingType)),
+            ("node_id", .int(nodeID)),
+            ("right_child", .int(rightChild)),
+            ("threshold", try PythonCanonicalJSON.finiteDouble(threshold)),
+        ])
+    }
+}
+
+enum PythonCanonicalJSON {
+    enum Value {
+        case null
+        case bool(Bool)
+        case int(Int)
+        case double(Double)
+        case string(String)
+        case array([Value])
+        case object([(String, Value)])
+    }
+
+    static func render(_ pairs: [(String, Value)]) throws -> String {
+        try render(.object(pairs))
+    }
+
+    static func renderFoundation(_ value: Any) throws -> String {
+        if value is NSNull {
+            return "null"
+        }
+        if let number = value as? NSNumber {
+            let type = String(cString: number.objCType)
+            if type == "c" || type == "B" {
+                return number.boolValue ? "true" : "false"
+            }
+            if type == "d" || type == "f" {
+                guard number.doubleValue.isFinite else {
+                    throw LightweightModelError.malformed("non_finite")
+                }
+                return String(number.doubleValue)
+            }
+            return String(number.int64Value)
+        }
+        if let text = value as? String {
+            return escape(text)
+        }
+        if let array = value as? [Any] {
+            return "[" + (try array.map { try renderFoundation($0) }.joined(separator: ",")) + "]"
+        }
+        if let dictionary = value as? [String: Any] {
+            let body = try dictionary.keys.sorted().map { key in
+                escape(key) + ":" + (try renderFoundation(dictionary[key] as Any))
+            }.joined(separator: ",")
+            return "{" + body + "}"
+        }
+        throw LightweightModelError.malformed("canonical")
+    }
+
+    static func finiteDouble(_ value: Double) throws -> Value {
+        guard value.isFinite else { throw LightweightModelError.malformed("non_finite") }
+        return .double(value)
+    }
+
+    static func optionalDouble(_ value: Double?) throws -> Value {
+        guard let value else { return .null }
+        return try finiteDouble(value)
+    }
+
+    static func doubles(_ values: [Double]) throws -> Value {
+        .array(try values.map { try finiteDouble($0) })
+    }
+
+    private static func render(_ value: Value) throws -> String {
+        switch value {
+        case .null:
+            return "null"
+        case .bool(let flag):
+            return flag ? "true" : "false"
+        case .int(let number):
+            return String(number)
+        case .double(let number):
+            guard number.isFinite else { throw LightweightModelError.malformed("non_finite") }
+            return String(number)
+        case .string(let text):
+            return escape(text)
+        case .array(let items):
+            return "[" + (try items.map { try render($0) }.joined(separator: ",")) + "]"
+        case .object(let pairs):
+            let sorted = pairs.sorted { $0.0 < $1.0 }
+            let body = try sorted.map { escape($0.0) + ":" + (try render($0.1)) }.joined(separator: ",")
+            return "{" + body + "}"
+        }
+    }
+
+    private static func escape(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\\":
+                out += "\\\\"
+            case "\"":
+                out += "\\\""
+            case "\n":
+                out += "\\n"
+            case "\r":
+                out += "\\r"
+            case "\t":
+                out += "\\t"
+            default:
+                if scalar.value < 0x20 {
+                    out += String(format: "\\u%04x", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        out += "\""
+        return out
+    }
+}
+
+extension LightweightModelArtifact: Decodable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case modelID = "model_id"
@@ -532,16 +958,144 @@ public struct LightweightModelArtifact: Codable, Equatable, Sendable {
         case featureNames = "feature_names"
         case missingSentinel = "missing_sentinel"
         case preprocessing
-        case ridge
-        case trees
-        case baseScore = "base_score"
-        case learningRate = "learning_rate"
-        case quantileHeads = "quantile_heads"
         case calibration
         case abstention
+        case ridge
+        case trees
+        case quantileHeads = "quantile_heads"
         case integritySHA256 = "integrity_sha256"
     }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        modelID = try container.decode(String.self, forKey: .modelID)
+        modelFamily = try container.decode(String.self, forKey: .modelFamily)
+        horizonMinutes = try container.decode(Int.self, forKey: .horizonMinutes)
+        featureNames = try container.decode([String].self, forKey: .featureNames)
+        missingSentinel = try container.decodeIfPresent(Double.self, forKey: .missingSentinel)
+        preprocessing = try container.decode(PreprocessingSpec.self, forKey: .preprocessing)
+        calibration = try container.decode(CalibrationSpec.self, forKey: .calibration)
+        abstention = try container.decode(AbstentionSpec.self, forKey: .abstention)
+        ridge = try container.decodeIfPresent(RidgeSpec.self, forKey: .ridge)
+        trees = try container.decodeIfPresent(TreeBooster.self, forKey: .trees)
+        quantileHeads = try container.decodeIfPresent([String: QuantileHead].self, forKey: .quantileHeads) ?? [:]
+        integritySHA256 = try container.decodeIfPresent(String.self, forKey: .integritySHA256) ?? ""
+    }
 }
+
+extension PreprocessingSpec: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case imputerMedians = "imputer_medians"
+        case scalerMeans = "scaler_means"
+        case scalerStds = "scaler_stds"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        imputerMedians = try container.decode([Double].self, forKey: .imputerMedians)
+        scalerMeans = try container.decodeIfPresent([Double].self, forKey: .scalerMeans)
+        scalerStds = try container.decodeIfPresent([Double].self, forKey: .scalerStds)
+    }
+}
+
+extension RidgeSpec: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case intercept
+        case coefficients
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        intercept = try container.decode(Double.self, forKey: .intercept)
+        coefficients = try container.decode([Double].self, forKey: .coefficients)
+    }
+}
+
+extension CalibrationSpec: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case method
+        case qHat = "q_hat"
+        case lowerOffset = "lower_offset"
+        case upperOffset = "upper_offset"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        method = try container.decode(String.self, forKey: .method)
+        qHat = try container.decodeIfPresent(Double.self, forKey: .qHat)
+        lowerOffset = try container.decode(Double.self, forKey: .lowerOffset)
+        upperOffset = try container.decode(Double.self, forKey: .upperOffset)
+    }
+}
+
+extension AbstentionSpec: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case minFiniteFeatures = "min_finite_features"
+        case maxMissingFraction = "max_missing_fraction"
+        case minCgmMgDl = "min_cgm_mg_dl"
+        case maxCgmMgDl = "max_cgm_mg_dl"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        minFiniteFeatures = try container.decode(Int.self, forKey: .minFiniteFeatures)
+        maxMissingFraction = try container.decode(Double.self, forKey: .maxMissingFraction)
+        minCgmMgDl = try container.decode(Double.self, forKey: .minCgmMgDl)
+        maxCgmMgDl = try container.decode(Double.self, forKey: .maxCgmMgDl)
+    }
+}
+
+extension LightweightNode: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case nodeID = "node_id"
+        case isLeaf = "is_leaf"
+        case featureIndex = "feature_index"
+        case threshold
+        case defaultLeft = "default_left"
+        case missingType = "missing_type"
+        case decisionType = "decision_type"
+        case leftChild = "left_child"
+        case rightChild = "right_child"
+        case leafValue = "leaf_value"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        nodeID = try container.decode(Int.self, forKey: .nodeID)
+        isLeaf = try container.decode(Bool.self, forKey: .isLeaf)
+        featureIndex = try container.decodeIfPresent(Int.self, forKey: .featureIndex)
+        threshold = try container.decodeIfPresent(Double.self, forKey: .threshold)
+        defaultLeft = try container.decodeIfPresent(Bool.self, forKey: .defaultLeft)
+        missingType = try container.decodeIfPresent(String.self, forKey: .missingType)
+        decisionType = try container.decodeIfPresent(String.self, forKey: .decisionType)
+        leftChild = try container.decodeIfPresent(Int.self, forKey: .leftChild)
+        rightChild = try container.decodeIfPresent(Int.self, forKey: .rightChild)
+        leafValue = try container.decodeIfPresent(Double.self, forKey: .leafValue)
+    }
+}
+
+extension LightweightTree: Decodable {}
+extension TreeBooster: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case baseScore = "base_score"
+        case learningRate = "learning_rate"
+        case trainingLearningRate = "training_learning_rate"
+        case shrinkageFoldedIntoLeaves = "shrinkage_folded_into_leaves"
+        case trees
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        baseScore = try container.decode(Double.self, forKey: .baseScore)
+        learningRate = try container.decode(Double.self, forKey: .learningRate)
+        trainingLearningRate = try container.decode(Double.self, forKey: .trainingLearningRate)
+        shrinkageFoldedIntoLeaves = try container.decode(Bool.self, forKey: .shrinkageFoldedIntoLeaves)
+        trees = try container.decode([LightweightTree].self, forKey: .trees)
+    }
+}
+
+extension QuantileHead: Decodable {}
 
 public struct LightweightResearchModel: ResearchModel, Sendable {
     public let artifact: LightweightModelArtifact
@@ -593,8 +1147,10 @@ public struct LightweightResearchModel: ResearchModel, Sendable {
             }
             if lag < known.count {
                 features.append(Double(known[known.count - 1 - lag].1))
+            } else if let sentinel = artifact.missingSentinel {
+                features.append(sentinel)
             } else {
-                features.append(artifact.missingSentinel)
+                features.append(.nan)
             }
         }
         let prediction: LightweightPrediction
