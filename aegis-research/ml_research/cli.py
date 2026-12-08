@@ -1176,6 +1176,12 @@ def main() -> None:
     p_frz.add_argument("--freeze-dir", type=Path, required=True)
     p_frz.add_argument("--epoch-id", type=str, default=None)
     p_frz.add_argument("--embargo-hours", type=float, default=24.0)
+    p_frz.add_argument(
+        "--research-json",
+        type=Path,
+        default=None,
+        help="Private Phase 1.5 research state sealed into this new epoch",
+    )
 
     p_14 = sub.add_parser(
         "phase14", help="Run Phase 1.4 Chronos-3 Mini foundation benchmark"
@@ -1195,6 +1201,15 @@ def main() -> None:
         default=Path("data_local/reports/04_ENGINEERING_ACCEPTANCE_PRIVATE.md"),
     )
     p_14.add_argument("--max-windows", type=int, default=4000)
+    p_14.add_argument(
+        "--mode",
+        choices=("screening", "finalist"),
+        default="screening",
+        help=(
+            "screening strides the schedule; "
+            "finalist scores every holdout cutoff"
+        ),
+    )
 
     p_fut = sub.add_parser(
         "evaluate-future", help="Evaluate frozen models on post-cutoff export"
@@ -1272,12 +1287,18 @@ def main() -> None:
     elif args.cmd == "freeze-models":
         from ml_research.prospective import freeze_champion_models
 
+        research_state = None
+        if args.research_json is not None:
+            research_state = json.loads(
+                args.research_json.read_text(encoding="utf-8")
+            )
         fm = freeze_champion_models(
             args.processed_dir,
             args.freeze_dir,
             cfg,
             embargo_hours=args.embargo_hours,
             epoch_id=args.epoch_id,
+            research_state=research_state,
         )
         print(
             f"Frozen {len(fm['models'])} champion bundles -> {args.freeze_dir} "
@@ -1293,6 +1314,9 @@ def main() -> None:
         )
 
         aegis_root = Path(__file__).resolve().parents[1]
+        from ml_research.manifest import current_git_commit
+
+        commit = current_git_commit()
         lk_run = subprocess.run(
             [
                 sys.executable,
@@ -1301,6 +1325,9 @@ def main() -> None:
                 "tests/test_causal_leakage.py",
                 "tests/test_prefix_invariance.py",
                 "tests/test_frozen_serialization.py",
+                "tests/test_insulin_quality.py",
+                "tests/test_cache_integrity.py",
+                "tests/test_phase15_python.py",
                 "-q",
             ],
             cwd=aegis_root,
@@ -1308,21 +1335,34 @@ def main() -> None:
             text=True,
         )
         ok_lk = lk_run.returncode == 0
+        evidence_detail = (
+            f"pytest exit {lk_run.returncode} at commit {commit}. "
+            + (lk_run.stdout.strip() or lk_run.stderr.strip())
+        )
         acc_ev = {
             "leakage_tests": {
                 "status": "PASS" if ok_lk else "BLOCKED",
                 "passed": ok_lk,
-                "detail": lk_run.stdout.strip() or "Leakage & serialization",
+                "detail": evidence_detail,
+                "code_commit": commit,
             },
             "artifact_roundtrip": {
                 "status": "PASS" if ok_lk else "BLOCKED",
                 "passed": ok_lk,
-                "detail": "Verified via test_frozen_serialization.py",
+                "detail": evidence_detail,
+                "code_commit": commit,
             },
             "manifest_validation": {
                 "status": "PASS" if ok_lk else "BLOCKED",
                 "passed": ok_lk,
-                "detail": "Manifest v2 + Chronos manifest validation passed",
+                "detail": evidence_detail,
+                "code_commit": commit,
+            },
+            "insulin_quality": {
+                "status": "PASS" if ok_lk else "BLOCKED",
+                "passed": ok_lk,
+                "detail": evidence_detail,
+                "code_commit": commit,
             },
         }
         res14 = run_phase14_foundation_benchmark(
@@ -1333,6 +1373,7 @@ def main() -> None:
             config=cfg,
             max_eval_windows=args.max_windows,
             acceptance_evidence=acc_ev,
+            evaluation_mode=args.mode,
         )
         print(
             f"Phase 1.4 complete -> {args.report_md} "

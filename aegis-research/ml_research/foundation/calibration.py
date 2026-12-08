@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import lightgbm as lgb
 import numpy as np
 
 from ml_research.calibration import SplitConformalCalibrator
@@ -47,6 +48,22 @@ class ChronosPersonalCalibrator:
         )
         return pt_c, np.minimum(lo_c, pt_c), np.maximum(hi_c, pt_c)
 
+    def snapshot(self) -> dict[str, float]:
+        """Parameters required to replay this calibrator without refitting."""
+        return {
+            "alpha": float(self.alpha),
+            "median_bias": float(self.median_bias),
+            "q_hat": float(self.conformal.q_hat),
+        }
+
+    @classmethod
+    def from_snapshot(cls, snap: dict[str, float]) -> ChronosPersonalCalibrator:
+        """Restore a calibrator from ``snapshot``."""
+        restored = cls(float(snap["alpha"]))
+        restored.median_bias = float(snap["median_bias"])
+        restored.conformal.q_hat = float(snap["q_hat"])
+        return restored
+
 
 class ChronosResidualForecaster:
     """Lightweight personal LightGBM residual model over Chronos forecasts."""
@@ -82,30 +99,64 @@ class ChronosResidualForecaster:
             np.maximum(pt_chronos + hr, pt),
         )
 
+    def artifact(self) -> dict[str, str]:
+        """Native LightGBM text models. No pickle and no training rows."""
+        model = self.resid_model
+        if model.m_lo is None or model.m_hi is None:
+            raise ValueError("Residual model has no quantile heads")
+        return {
+            "format": "aegis_chronos_residual_lgbm_v1",
+            "name": self.name,
+            "pt_model_str": model.m_pt.booster_.model_to_string(),
+            "lo_model_str": model.m_lo.booster_.model_to_string(),
+            "hi_model_str": model.m_hi.booster_.model_to_string(),
+        }
+
+    def probe_record(self, n: int = 6, seed: int = 0) -> dict[str, Any]:
+        """Synthetic probe predictions used to check a restored residual."""
+        width = int(self.resid_model.m_pt.n_features_in_)
+        rng = np.random.default_rng(seed)
+        x_tab = np.round(rng.normal(size=(n, width - 1)), 6).astype(np.float32)
+        chronos_pt = np.round(rng.normal(120.0, 1.0, n), 6).astype(np.float32)
+        point, lo, hi = self.predict_quantiles(x_tab, chronos_pt)
+        return {
+            "x_tab": x_tab.round(6).tolist(),
+            "chronos_pt": chronos_pt.round(6).tolist(),
+            "point": [round(float(v), 6) for v in point],
+            "lo": [round(float(v), 6) for v in lo],
+            "hi": [round(float(v), 6) for v in hi],
+        }
+
+    @staticmethod
+    def predict_artifact(
+        artifact: dict[str, str],
+        x_tab: np.ndarray,
+        pt_chronos: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Replay a saved residual model on tabular features plus Chronos."""
+        x_aug = np.column_stack(
+            [
+                np.asarray(x_tab, dtype=np.float32),
+                np.asarray(pt_chronos, dtype=np.float32),
+            ]
+        )
+        pt_r = lgb.Booster(model_str=artifact["pt_model_str"]).predict(x_aug)
+        lo_r = lgb.Booster(model_str=artifact["lo_model_str"]).predict(x_aug)
+        hi_r = lgb.Booster(model_str=artifact["hi_model_str"]).predict(x_aug)
+        pt = np.asarray(pt_chronos, dtype=np.float64) + pt_r
+        return (
+            pt,
+            np.minimum(np.asarray(pt_chronos, dtype=np.float64) + lo_r, pt),
+            np.maximum(np.asarray(pt_chronos, dtype=np.float64) + hi_r, pt),
+        )
+
 
 def fit_chronos_lightgbm_ensemble(
     y_val: np.ndarray,
     preds_val: dict[str, np.ndarray],
 ) -> dict[str, Any]:
-    """Fit non-negative convex ensemble weights over model predictions."""
-    from scipy.optimize import minimize
+    """Fit prespecified MSE convex weights. Selection rows only."""
+    from ml_research.foundation.ensembles import fit_convex_weights
 
-    keys = sorted(preds_val.keys())
-    mat = np.column_stack([preds_val[k] for k in keys])
-    valid = ~np.isnan(y_val) & ~np.any(np.isnan(mat), axis=1)
-    if int(np.sum(valid)) < 30:
-        w = np.full(len(keys), 1.0 / len(keys))
-        return {"keys": keys, "weights": w.tolist()}
-
-    mv = mat[valid]
-    yv = y_val[valid]
-    w0 = np.full(len(keys), 1.0 / len(keys))
-    res = minimize(
-        lambda w: float(np.mean((mv @ w - yv) ** 2)),
-        w0,
-        bounds=[(0.0, 1.0)] * len(keys),
-        constraints={"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)},
-    )
-    w_opt = res.x if res.success else w0
     _ = StackingEnsembleForecaster
-    return {"keys": keys, "weights": [round(float(x), 4) for x in w_opt]}
+    return fit_convex_weights(y_val, preds_val)

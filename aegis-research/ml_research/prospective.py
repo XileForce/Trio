@@ -21,7 +21,6 @@ from ml_research.availability import (
     SCENARIO_C1_NEAR_RT,
     AvailabilityScenario,
     apply_availability_scenario,
-    build_stable_prediction_grid,
 )
 from ml_research.cache import (
     PREPROCESSING_VERSION,
@@ -34,6 +33,15 @@ from ml_research.evaluation import (
     compute_forecast_metrics,
     make_chronological_splits,
     paired_skill_bootstrap,
+)
+from ml_research.foundation.restoration import (
+    load_research_manifest,
+    probe_record,
+    save_research_manifest,
+    validate_restored_probe,
+)
+from ml_research.foundation.schedule import (
+    build_prespecified_prediction_schedule,
 )
 from ml_research.ingest import load_processed_tables
 from ml_research.manifest import current_git_commit
@@ -77,6 +85,7 @@ def freeze_champion_models(
     epoch_id: str | None = None,
     min_observation_days: float = 14.0,
     min_eval_rows: int = 2000,
+    research_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Train & freeze immutable epoch of champion bundles."""
     base_fdir = assert_private_output_path(
@@ -98,21 +107,26 @@ def freeze_champion_models(
 
     data_fp = compute_dataset_fingerprint(tables_raw)
     dev_last_epoch = int(cgm_ev[-1])
+    schedule = build_prespecified_prediction_schedule(
+        int(cgm_ev[0]), dev_last_epoch
+    )
+    if len(schedule) < 10:
+        raise ValueError("Prespecified schedule is too short to freeze.")
     t_proj = apply_availability_scenario(tables_raw, scenario)
     cache_dir = Path(processed_dir).parent / "cache"
     x_mat, names, _, _ = build_or_load_cached_features(
         cache_dir,
         data_fp,
         t_proj,
-        cgm_ev,
+        schedule,
         cfg,
         scenario,
         CHAMPION_GROUPS,
         allow_public_synthetic=allow_public_synthetic,
     )
-    targets = build_targets(t_proj, cgm_ev, x_mat, names)
+    targets = build_targets(t_proj, schedule, x_mat, names)
     splits = make_chronological_splits(
-        cgm_ev,
+        schedule,
         purge_gap_hours=cfg.splits.purge_gap_hours,
         train_frac=cfg.splits.train_frac,
         cal_frac=cfg.splits.cal_frac,
@@ -130,8 +144,8 @@ def freeze_champion_models(
         if int(np.sum(tr)) < 60 or int(np.sum(ca)) < 25:
             continue
 
-        tr_last_utc = _iso_utc(int(cgm_ev[tr][-1]))
-        ca_last_utc = _iso_utc(int(cgm_ev[ca][-1]))
+        tr_last_utc = _iso_utc(int(schedule[tr][-1]))
+        ca_last_utc = _iso_utc(int(schedule[ca][-1]))
         max_w = cfg.abstention.max_pi90_width_mgdl.get(h)
         gate = AbstentionGate(
             cfg, requires_insulin=False, max_width_mgdl=max_w
@@ -241,8 +255,39 @@ def freeze_champion_models(
         },
         "max_roundtrip_parity_diff": max_parity_diff,
         "models": frozen_entries,
+        "prediction_schedule": "prespecified_5min_utc",
         "prohibited_for_treatment": True,
     }
+    if research_state is not None:
+        research_payload = dict(research_state)
+        research_payload["prohibited_for_treatment"] = True
+        research_payload["epoch_id"] = epoch_id or "default"
+        if (
+            "probe" not in research_payload
+            and research_payload.get("weights")
+            and research_payload.get("interval_method")
+            and research_payload.get("interval_params") is not None
+        ):
+            research_payload["probe"] = probe_record(
+                research_payload["weights"],
+                research_payload["interval_method"],
+                research_payload["interval_params"],
+            )
+        save_research_manifest(
+            fdir,
+            research_payload,
+            allow_public_synthetic=allow_public_synthetic,
+        )
+        checked = validate_restored_probe(research_payload)
+        if checked.get("passed") is not True:
+            raise RuntimeError(
+                "Phase 1.5 research state failed restoration check: "
+                f"{checked}"
+            )
+        freeze_manifest["phase15_research_manifest"] = (
+            "phase15_research_manifest.json"
+        )
+        freeze_manifest["phase15_restoration"] = checked
     fm_path.write_text(json.dumps(freeze_manifest, indent=2), encoding="utf-8")
     return freeze_manifest
 
@@ -284,11 +329,12 @@ def evaluate_frozen_future_export(
     # UTC-aligned 5-minute grid strictly after embargo
     grid_start = ((min_cutoff // 300) + 1) * 300
     grid_end = int(cgm_ev[-1]) if len(cgm_ev) else min_cutoff
-    grid_cutoffs = build_stable_prediction_grid(
+    grid_cutoffs = build_prespecified_prediction_schedule(
         grid_start, grid_end, step_sec=300
     )
 
     if len(grid_cutoffs) == 0:
+        research = load_research_manifest(fdir)
         out = {
             "status": "NO_POST_FREEZE_DATA_AVAILABLE",
             "sufficiency_status": "NO_POST_FREEZE_DATA_AVAILABLE",
@@ -298,6 +344,11 @@ def evaluate_frozen_future_export(
             "n_post_freeze_cutoffs": 0,
             "opportunity_accounting": {"total_scheduled": 0},
             "results": {},
+            "chronos_restoration": (
+                validate_restored_probe(research)
+                if research is not None
+                else None
+            ),
         }
         rep_path.parent.mkdir(parents=True, exist_ok=True)
         rep_path.write_text(
@@ -473,9 +524,14 @@ def evaluate_frozen_future_export(
             else "RESEARCH_EVIDENCE_INCONCLUSIVE"
         )
 
+    research = load_research_manifest(fdir)
+    restoration = (
+        validate_restored_probe(research) if research is not None else None
+    )
     out = {
         "status": "EVALUATION_EXECUTED",
         "sufficiency_status": suff_status,
+        "chronos_restoration": restoration,
         "earliest_prospective_cutoff_utc": fm[
             "earliest_prospective_cutoff_utc"
         ],
