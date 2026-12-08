@@ -1,0 +1,20 @@
+{
+  "schema_version": "aegis.export_environment.v1",
+  "role": "optional_export_probe_not_the_research_environment",
+  "note": "Versions resolved in the Linux export probe. This file does not replace pyproject.toml and it is not the Windows research environment.",
+  "python": "3.12.3",
+  "platform": "linux",
+  "packages": {
+    "torch": "2.15.0+cpu",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "lightgbm": "4.7.0",
+    "scikit-learn": "1.9.1",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.32.0",
+    "coremltools": "9.0",
+    "protobuf": "7.36.2",
+    "onnxmltools": "1.16.0",
+    "skl2onnx": "1.20.0"
+  }
+}

@@ -7,7 +7,10 @@ module records instead of inventing.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata as importlib_metadata
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +99,98 @@ class ExplicitPatchTST(nn.Module):
         return self.head(hidden.reshape(1, 64))
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def coreml_stage_report(
+    *,
+    converted: bool,
+    native_executed: bool,
+    fp32_parity: bool,
+    fp16_parity: bool,
+) -> dict[str, Any]:
+    """Separate conversion from compilation and on-device parity.
+
+    Linux can convert an ML Program. It cannot compile it with
+    ``coremlcompiler`` or execute it. Those stages stay false here.
+    """
+    return {
+        "converted": converted,
+        "compiled": False,
+        "compiled_reason": (
+            "coremlcompiler did not run. This host has no Xcode "
+            "toolchain, so an .mlpackage is not an .mlmodelc."
+        ),
+        "native_executed": native_executed,
+        "numerical_parity_verified": {
+            "fp32": fp32_parity,
+            "fp16": fp16_parity,
+        },
+    }
+
+
+def verify_external_onnx_weights(
+    onnx_path: Path,
+    data_path: Path,
+    *,
+    feeds: dict[str, Any],
+) -> dict[str, Any]:
+    """Load external weights, then prove a missing or truncated file fails.
+
+    A flipped interior byte can still parse and silently change numbers.
+    Truncating the data file makes the tensor byte count wrong, which
+    ONNX Runtime rejects instead of returning a forecast.
+    """
+    import onnxruntime as ort
+
+    data_sha = _sha256(data_path)
+    session = ort.InferenceSession(
+        str(onnx_path), providers=["CPUExecutionProvider"]
+    )
+    loaded = session.run(None, feeds)[0]
+    missing_error = None
+    corrupt_error = None
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copy(onnx_path, root / onnx_path.name)
+        try:
+            ort.InferenceSession(
+                str(root / onnx_path.name),
+                providers=["CPUExecutionProvider"],
+            )
+            missing_failed = False
+        except Exception as exc:  # noqa: BLE001
+            missing_failed = True
+            missing_error = f"{type(exc).__name__}: {exc}"[:500]
+        shutil.copy(onnx_path, root / "corrupt.onnx")
+        payload = data_path.read_bytes()
+        (root / data_path.name).write_bytes(payload[:1])
+        try:
+            ort.InferenceSession(
+                str(root / "corrupt.onnx"),
+                providers=["CPUExecutionProvider"],
+            )
+            corrupt_failed = False
+        except Exception as exc:  # noqa: BLE001
+            corrupt_failed = True
+            corrupt_error = f"{type(exc).__name__}: {exc}"[:500]
+    graph_bytes = onnx_path.stat().st_size
+    data_bytes = data_path.stat().st_size
+    return {
+        "graph_bytes": graph_bytes,
+        "data_bytes": data_bytes,
+        "data_sha256": data_sha,
+        "total_package_bytes": graph_bytes + data_bytes,
+        "external_session_ran": True,
+        "external_output_shape": list(np.asarray(loaded).shape),
+        "missing_file_fails": missing_failed,
+        "missing_file_error": missing_error,
+        "corrupted_file_fails": corrupt_failed,
+        "corrupted_file_error": corrupt_error,
+    }
+
+
 def _failure(exc: BaseException) -> dict[str, Any]:
     return {
         "ok": False,
@@ -153,12 +248,13 @@ def _onnx_report(
             location=data_name,
         )
         data_path = external.parent / data_name
-        external_bytes = {
-            "onnx_bytes": external.stat().st_size,
-            "data_bytes": data_path.stat().st_size
-            if data_path.is_file()
-            else 0,
-        }
+        external_bytes = verify_external_onnx_weights(
+            external,
+            data_path,
+            feeds={"features": example.numpy()},
+        )
+        external_bytes["embedded_bytes"] = path.stat().st_size
+        external_bytes["embedded_sha256"] = _sha256(path)
     except Exception as exc:  # noqa: BLE001
         external_error = f"{type(exc).__name__}: {exc}"[:500]
     return {
@@ -228,6 +324,7 @@ def _coreml_report(
             except Exception as exc:  # noqa: BLE001
                 predict = _failure(exc)
                 predict["executed"] = False
+            executed = bool(predict.get("ok"))
             return {
                 "ok": True,
                 "bytes": sum(
@@ -237,6 +334,12 @@ def _coreml_report(
                 ),
                 "compute_precision": suffix,
                 "predict": predict,
+                "stages": coreml_stage_report(
+                    converted=True,
+                    native_executed=executed,
+                    fp32_parity=False,
+                    fp16_parity=False,
+                ),
                 "fp16_parity": None,
                 "fp16_parity_note": (
                     "Core ML FP16 was not executed. Linux has no "
@@ -245,7 +348,14 @@ def _coreml_report(
                 ),
             }
         except Exception as exc:  # noqa: BLE001
-            return _failure(exc)
+            body = _failure(exc)
+            body["stages"] = coreml_stage_report(
+                converted=False,
+                native_executed=False,
+                fp32_parity=False,
+                fp16_parity=False,
+            )
+            return body
 
     fp32 = convert(ct.precision.FLOAT32, "fp32")
     fp16 = convert(ct.precision.FLOAT16, "fp16")
@@ -347,6 +457,8 @@ def _one_model(
     coreml_body = _coreml_report(module, example, out_dir, stem)
     fp32_ok = bool(coreml_body.get("fp32", {}).get("ok"))
     return {
+        "model_role": "preliminary_smoke",
+        "not_a_trained_finalist": True,
         "parameters": parameters,
         "input_shape": list(example.shape),
         "onnx": onnx_body,
@@ -431,4 +543,3 @@ def run_sequence_export_feasibility(out_dir: str | Path) -> dict[str, Any]:
             ),
         },
     }
-

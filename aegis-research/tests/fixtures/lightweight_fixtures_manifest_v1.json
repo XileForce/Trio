@@ -1,0 +1,14 @@
+{
+  "schema_version": "aegis.lightweight_fixtures_manifest.v1",
+  "generator_version": "aegis.lightweight_fixtures.generator.v2",
+  "files": {
+    "lightweight_golden_fixtures_v1.json": {
+      "sha256": "a6d59cad2a7f2385cd09b9e517229574821e3f19f0bafef1b3d31ed04f02980d",
+      "bytes": 10056620
+    },
+    "lightweight_malformed_fixtures_v1.json": {
+      "sha256": "9ca80d22347e29232baff1bd7d5e83fe4fc5861560dc7248a686946f7e3cee29",
+      "bytes": 1350483
+    }
+  }
+}

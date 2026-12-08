@@ -128,6 +128,12 @@ def run_tree_ensemble_bypass(
         ),
         "sklearn_converter_bypassed": True,
         "predict": predict,
+        "stages": {
+            "converted": True,
+            "compiled": False,
+            "native_executed": bool(predict.get("executed")),
+            "numerical_parity_verified": {"fp32": False, "fp16": False},
+        },
         "outcome": "NATIVE_VALIDATION_REQUIRED",
         "iphone_compatibility_claimed": False,
     }

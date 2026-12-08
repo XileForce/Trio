@@ -1,10 +1,10 @@
 # Lightweight export and mobile portability (Phase 1.6M / 1.6N)
 
-Measured on Linux (kernel 6.18.66+, Python 3.12.3, CPU only) on 8 December 2026 at about 9:56 AM Pacific Time. The reviewed baseline is `e7b78a05375f59d3336ec051e341a24c2a91ceac`. Inputs are synthetic. No phone was installed. No private health data was loaded.
+Measured on Linux (kernel 6.18.66+, Python 3.12.3, CPU only) on 8 December 2026. The first probe was about 9:56 AM Pacific Time; the Wave 2 finalist re-export was about 10:40 AM Pacific Time. The reviewed baseline is `e7b78a05375f59d3336ec051e341a24c2a91ceac`. Inputs are synthetic. No phone was installed. No private health data was loaded. The finalist weights are synthetic copies of the selected shapes, not the trained checkpoints.
 
 **iPhone compatibility is unestablished.** This host is not macOS. `coremltools.libcoremlpython` does not import, and every `MLModel.predict` call stopped with `Model prediction is only supported on macOS version 10.13 or later.` A converted ML Program, a TreeEnsemble spec, or an ONNX file is not an iPhone result.
 
-Foundation-model outcome for Chronos-3 Mini: **`MOBILE_EXPORT_BLOCKED`**. The pinned weights are not in this checkout, so the full graph was not converted again. Compact LSTM and the explicit PatchTST graph convert and still need a Mac before anyone can call them native: **`NATIVE_VALIDATION_REQUIRED`**. The stock `nn.TransformerEncoder` PatchTST does not convert: **`MOBILE_EXPORT_BLOCKED`**.
+Foundation-model outcome for Chronos-3 Mini: **`MOBILE_EXPORT_BLOCKED`**. The pinned weights are not in this checkout, so the full graph was not converted again. The Wave 2 finalists (`patchtst_explicit_mha_v1`, 101,808 parameters, and `lstm_compact`, 60,048 parameters) convert to ONNX and to an iOS 18 ML Program in FP32 and FP16. They still need a Mac before anyone can call them native: **`NATIVE_VALIDATION_REQUIRED`**. Those graphs are not the 484-parameter and 2,628-parameter smoke nets. The stock `nn.TransformerEncoder` smoke PatchTST does not convert: **`MOBILE_EXPORT_BLOCKED`**.
 
 ## Isolated conversion environment
 
@@ -19,11 +19,11 @@ Foundation-model outcome for Chronos-3 Mini: **`MOBILE_EXPORT_BLOCKED`**. The pi
 | skl2onnx | 1.20.0 |
 | protobuf | 7.36.2 |
 
-coremltools 9 disables its scikit-learn converter above scikit-learn 1.5.1 and documents torch 2.7.0 as its tested ceiling. This probe used torch 2.15.0+cpu, lightgbm 4.7.0, scikit-learn 1.9.1, and numpy 2.5.5. The research lock's torch pin was not changed. Install the file into a separate virtualenv.
+coremltools 9 disables its scikit-learn converter above scikit-learn 1.5.1 and documents torch 2.7.0 as its tested ceiling. This probe used torch 2.15.0+cpu, numpy 2.5.5, scipy 1.18.1, lightgbm 4.7.0, and scikit-learn 1.9.1. The full resolved list, including onnx 1.23.2, onnxruntime 1.32.0, coremltools 9.0, and protobuf 7.36.2, is in `aegis-research/requirements-export.lock.json`. That lock is a report of this export virtualenv. It does not replace the research lock. Install `requirements-export.txt` into a separate virtualenv.
 
 When `coremltools`, `onnx`, `onnxruntime`, `onnxmltools`, or `skl2onnx` is missing, `run_lightgbm_export_feasibility` and `run_sequence_export_feasibility` return `status: BLOCKED`, `ok: false`, and `iphone_compatibility_claimed: false`. The pytest file skips those tests with a reason that starts with `BLOCKED`. A hidden-import test checks the same shape while the packages are installed, so a missing converter cannot become a pass. The lightweight JSON exporter does not import any of those packages. Its tests passed in this run without needing them for the parity checks.
 
-`pytest tests/test_mobile_export_feasibility.py`: 8 passed, 1 skipped. The skip is the Chronos checkpoint test, because `models_local/chronos-3-mini/model.safetensors` is absent. `ruff check` on the mobile-export modules, the script, and that test file passed.
+`pytest tests/test_mobile_export_feasibility.py`: 10 passed, 1 skipped. The skip is the Chronos checkpoint test, because `models_local/chronos-3-mini/model.safetensors` is absent. `ruff check` on the mobile-export modules, the fixture generator, and that test file passed.
 
 ## `aegis.lightweight_model.v1`
 
@@ -80,9 +80,24 @@ An abstained row returns null point, q05, and q95.
 
 `integrity_sha256` is the SHA-256 hex of the UTF-8 JSON object with that field removed. Keys are sorted. Separators are comma and colon with no spaces. Non-finite numbers are rejected. The evaluator checks the digest before it runs.
 
+Every artifact carries `approval_status: "research_only_unapproved"`. Any other status, including a treatment-authorization claim, is rejected. Parsing the file does not approve it for therapy.
+
+Load limits, checked before inference: 16 MiB rejected before JSON decode, 65,536 nodes per tree, 1,000,000 nodes across every head, depth 64, a cycle, an unreachable node, a missing or non-`<=` `decision_type`, a categorical split, a non-finite coefficient or threshold, and a `fixed_offset` calibration whose lower offset is above its upper offset. `loads_lightweight` applies the byte cap before `json.loads`.
+
+The abstention block is `aegis.abstention.v1`. A complete block lists every required condition: missing features, CGM range, input schema, data freshness, observation staleness, eligibility flags, forecast-interval width, and out-of-distribution feature bounds. Requests may pass an `EvaluationContext`. If a required condition is omitted, or listed in `unsupported_required_conditions`, the result's `research_runtime_completeness` is `incomplete_research_runtime`. A non-empty unsupported list abstains with that same reason. A declared condition whose context value is missing also abstains. The interval-width check runs after calibration.
+
 ## Golden fixtures
 
-`aegis-research/tests/fixtures/lightweight_golden_fixtures_v1.json` (339,596 bytes, generator seed 1002) holds three real synthetic fits of the research classes, 30 input rows, and two branch probes.
+`scripts/generate_lightweight_fixtures.py` is the only writer. Generator version `aegis.lightweight_fixtures.generator.v2`. It writes three files under `aegis-research/tests/fixtures/` and copies them to the project store `internal/` directory:
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `lightweight_golden_fixtures_v1.json` | 10,056,620 | `a6d59cad2a7f2385cd09b9e517229574821e3f19f0bafef1b3d31ed04f02980d` |
+| `lightweight_malformed_fixtures_v1.json` | 1,350,483 | `9ca80d22347e29232baff1bd7d5e83fe4fc5861560dc7248a686946f7e3cee29` |
+
+The manifest `lightweight_fixtures_manifest_v1.json` records those two digests. Oversized payloads and the million-node forest are construct recipes in the malformed file, because inlining them would either exceed 16 MiB or hide the pre-decode check. The Python test materializes each recipe and expects the same rejection class.
+
+`lightweight_golden_fixtures_v1.json` (generator seed 1002) holds three real synthetic fits of the research classes, the original 30 input rows, two branch probes, the complete `EvaluationContext` abstention cases, one incomplete-runtime case, and a 200-tree by 31-leaf direct model evaluated on a 48-step trajectory. A pre-indexed `CompiledLightweightModel` matches that trajectory exactly. Indexes 2, 5, 11, and 23 are the +15, +30, +60, and +120 minute rows of a future-only 5-minute path whose first row is +5 minutes.
 
 | Model | Class | What is frozen |
 | --- | --- | --- |
@@ -160,6 +175,31 @@ Micro-ops on torch 2.15.0+cpu and coremltools 9, which is outside the converter'
 
 No further Chronos graph rewrites were attempted. The research environment was not downgraded to torch 2.7. Outcome: **`MOBILE_EXPORT_BLOCKED`**.
 
+## Wave 2 finalists
+
+These are the trainable shapes selected by Wave 2. The weights in this export are synthetic. They are not `lstm_tier3.pt` or `patchtst_tier3.pt`, and they are not the smoke nets (484 and 2,628 parameters). Channel 0 is CGM. Channel 1 is a missingness indicator, and the CGM channel is multiplied by one minus that indicator. The head is 48 steps by the quantiles 0.05, 0.50, and 0.95, which is +5 minutes through +240 minutes. `d_model` 32 is 4 heads of width 8. Both integers are Python constants. The forward pass does not call `int()` on a tensor shape and does not use `nn.TransformerEncoder` or `nn.MultiheadAttention`.
+
+| | `patchtst_explicit_mha_v1` | `lstm_compact` |
+| --- | ---: | ---: |
+| Context | 288 | 96 |
+| Parameters | 101,808 | 60,048 |
+| ONNX opset 18, embedded bytes | 418,171 | 247,795 |
+| External package (graph + `.onnx.data`) | 419,971 | 248,325 |
+| ORT max abs vs eager FP32 | 3.43e-7 | 3.35e-8 |
+| CPU cold / warm | 0.46 ms / 0.14 ms | 0.32 ms / 0.19 ms |
+| Core ML FP32 package | 428,483 bytes, converted | 249,395 bytes, converted |
+| Core ML FP16 package | 228,373 bytes, converted | 130,496 bytes, converted |
+| `compiled` | false | false |
+| `native_executed` | false | false |
+| `numerical_parity_verified` FP32 and FP16 | false | false |
+| Outcome | `NATIVE_VALIDATION_REQUIRED` | `NATIVE_VALIDATION_REQUIRED` |
+
+Missing and truncated external `.onnx.data` files fail in ONNX Runtime instead of returning a forecast. The data-file SHA-256 is in the export report. Process VmHWM during the probe was about 596 MiB after the PatchTST export and about 682 MiB after the LSTM export. That is the whole Python process, including torch and coremltools, not an isolated model footprint and not a phone.
+
+PatchTST operators: Add, Concat, Constant, Div, Erf, Gather, Gemm, Identity, LayerNormalization, MatMul, Mul, Reshape, Slice, Softmax, Sub, Transpose. LSTM operators: Concat, Constant, Expand, Gather, Gemm, LSTM, Mul, Reshape, Shape, Slice, Squeeze, Sub, Transpose, Unsqueeze.
+
+Core ML predict on both finalists failed with the macOS runtime error. FP16 packages exist and were not executed, so there is no Core ML FP16 parity number. 4-bit compression was not applied.
+
 ## What this does not say
 
-No result above is iPhone compatibility, Apple Neural Engine parity, or Core ML FP16 parity. The numbers that exist are desktop CPU comparisons and converter diagnostics. The JSON contract is the path that can be checked against Swift without a Mac. The converted LSTM, the explicit PatchTST, and the TreeEnsemble spec still need that Mac, and the TreeEnsemble spec still disagrees with LightGBM on non-NaN missing rules.
+No result above is iPhone compatibility, Apple Neural Engine parity, or Core ML numerical parity. The numbers that exist are desktop CPU comparisons and converter diagnostics. The JSON contract is the path that can be checked against Swift without a Mac. The converted finalists, the smoke LSTM, the explicit smoke PatchTST, and the TreeEnsemble spec still need that Mac, and the TreeEnsemble spec still disagrees with LightGBM on non-NaN missing rules. Chronos-3 Mini remains `MOBILE_EXPORT_BLOCKED`.

@@ -39,15 +39,22 @@ _FIXTURE = (
     / "fixtures"
     / "lightweight_golden_fixtures_v1.json"
 )
+_EXPORT_ROOT = Path(__file__).resolve().parents[1]
 _LIGHTWEIGHT_SOURCES = (
-    Path(__file__).resolve().parents[1]
-    / "ml_research"
-    / "mobile_export"
-    / "lightweight_contract.py",
-    Path(__file__).resolve().parents[1]
-    / "ml_research"
-    / "mobile_export"
-    / "lightweight_export.py",
+    _EXPORT_ROOT / "ml_research" / "mobile_export" / "lightweight_contract.py",
+    _EXPORT_ROOT / "ml_research" / "mobile_export" / "lightweight_export.py",
+    _EXPORT_ROOT / "ml_research" / "mobile_export" / "lightweight_compiled.py",
+    _EXPORT_ROOT / "ml_research" / "mobile_export" / "lightweight_fixtures.py",
+)
+_MALFORMED = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "lightweight_malformed_fixtures_v1.json"
+)
+_MANIFEST = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "lightweight_fixtures_manifest_v1.json"
 )
 _WEIGHTS = (
     Path(__file__).resolve().parents[1]
@@ -363,7 +370,9 @@ def test_golden_fixtures_match_evaluator_exactly() -> None:
     saw_library = False
     for case in document["cases"]:
         output = evaluate_lightweight(
-            models[case["model_family"]], case["features"]
+            models[case["model_family"]],
+            case["features"],
+            case.get("context"),
         )
         assert output["abstained"] is case["expected"]["abstained"]
         if output["abstained"]:
@@ -404,6 +413,51 @@ def test_golden_fixtures_match_evaluator_exactly() -> None:
         )
         assert probe["expected_left_leaf"] != probe["expected_right_leaf"]
     assert directions == {True, False}
+    assert len(document["cases"]) == 30
+    assert (
+        document["incomplete_runtime_case"]["expected"][
+            "research_runtime_completeness"
+        ]
+        == "incomplete_research_runtime"
+    )
+    assert document["incomplete_runtime_case"]["expected"]["abstained"] is False
+    reasons = {
+        case["expected"]["abstain_reason"]
+        for case in document["abstention_cases"]
+    }
+    assert "unsupported_input_schema" in reasons
+    assert "stale_data_freshness" in reasons
+    assert "stale_observation" in reasons
+    assert "ineligible_model_context" in reasons
+    assert "ood_feature_value" in reasons
+    assert "excessive_forecast_uncertainty" in reasons
+    assert "incomplete_research_runtime" in reasons
+    from ml_research.mobile_export.lightweight_compiled import (
+        CompiledLightweightModel,
+        benchmark_compiled_model,
+    )
+
+    realistic = document["realistic_scale"]
+    compiled = CompiledLightweightModel(realistic["model"])
+    for case in realistic["cases"]:
+        got = compiled.evaluate(case["features"], realistic["context"])
+        assert got["point"] == case["expected"]["point"]
+        assert got["q05"] == case["expected"]["q05"]
+        assert got["q95"] == case["expected"]["q95"]
+    bench = benchmark_compiled_model(
+        realistic["model"],
+        [case["features"] for case in realistic["cases"]],
+        realistic["context"],
+    )
+    assert bench["parity_max_abs"] <= _PARITY
+    assert bench["batch_rows"] == 48
+    assert bench["peak_bytes"] > 0
+    assert realistic["horizon_indexes"] == {
+        "15": 2,
+        "30": 5,
+        "60": 11,
+        "120": 23,
+    }
 
 
 def test_malformed_lightweight_artifacts_are_rejected() -> None:
@@ -430,7 +484,7 @@ def test_malformed_lightweight_artifacts_are_rejected() -> None:
     node["right_child"] = 0
     direct.pop("integrity_sha256")
     direct = with_integrity(direct)
-    with pytest.raises(ValueError, match="tree walk"):
+    with pytest.raises(ValueError, match="cycle"):
         evaluate_lightweight(direct, document["cases"][0]["features"])
     direct = json.loads(json.dumps(document["models"]["lightgbm_direct"]))
     direct["integrity_sha256"] = "0" * 64
@@ -483,6 +537,22 @@ def test_sequence_and_chronos_probe(tmp_path: Path) -> None:
     assert lstm["coreml"]["fp32"]["predict"]["ok"] is False
     assert lstm["coreml"]["fp32"]["fp16_parity"] is None
     assert lstm["outcome"] == "NATIVE_VALIDATION_REQUIRED"
+    assert lstm["model_role"] == "preliminary_smoke"
+    assert lstm["parameters"] == 484
+    external = lstm["onnx"]["external_data"]["forced_external"]
+    assert external["missing_file_fails"] is True
+    assert external["corrupted_file_fails"] is True
+    assert len(external["data_sha256"]) == 64
+    assert external["total_package_bytes"] == (
+        external["graph_bytes"] + external["data_bytes"]
+    )
+    assert lstm["coreml"]["fp32"]["stages"]["converted"] is True
+    assert lstm["coreml"]["fp32"]["stages"]["compiled"] is False
+    assert lstm["coreml"]["fp32"]["stages"]["native_executed"] is False
+    assert lstm["coreml"]["fp32"]["stages"]["numerical_parity_verified"] == {
+        "fp32": False,
+        "fp16": False,
+    }
     stock = report["models"]["patchtst_stock_encoder"]
     assert stock["onnx"]["ok"] is True
     assert stock["onnx"]["onnxruntime_parity"]["max_abs"] < 1e-5
@@ -495,6 +565,8 @@ def test_sequence_and_chronos_probe(tmp_path: Path) -> None:
     assert explicit["coreml"]["fp16"]["ok"] is True
     assert explicit["coreml"]["fp32"]["predict"]["ok"] is False
     assert explicit["outcome"] == "NATIVE_VALIDATION_REQUIRED"
+    assert explicit["parameters"] == 2628
+    assert explicit["not_a_trained_finalist"] is True
     ios = report["ios_onnxruntime"]
     assert ios["native_ios_execution"] is False
     assert ios["ios_framework_bytes"] is None
@@ -511,3 +583,132 @@ def test_sequence_and_chronos_probe(tmp_path: Path) -> None:
     assert bypass["iphone_compatibility_claimed"] is False
     assert bypass["spec_bytes"] > 0
     assert bypass["predict"]["executed"] is False
+
+
+def test_malformed_fixtures_match_python_rejection() -> None:
+    """Every Section A1 rejection class fails in the Python loader."""
+    import hashlib
+
+    from ml_research.mobile_export.lightweight_contract import (
+        loads_lightweight,
+    )
+    from ml_research.mobile_export.lightweight_fixtures import (
+        materialize_malformed_case,
+    )
+
+    document = json.loads(_MALFORMED.read_text())
+    classes = {case["rejection_class"] for case in document["cases"]}
+    assert classes == {
+        "oversized_payload",
+        "max_nodes_per_tree",
+        "max_total_nodes",
+        "max_tree_depth",
+        "cycle",
+        "unreachable_node",
+        "invalid_split_operator",
+        "categorical_split",
+        "non_finite_parameter",
+        "invalid_calibration",
+        "bad_sha256",
+        "treatment_claim",
+    }
+    manifest = json.loads(_MANIFEST.read_text())
+    for name in (
+        "lightweight_golden_fixtures_v1.json",
+        "lightweight_malformed_fixtures_v1.json",
+    ):
+        path = _FIXTURE.parent / name
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert manifest["files"][name]["sha256"] == digest
+        assert manifest["files"][name]["bytes"] == path.stat().st_size
+    lock = json.loads(
+        (_EXPORT_ROOT / "requirements-export.lock.json").read_text()
+    )
+    for package in (
+        "torch",
+        "numpy",
+        "scipy",
+        "lightgbm",
+        "scikit-learn",
+        "onnx",
+        "onnxruntime",
+        "coremltools",
+        "protobuf",
+    ):
+        assert lock["packages"][package]
+    assert lock["role"] == "optional_export_probe_not_the_research_environment"
+    for case in document["cases"]:
+        kind, value = materialize_malformed_case(case)
+        with pytest.raises(ValueError, match=case["expect_message_contains"]):
+            if kind == "bytes":
+                loads_lightweight(value)
+            else:
+                validate_lightweight(value)
+
+
+def test_wave2_finalists_are_not_the_smoke_nets(tmp_path: Path) -> None:
+    """Selected PatchTST and LSTM shapes export with synthetic weights."""
+    from ml_research.mobile_export.finalist_sequence import (
+        ExplicitPatchTSTFinalist,
+        LSTMCompactFinalist,
+        run_selected_finalist_conversion,
+    )
+
+    patch = ExplicitPatchTSTFinalist()
+    lstm = LSTMCompactFinalist()
+    assert patch.context_length == 288
+    assert patch.patch_size == 16
+    assert patch.n_patches == 18
+    assert patch.d_model == 32
+    assert patch.depth == 2
+    assert patch.n_heads == 4
+    assert patch.d_head == 8
+    assert patch.channel_independent is False
+    assert patch.feature_count == 2
+    assert patch.horizon_steps == 48
+    assert lstm.context_length == 96
+    assert lstm.hidden_size == 64
+    assert lstm.num_layers == 2
+    assert lstm.dropout == 0.0
+    assert lstm.horizon_steps == 48
+    assert sum(item.numel() for item in patch.parameters()) != 2628
+    assert sum(item.numel() for item in lstm.parameters()) != 484
+    _skip_if_conversion_blocked()
+    report = run_selected_finalist_conversion(tmp_path / "finalists")
+    assert report["status"] == "MEASURED"
+    assert report["iphone_compatibility_claimed"] is False
+    assert report["separated_from_preliminary_smoke"] is True
+    assert report["chronos3_mini"] == "MOBILE_EXPORT_BLOCKED"
+    for name, context in (
+        ("patchtst_explicit_mha_v1", 288),
+        ("lstm_compact", 96),
+    ):
+        body = report["models"][name]
+        assert body["model_role"] == "wave2_trainable_finalist"
+        assert body["weights"] == "synthetic"
+        assert body["context_length"] == context
+        assert body["feature_count"] == 2
+        assert body["horizon_steps"] == 48
+        assert body["quantile_levels"] == [0.05, 0.5, 0.95]
+        assert body["output_shape"] == [1, 48, 3]
+        assert body["outcome"] == "NATIVE_VALIDATION_REQUIRED"
+        assert body["onnx"]["onnxruntime_parity_max_abs"] < 1e-4
+        external = body["onnx"]["external_weights"]
+        assert external["missing_file_fails"] is True
+        assert external["corrupted_file_fails"] is True
+        assert len(external["data_sha256"]) == 64
+        assert body["onnx"]["total_package_bytes"] == (
+            external["graph_bytes"] + external["data_bytes"]
+        )
+        assert body["cpu_latency"]["warm_seconds"] >= 0.0
+        assert body["cpu_latency"]["peak_bytes"] > 0
+        stages = body["coreml"]["fp32"]["stages"]
+        assert stages["compiled"] is False
+        assert stages["native_executed"] is False
+        assert stages["numerical_parity_verified"]["fp32"] is False
+        assert stages["numerical_parity_verified"]["fp16"] is False
+        if name == "patchtst_explicit_mha_v1":
+            assert "MatMul" in body["onnx"]["operators"]
+            assert "LSTM" not in body["onnx"]["operators"]
+        else:
+            assert "LSTM" in body["onnx"]["operators"]

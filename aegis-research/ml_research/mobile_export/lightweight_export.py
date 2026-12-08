@@ -16,6 +16,9 @@ import numpy as np
 from sklearn.impute import SimpleImputer
 
 from ml_research.mobile_export.lightweight_contract import (
+    APPROVAL_STATUS,
+    PASSING_EVALUATION_CONTEXT,
+    REQUIRED_CONDITIONS,
     evaluate_lightweight,
     evaluate_tree,
     with_integrity,
@@ -149,13 +152,31 @@ def _assert_booster_parity(
         )
 
 
-def _abstention() -> dict[str, Any]:
+def complete_abstention() -> dict[str, Any]:
+    """Full ``aegis.abstention.v1`` block used by the golden fixtures."""
     return {
+        "schema_version": "aegis.abstention.v1",
+        "required_input_schema_version": "aegis.features.v1",
         "min_finite_features": 3,
         "max_missing_fraction": 0.5,
         "min_cgm_mg_dl": 40.0,
         "max_cgm_mg_dl": 400.0,
+        "max_data_age_seconds": 900.0,
+        "max_observation_staleness_seconds": 600.0,
+        "max_interval_width_mg_dl": 250.0,
+        "ood_feature_bounds": {
+            "bg_roc_15m": [-10.0, 10.0],
+            "hr": [30.0, 220.0],
+        },
+        "required_eligibility_flags": ["cgm_sensor_active"],
+        "supported_conditions": list(REQUIRED_CONDITIONS),
+        "unsupported_required_conditions": [],
+        "research_runtime_completeness": "complete_for_declared_contract",
     }
+
+
+def _abstention() -> dict[str, Any]:
+    return complete_abstention()
 
 
 def _base_fields(
@@ -175,6 +196,7 @@ def _base_fields(
         "horizon_minutes": int(horizon_minutes),
         "feature_names": list(feature_names),
         "missing_sentinel": None,
+        "approval_status": APPROVAL_STATUS,
         "preprocessing": preprocessing,
     }
     if calibration is not None:
@@ -344,9 +366,13 @@ def _case(
     artifact: dict[str, Any],
     features: list[float | None],
     library: dict[str, float] | None,
+    context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     loaded = _json_ready(artifact)
-    expected = evaluate_lightweight(loaded, _json_ready(features))
+    bound = (
+        PASSING_EVALUATION_CONTEXT if context is None else _json_ready(context)
+    )
+    expected = evaluate_lightweight(loaded, _json_ready(features), bound)
     if library is not None and not expected["abstained"]:
         for key in ("point", "q05", "q95"):
             gap = abs(float(expected[key]) - float(library[key]))
@@ -359,6 +385,7 @@ def _case(
         "model_id": artifact["model_id"],
         "model_family": artifact["model_family"],
         "features": features,
+        "context": bound,
         "expected": expected,
     }
     if library is not None:
@@ -566,8 +593,16 @@ def build_golden_fixture_document() -> dict[str, Any]:
     missing = holdout.copy()
     missing[1] = np.nan
     missing[3] = np.nan
+    if np.isfinite(missing[2]):
+        missing[2] = float(np.clip(missing[2], -9.0, 9.0))
+    if np.isfinite(missing[4]):
+        missing[4] = float(np.clip(missing[4], -1.0, 1.0))
     normal = np.nan_to_num(holdout, nan=0.0)
     normal[0] = 128.0
+    # Keep finite covariates inside the declared OOD bounds so the
+    # original cases exercise the model rather than the range check.
+    normal[2] = float(np.clip(normal[2], -9.0, 9.0))
+    normal[3] = float(np.clip(normal[3], 40.0, 180.0))
     low = normal.copy()
     low[0] = 20.0
     high = normal.copy()
@@ -585,15 +620,22 @@ def build_golden_fixture_document() -> dict[str, Any]:
     too_missing[2] = np.nan
     too_missing[3] = np.nan
     too_missing[4] = np.nan
+    ood_limits = {
+        2: (-10.0, 10.0),
+        3: (30.0, 220.0),
+    }
     threshold = None
     for tree in artifact_set["lightgbm_direct"]["trees"]["trees"]:
         for node in tree["nodes"]:
-            if not node["is_leaf"] and abs(float(node["threshold"])) < 1e20:
-                threshold = (
-                    int(node["feature_index"]),
-                    float(node["threshold"]),
-                )
-                break
+            if node["is_leaf"] or abs(float(node["threshold"])) >= 1e20:
+                continue
+            feature = int(node["feature_index"])
+            value = float(node["threshold"])
+            limits = ood_limits.get(feature)
+            if limits is not None and not (limits[0] <= value <= limits[1]):
+                continue
+            threshold = (feature, value)
+            break
         if threshold is not None:
             break
     if threshold is None:
