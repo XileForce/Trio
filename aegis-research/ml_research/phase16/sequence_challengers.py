@@ -14,6 +14,7 @@ silent zero.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -534,6 +535,31 @@ class CompactPatchTSTForecaster(_SequenceForecaster):
             channel_independent=cfg.channel_independent,
             dropout=cfg.dropout,
         )
+
+
+def load_sequence_forecaster(path: str | Path) -> _SequenceForecaster:
+    """Reload a compact checkpoint. The file stays a local research weight."""
+    payload = torch.load(path, map_location="cpu", weights_only=False)
+    family = str(payload["family"])
+    config = SequenceFitConfig(**dict(payload["config"]))
+    if family == "LSTM":
+        model: _SequenceForecaster = CompactLSTMForecaster(config)
+    elif family == "PatchTST":
+        model = CompactPatchTSTForecaster(config)
+    else:
+        raise ValueError(f"Unknown sequence family: {family}")
+    model.mean = float(payload["mean"])
+    model.std = float(payload["std"])
+    model.y_mean = float(payload["y_mean"])
+    model.y_std = float(payload["y_std"])
+    model.best_val = float(payload["best_val"])
+    model.epochs_ran = int(payload["epochs_ran"])
+    model.stopped_early = bool(payload["stopped_early"])
+    model.net = model._new_net(2)
+    model.net.load_state_dict(payload["state_dict"])
+    model.net.to(model.device)
+    model.net.eval()
+    return model
 
 
 def _sequence_contract(context: int) -> ResearchInputContract:
