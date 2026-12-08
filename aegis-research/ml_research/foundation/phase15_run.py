@@ -536,17 +536,27 @@ def _predict_event_quantiles(
 
     parts_end: list[np.ndarray] = []
     parts_min: dict[int, list[np.ndarray]] = {30: [], 60: [], 120: []}
-    timing = {
-        "construction_sec": 0.0,
-        "forward_sec": 0.0,
-        "n_timed": 0,
-        "single_window_latency_sec": None,
-        "peak_rss_mb": None,
-        "peak_vram_mb": None,
-        "n_cache_hit": 0,
-    }
-    profile = True
+    if timing_path.exists():
+        timing = json.loads(timing_path.read_text(encoding="utf-8"))
+    else:
+        timing = {
+            "construction_sec": 0.0,
+            "forward_sec": 0.0,
+            "n_timed": 0,
+            "single_window_latency_sec": None,
+            "peak_rss_mb": None,
+            "peak_vram_mb": None,
+            "n_cache_hit": 0,
+        }
+    profile = timing.get("single_window_latency_sec") is None
     for start in range(0, len(cutoffs), CHUNK):
+        chunk_path = stem.with_name(f"{stem.name}_chunk_{start:06d}.npz")
+        if chunk_path.exists():
+            with np.load(chunk_path) as saved:
+                parts_end.append(saved["end"])
+                for horizon in (30, 60, 120):
+                    parts_min[horizon].append(saved[f"min{horizon}"])
+            continue
         chunk = cutoffs[start : start + CHUNK]
         t0 = time.perf_counter()
         windows = build_chronos_batch(
@@ -557,7 +567,9 @@ def _predict_event_quantiles(
             covariate_mode=mode,
             iana_zone=iana_zone,
         )
-        timing["construction_sec"] += time.perf_counter() - t0
+        timing["construction_sec"] = float(timing["construction_sec"]) + (
+            time.perf_counter() - t0
+        )
         if start == 0:
             audit = audit_model_window(windows[0], mode)
             if not audit["passed"]:
@@ -571,11 +583,10 @@ def _predict_event_quantiles(
             cache_dir=cache_dir,
             profile=profile,
         )
-        profile = False
         _accumulate_timing(timing, meta, len(windows))
         if timing["single_window_latency_sec"] is not None:
             profile = False
-        parts_end.append(end_q)
+        mins_here: dict[int, np.ndarray] = {}
         for horizon, steps in ((30, 6), (60, 12), (120, 24)):
             min_q, min_meta = _forward(
                 forecaster,
@@ -589,11 +600,21 @@ def _predict_event_quantiles(
             _accumulate_timing(timing, min_meta, len(windows))
             if timing["single_window_latency_sec"] is not None:
                 profile = False
+            mins_here[horizon] = min_q
             parts_min[horizon].append(min_q)
-        if (start // CHUNK) % 20 == 0:
+        parts_end.append(end_q)
+        np.savez_compressed(
+            chunk_path,
+            end=end_q.astype(np.float32),
+            min30=mins_here[30].astype(np.float32),
+            min60=mins_here[60].astype(np.float32),
+            min120=mins_here[120].astype(np.float32),
+        )
+        _write_json(timing_path, timing)
+        if (start // CHUNK) % 5 == 0:
             print(
                 f"  {mode} {start + len(chunk)}/{len(cutoffs)} "
-                f"build {timing['construction_sec']:.0f}s",
+                f"build {float(timing['construction_sec']):.0f}s",
                 flush=True,
             )
     endpoint = np.concatenate(parts_end)
