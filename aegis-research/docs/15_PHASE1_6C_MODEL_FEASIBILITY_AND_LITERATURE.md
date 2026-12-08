@@ -260,3 +260,93 @@ Yang et al., [10.2196/100653](https://www.jmir.org/2026/1/e100653), search throu
 - `google-research/timesfm` README and `pyproject.toml` at the default branch (package version 3.0.2), including the TimesFM 3.0 weight-license notice and the `TimesFM_2p5_200M_torch` export.
 - GlucoFM arXiv HTML `2605.30865v2`. GluFormer README, `pyproject.toml`, `LICENSE`, and repo root. Crossformer `readme.md` and `LICENSE`.
 - PMID 40463699, ACM 10.1145/3777577.3777710, Nature 10.1038/s41586-025-09925-9 via the official repository and PubMed record, JMIR 10.2196/47833, and JMIR 10.2196/100653.
+
+## 8. Addendum, 8 December 2026 (Pacific Time)
+
+Checked the same day, after the first version of this note. This section supplements sections 3.2, 3.3, and 6. It does not change the Chronos-3 fine-tuning block or the CGM-LSM, GluFormer, or Google GlucoFM No-Go.
+
+### 8.1 GlucoFM-Bench is not Google GlucoFM
+
+[arXiv:2606.06881v2](https://arxiv.org/abs/2606.06881) (25 November 2026, cs.LG, CC BY-NC-SA 4.0) is Lu, Liang, Pontius, Tang, and Prioleau, Dartmouth and Emory. The Google model in section 4.2 is a different paper, arXiv:2605.30865. Code: [Augmented-Health-Lab/GlucoseML_benchmark](https://github.com/Augmented-Health-Lab/GlucoseML_benchmark). Data: [glucofmbench/GlucoFM-Bench](https://huggingface.co/datasets/glucofmbench/GlucoFM-Bench). Personal glucose does not get uploaded there.
+
+The benchmark compares eight architectures on 15 diabetes CGM datasets, 1,117 people, univariate glucose only. Protocols are zero-shot, few-shot (5% of the open-access training pool), and full-shot. The headline table uses a 12-hour context and scores the final step at 30 minutes. Appendix metrics also cover 15, 60, and 90 minutes. The supervised LSTM is the Martinsson et al. 2019 model. The full-shot training table lists batch 1024, Adam on negative log-likelihood, learning rate 10⁻³, a 1000-epoch cap, stride 12, and early stopping with patience 50. Foundation models in the comparison include Chronos-2 and TimesFM 2.5.
+
+On that 30-minute, 12-hour protocol the paper reports:
+
+- Full-shot overall RMSE: LSTM 17.97 mg/dL, Chronos-2 18.79 mg/dL (0.82 mg/dL higher). The abstract’s “4–21%” is the LSTM’s full-shot margin over TSFMs, not an Aegis skill number.
+- Few-shot overall RMSE: Chronos-2 18.95 mg/dL. The abstract says the best zero-shot model is within 5% of the best full-shot supervised model.
+- TimesFM overall RMSE moves from 18.75 in few-shot to 19.47 in full-shot. Moirai moves from 19.48 to 20.30. More fine-tuning made those two worse. The paper calls that early overfitting.
+- A persistence baseline is cited at 22.25 mg/dL overall RMSE in the zero-shot discussion.
+
+The authors’ own limits: no carbohydrate or insulin covariates, because most public sets do not record them cleanly; not every new foundation model is included; the study is a retrospective benchmark, not a clinical decision system. Clarke and Surveillance Error Grid numbers in the paper are not treatment safety, and they are not an Aegis endpoint.
+
+For this project the useful residue is narrow. A compact supervised LSTM stays in the screen, because on a large pooled CGM corpus it beat fine-tuned general foundation models by a small margin at 30 minutes. That corpus is not this person, the metric is participant-level RMSE of one future step, and the inputs are CGM only. It does not predict that the LSTM will beat personalized Chronos-2 or the LightGBM-only ensemble here. It is a reason not to spend the 8 GB budget on a large fine-tune before the 28M Chronos-2 run and the compact LSTM exist.
+
+### 8.2 Chronos-3 sizes
+
+All five public Chronos-3 checkpoints exist, are ungated, and are Apache-2.0. Each `config.json` has context 32,768, patch 16, and `max_output_patches` 64, so one forward pass covers 1,024 steps. Each has 103 quantiles. Weights are float16. Hub records checked 8 December 2026:
+
+| Repo | Hub SHA | Parameters | Weight file | Shape |
+| --- | --- | ---: | ---: | --- |
+| `amazon/chronos-3-tiny` | `2e83f1493447bff4ff28c9e810298afca3d52273` | 24,742,254 | 49,500,804 bytes | 4 layers, `d_model` 384, 8 heads |
+| `amazon/chronos-3-mini` | `5cb6b99d5bc3d8c2817dd54045e683835aba4746` | 46,430,990 | 92,882,932 bytes | pinned incumbent |
+| `amazon/chronos-3-small` | `807c03969daac1d7048aa2af2b7dadcee11d4747` | 155,645,134 | 311,325,628 bytes | 12 layers, `d_model` 768, 12 heads |
+| `amazon/chronos-3-base` | `82143e8cca0640097599f53020829e66423e1f20` | 473,358,766 | 946,782,092 bytes | 24 layers, `d_model` 1024, 16 heads |
+| `amazon/chronos-3-large` | `7145d9f8c5e26d06b13dd03a26cb3276e22be9f6` | 1,507,479,406 | 3,015,053,300 bytes | 36 layers, `d_model` 1536, 24 heads |
+
+`Chronos3Pipeline.fit` is still `NotImplementedError` for every size. These are zero-shot inference options only.
+
+`cross_learning` is one flag on that shared pipeline, default `True`. `False` forecasts each series with its own covariates alone. The docstring says that path is faster and somewhat less accurate, and that a `True` forecast depends on the other series in the batch and on `batch_size`. Text forces `False`. Pass `cross_learning=False` on every Chronos-3 size. Chronos-2 already defaults this flag to `False`.
+
+This addendum did not run the checkpoints on an RTX 4060. The memory figures below are the weight-file size and the same count stored as float32 (4 bytes per parameter). Activations, a long context, and covariates sit on top of that, so peak VRAM is still a measurement the training worker has to record.
+
+| Size | Float16 file | Float32 weight-resident | 8 GB inference |
+| --- | ---: | ---: | --- |
+| Tiny | 50 MB | 99 MB | Fits. Optional zero-shot control beside Mini |
+| Mini | 93 MB | 186 MB | Already the incumbent |
+| Small | 311 MB | 622 MB | Fits |
+| Base | 947 MB | 1.89 GB | Weights fit. Run a short-context smoke and record peak memory before any 7-day or 30-day holdout |
+| Large | 3.02 GB | 6.03 GB | **Deferred.** Weights alone, once upcast to float32, leave too little of an 8 GB card for activations |
+
+### 8.3 Chronos-2 120M LoRA, and distillation under Apache-2.0
+
+`amazon/chronos-2` is 12 layers, `d_model` 768, `d_kv` 64, `d_ff` 3072, 21 quantiles, float32 file 477,930,472 bytes. The LoRA targets are not special to the 28M checkpoint. `Chronos2Pipeline.fit` in tag `v3.0.0` uses the same default for every Chronos-2 model:
+
+```python
+LoraConfig(
+    r=8,
+    lora_alpha=16,
+    target_modules=[
+        "self_attention.q",
+        "self_attention.v",
+        "self_attention.k",
+        "self_attention.o",
+        "output_patch_embedding.output_layer",
+    ],
+)
+```
+
+Those names match the code. Each encoder block has `TimeSelfAttention` and `GroupSelfAttention`, and each attention module is an `MHA` whose `q`, `k`, `v`, and `o` are bias-free `Linear(768, 768)` (`inner_dim = 12 * 64`). `output_patch_embedding.output_layer` is `Linear(3072, 21 * 16)`. At `r=8` that is 1,179,648 attention parameters plus 27,264 head parameters, about 1.21 million trainable parameters, 1.0% of 119,477,664. The worker must still read the runtime count. PEFT’s log line is `Using LoRA. Number of trainable parameters: ..., total parameters: ...`.
+
+If `peft` is not importable, `fit` warns and sets `finetune_mode` back to `"full"`. That fallback is a failed LoRA run. Assert it this way:
+
+```python
+import warnings
+from peft import PeftModel
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    finetuned = pipeline.fit(inputs, prediction_length=48, finetune_mode="lora",
+                             context_length=288, batch_size=8, learning_rate=1e-5)
+if any("Falling back" in str(w.message) for w in caught):
+    raise RuntimeError("LoRA fell back to full fine-tuning")
+if not isinstance(finetuned.model, PeftModel):
+    raise RuntimeError("no PEFT adapter attached")
+trainable, total = finetuned.model.get_nb_trainable_parameters()
+if trainable > 0.05 * total:
+    raise RuntimeError(f"trainable {trainable} of {total}; expected a small adapter")
+```
+
+Start at context 288 and batch 8, then 2,016 only if the smoke fits. Optimizer state for about 1.21 million LoRA parameters is small next to the 478 MB base file. This note does not claim a measured peak on the 4060. Full fine-tuning of the 120M model is still not the first experiment. Bounded LoRA is allowed after the 28M Chronos-2 run, not instead of it.
+
+Apache-2.0, as attached to `autogluon/chronos-2-small`, `amazon/chronos-2`, `amazon/chronos-3-tiny`, `amazon/chronos-3-mini`, `amazon/chronos-3-small`, `amazon/chronos-3-base`, `amazon/chronos-3-large`, and `google/timesfm-2.5-200m-pytorch`, grants the right to reproduce the work and to prepare derivative works. The license text has no non-commercial clause and no distillation ban. None of those hub repos has a `NOTICE` file. That includes `autogluon/chronos-2-small`, `amazon/chronos-2`, all five `amazon/chronos-3-*` checkpoints, and `google/timesfm-2.5-200m-pytorch`. Local offline training of a compact student on this machine, including training it on the teacher’s outputs, is not forbidden by that text. If a student, adapter, or copy of the teacher weights is redistributed, ship the Apache-2.0 license and keep the upstream copyright and attribution notices. A student that stays under `models_local/` should still record the teacher id, revision, and license in the private manifest. This is a reading of the license text, not a legal opinion. It does not cover `google/timesfm-3.0-pytorch`.
