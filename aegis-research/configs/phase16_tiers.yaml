@@ -1,0 +1,33 @@
+# Compute budgets for Phase 1.6 progressive evaluation.
+# These limits do not change the Phase 1.5 training configuration.
+tiers:
+  - tier: 0
+    name: smoke
+    max_windows: 32
+    max_trials: 1
+    max_seconds: 120
+  - tier: 1
+    name: regression
+    max_windows: 256
+    max_trials: 1
+    max_seconds: 600
+  - tier: 2
+    name: architecture_screening
+    max_windows: 2000
+    max_trials: 1
+    max_seconds: 3600
+  - tier: 3
+    name: controlled_hpo
+    max_windows: 2000
+    max_trials: 20
+    max_seconds: 14400
+  - tier: 4
+    name: full_historical_finalist
+    max_windows: null
+    max_trials: 1
+    max_seconds: null
+  - tier: 5
+    name: frozen_future
+    max_windows: null
+    max_trials: 0
+    max_seconds: null

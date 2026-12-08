@@ -1,0 +1,8 @@
+# Native Swift testing is not a Python environment.
+#
+# On macOS, run the aegis-observational package tests with Xcode:
+#   xcodebuild test -scheme AegisObservational -destination 'platform=iOS Simulator,name=iPhone 16'
+#
+# This Windows research machine has no macOS toolchain. Native Swift
+# results stay NATIVE_VALIDATION_REQUIRED until that run exists.
+# Do not treat a Python pytest pass as on-device verification.

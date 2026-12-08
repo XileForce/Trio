@@ -1,0 +1,5874 @@
+{
+  "schema_version": "aegis.archive.v1",
+  "archive_id": "synthetic-archive-v1",
+  "created_at_utc": "2020-01-01T00:00:00Z",
+  "source_provenance": {
+    "app_version": "synthetic",
+    "controller_version": "synthetic",
+    "device_class": "synthetic",
+    "synthetic": true
+  },
+  "records": [
+    {
+      "record_id": "syn-000",
+      "origin_timestamp_utc": 1577836800,
+      "availability_timestamp_utc": 1577836800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577836200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577836500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577836800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-000",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577836800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577836800,
+          "generated_at_utc": 1577836800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-001",
+      "origin_timestamp_utc": 1577838600,
+      "availability_timestamp_utc": 1577838600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577838000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577838300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577838600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-001",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577838600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577838600,
+          "generated_at_utc": 1577838600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-002",
+      "origin_timestamp_utc": 1577840400,
+      "availability_timestamp_utc": 1577840400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577839800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577840100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577840400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-002",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577840400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577840400,
+          "generated_at_utc": 1577840400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-003",
+      "origin_timestamp_utc": 1577842200,
+      "availability_timestamp_utc": 1577842200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577841600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577841900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577842200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-003",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577842200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577842200,
+          "generated_at_utc": 1577842200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": false,
+          "abstention_reason": "synthetic_gap",
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-004",
+      "origin_timestamp_utc": 1577844000,
+      "availability_timestamp_utc": 1577844000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577843400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577843700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577844000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-004",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577844000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577844000,
+          "generated_at_utc": 1577844000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-005",
+      "origin_timestamp_utc": 1577845800,
+      "availability_timestamp_utc": 1577845800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577845200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577845500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577845800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-005",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577845800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577845800,
+          "generated_at_utc": 1577845800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-006",
+      "origin_timestamp_utc": 1577847600,
+      "availability_timestamp_utc": 1577847600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577847000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577847300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577847600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-006",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577847600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577847600,
+          "generated_at_utc": 1577847600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-007",
+      "origin_timestamp_utc": 1577849400,
+      "availability_timestamp_utc": 1577849400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577848800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577849100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577849400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-007",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577849400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577849400,
+          "generated_at_utc": 1577849400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-008",
+      "origin_timestamp_utc": 1577851200,
+      "availability_timestamp_utc": 1577851200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577850600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577850900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577851200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-008",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577851200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577851200,
+          "generated_at_utc": 1577851200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-009",
+      "origin_timestamp_utc": 1577853000,
+      "availability_timestamp_utc": 1577853000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577852400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577852700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577853000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-009",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577853000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577853000,
+          "generated_at_utc": 1577853000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-010",
+      "origin_timestamp_utc": 1577854800,
+      "availability_timestamp_utc": 1577854800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577854200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577854500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577854800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-010",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577854800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577854800,
+          "generated_at_utc": 1577854800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-011",
+      "origin_timestamp_utc": 1577856600,
+      "availability_timestamp_utc": 1577856600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577856000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577856300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577856600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-011",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577856600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577856600,
+          "generated_at_utc": 1577856600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-012",
+      "origin_timestamp_utc": 1577858400,
+      "availability_timestamp_utc": 1577858400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577857800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577858100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577858400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-012",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577858400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577858400,
+          "generated_at_utc": 1577858400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-013",
+      "origin_timestamp_utc": 1577860200,
+      "availability_timestamp_utc": 1577860200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577859600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577859900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577860200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-013",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577860200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577860200,
+          "generated_at_utc": 1577860200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-014",
+      "origin_timestamp_utc": 1577862000,
+      "availability_timestamp_utc": 1577862000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577861400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577861700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577862000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-014",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577862000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577862000,
+          "generated_at_utc": 1577862000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-015",
+      "origin_timestamp_utc": 1577863800,
+      "availability_timestamp_utc": 1577863800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577863200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577863500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577863800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-015",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577863800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577863800,
+          "generated_at_utc": 1577863800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-016",
+      "origin_timestamp_utc": 1577865600,
+      "availability_timestamp_utc": 1577865600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577865000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577865300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577865600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-016",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577865600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577865600,
+          "generated_at_utc": 1577865600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-017",
+      "origin_timestamp_utc": 1577867400,
+      "availability_timestamp_utc": 1577867400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577866800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577867100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577867400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-017",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577867400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577867400,
+          "generated_at_utc": 1577867400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-018",
+      "origin_timestamp_utc": 1577869200,
+      "availability_timestamp_utc": 1577869200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577868600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577868900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577869200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-018",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577869200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577869200,
+          "generated_at_utc": 1577869200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-019",
+      "origin_timestamp_utc": 1577871000,
+      "availability_timestamp_utc": 1577871000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577870400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577870700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577871000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-019",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577871000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577871000,
+          "generated_at_utc": 1577871000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-020",
+      "origin_timestamp_utc": 1577872800,
+      "availability_timestamp_utc": 1577872800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577872200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577872500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577872800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-020",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577872800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577872800,
+          "generated_at_utc": 1577872800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-021",
+      "origin_timestamp_utc": 1577874600,
+      "availability_timestamp_utc": 1577874600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577874000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577874300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577874600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-021",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577874600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577874600,
+          "generated_at_utc": 1577874600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-022",
+      "origin_timestamp_utc": 1577876400,
+      "availability_timestamp_utc": 1577876400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577875800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577876100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577876400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-022",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577876400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577876400,
+          "generated_at_utc": 1577876400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-023",
+      "origin_timestamp_utc": 1577878200,
+      "availability_timestamp_utc": 1577878200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577877600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577877900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577878200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-023",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577878200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577878200,
+          "generated_at_utc": 1577878200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-024",
+      "origin_timestamp_utc": 1577880000,
+      "availability_timestamp_utc": 1577880000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577879400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577879700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577880000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-024",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577880000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577880000,
+          "generated_at_utc": 1577880000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-025",
+      "origin_timestamp_utc": 1577881800,
+      "availability_timestamp_utc": 1577881800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577881200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577881500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577881800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-025",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577881800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577881800,
+          "generated_at_utc": 1577881800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-026",
+      "origin_timestamp_utc": 1577883600,
+      "availability_timestamp_utc": 1577883600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577883000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577883300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577883600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-026",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577883600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577883600,
+          "generated_at_utc": 1577883600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-027",
+      "origin_timestamp_utc": 1577885400,
+      "availability_timestamp_utc": 1577885400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577884800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577885100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577885400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-027",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577885400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577885400,
+          "generated_at_utc": 1577885400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-028",
+      "origin_timestamp_utc": 1577887200,
+      "availability_timestamp_utc": 1577887200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577886600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577886900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577887200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-028",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577887200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577887200,
+          "generated_at_utc": 1577887200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-029",
+      "origin_timestamp_utc": 1577889000,
+      "availability_timestamp_utc": 1577889000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577888400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577888700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577889000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-029",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577889000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577889000,
+          "generated_at_utc": 1577889000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-030",
+      "origin_timestamp_utc": 1577890800,
+      "availability_timestamp_utc": 1577890800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577890200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577890500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577890800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-030",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577890800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577890800,
+          "generated_at_utc": 1577890800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-031",
+      "origin_timestamp_utc": 1577892600,
+      "availability_timestamp_utc": 1577892600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577892000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577892300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577892600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-031",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577892600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577892600,
+          "generated_at_utc": 1577892600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-032",
+      "origin_timestamp_utc": 1577894400,
+      "availability_timestamp_utc": 1577894400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577893800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577894100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577894400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-032",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577894400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577894400,
+          "generated_at_utc": 1577894400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-033",
+      "origin_timestamp_utc": 1577896200,
+      "availability_timestamp_utc": 1577896200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577895600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577895900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577896200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-033",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577896200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577896200,
+          "generated_at_utc": 1577896200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-034",
+      "origin_timestamp_utc": 1577898000,
+      "availability_timestamp_utc": 1577898000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577897400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577897700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577898000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-034",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577898000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577898000,
+          "generated_at_utc": 1577898000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-035",
+      "origin_timestamp_utc": 1577899800,
+      "availability_timestamp_utc": 1577899800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577899200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577899500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577899800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-035",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577899800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577899800,
+          "generated_at_utc": 1577899800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-036",
+      "origin_timestamp_utc": 1577901600,
+      "availability_timestamp_utc": 1577901600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577901000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577901300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577901600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-036",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577901600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577901600,
+          "generated_at_utc": 1577901600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-037",
+      "origin_timestamp_utc": 1577903400,
+      "availability_timestamp_utc": 1577903400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577902800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577903100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577903400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-037",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577903400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577903400,
+          "generated_at_utc": 1577903400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-038",
+      "origin_timestamp_utc": 1577905200,
+      "availability_timestamp_utc": 1577905200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577904600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577904900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577905200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-038",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577905200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577905200,
+          "generated_at_utc": 1577905200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-039",
+      "origin_timestamp_utc": 1577907000,
+      "availability_timestamp_utc": 1577907000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577906400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577906700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577907000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-039",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577907000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577907000,
+          "generated_at_utc": 1577907000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-040",
+      "origin_timestamp_utc": 1577908800,
+      "availability_timestamp_utc": 1577908800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577908200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577908500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577908800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-040",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577908800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577908800,
+          "generated_at_utc": 1577908800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-041",
+      "origin_timestamp_utc": 1577910600,
+      "availability_timestamp_utc": 1577910600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577910000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577910300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577910600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-041",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577910600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577910600,
+          "generated_at_utc": 1577910600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-042",
+      "origin_timestamp_utc": 1577912400,
+      "availability_timestamp_utc": 1577912400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577911800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577912100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577912400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-042",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577912400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577912400,
+          "generated_at_utc": 1577912400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-043",
+      "origin_timestamp_utc": 1577914200,
+      "availability_timestamp_utc": 1577914200,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577913600,
+          "value_mg_dl": 138.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577913900,
+          "value_mg_dl": 139.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577914200,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-043",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577914200,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0,
+            139.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577914200,
+          "generated_at_utc": 1577914200,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5
+          ],
+          "quantiles": {
+            "0.05": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ],
+            "0.95": [
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-044",
+      "origin_timestamp_utc": 1577916000,
+      "availability_timestamp_utc": 1577916000,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577915400,
+          "value_mg_dl": 146.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577915700,
+          "value_mg_dl": 147.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577916000,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-044",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577916000,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0,
+            147.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577916000,
+          "generated_at_utc": 1577916000,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            149.5,
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5
+          ],
+          "quantiles": {
+            "0.05": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ],
+            "0.95": [
+              149.5,
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-045",
+      "origin_timestamp_utc": 1577917800,
+      "availability_timestamp_utc": 1577917800,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577917200,
+          "value_mg_dl": 114.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577917500,
+          "value_mg_dl": 115.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577917800,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-045",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577917800,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0,
+            115.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577917800,
+          "generated_at_utc": 1577917800,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            117.5,
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5
+          ],
+          "quantiles": {
+            "0.05": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ],
+            "0.95": [
+              117.5,
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-046",
+      "origin_timestamp_utc": 1577919600,
+      "availability_timestamp_utc": 1577919600,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577919000,
+          "value_mg_dl": 122.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577919300,
+          "value_mg_dl": 123.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577919600,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-046",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577919600,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0,
+            123.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577919600,
+          "generated_at_utc": 1577919600,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            125.5,
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5
+          ],
+          "quantiles": {
+            "0.05": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ],
+            "0.95": [
+              125.5,
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    },
+    {
+      "record_id": "syn-047",
+      "origin_timestamp_utc": 1577921400,
+      "availability_timestamp_utc": 1577921400,
+      "cgm_history": [
+        {
+          "timestamp_utc": 1577920800,
+          "value_mg_dl": 130.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577921100,
+          "value_mg_dl": 131.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577921400,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "native_forecasts": [
+        {
+          "forecast_id": "native-047",
+          "scenario": "trio_iob",
+          "origin_timestamp_utc": 1577921400,
+          "step_minutes": 5,
+          "values_mg_dl": [
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0,
+            131.0
+          ],
+          "available": true,
+          "metadata": {
+            "source": "synthetic"
+          }
+        }
+      ],
+      "experimental_forecasts": [
+        {
+          "model_id": "synthetic_persistence",
+          "artifact_version": "v0",
+          "feature_contract_version": "aegis.native_obs.v1",
+          "origin_timestamp_utc": 1577921400,
+          "generated_at_utc": 1577921400,
+          "step_minutes": 5,
+          "point_mg_dl": [
+            133.5,
+            141.5,
+            149.5,
+            117.5,
+            125.5,
+            133.5
+          ],
+          "quantiles": {
+            "0.05": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ],
+            "0.95": [
+              133.5,
+              141.5,
+              149.5,
+              117.5,
+              125.5,
+              133.5
+            ]
+          },
+          "eligible": true,
+          "abstention_reason": null,
+          "resource_metrics": {
+            "elapsed_ms": 0
+          }
+        }
+      ]
+    }
+  ],
+  "matured_outcomes": [
+    {
+      "outcome_id": "out-000",
+      "record_id": "syn-000",
+      "linked_at_utc": 1577838600,
+      "observations": [
+        {
+          "timestamp_utc": 1577837100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577837400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577837700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577838000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577838300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577838600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-001",
+      "record_id": "syn-001",
+      "linked_at_utc": 1577840400,
+      "observations": [
+        {
+          "timestamp_utc": 1577838900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577839200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577839500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577839800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577840100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577840400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-002",
+      "record_id": "syn-002",
+      "linked_at_utc": 1577842200,
+      "observations": [
+        {
+          "timestamp_utc": 1577840700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577841000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577841300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577841600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577841900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577842200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-003",
+      "record_id": "syn-003",
+      "linked_at_utc": 1577844000,
+      "observations": [
+        {
+          "timestamp_utc": 1577842500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577842800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577843100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577843400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577843700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577844000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-004",
+      "record_id": "syn-004",
+      "linked_at_utc": 1577845800,
+      "observations": [
+        {
+          "timestamp_utc": 1577844300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577844600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577844900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577845200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577845500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577845800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-005",
+      "record_id": "syn-005",
+      "linked_at_utc": 1577847600,
+      "observations": [
+        {
+          "timestamp_utc": 1577846100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577846400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577846700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577847000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577847300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577847600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-006",
+      "record_id": "syn-006",
+      "linked_at_utc": 1577849400,
+      "observations": [
+        {
+          "timestamp_utc": 1577847900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577848200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577848500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577848800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577849100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577849400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-007",
+      "record_id": "syn-007",
+      "linked_at_utc": 1577851200,
+      "observations": [
+        {
+          "timestamp_utc": 1577849700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577850000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577850300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577850600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577850900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577851200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-008",
+      "record_id": "syn-008",
+      "linked_at_utc": 1577853000,
+      "observations": [
+        {
+          "timestamp_utc": 1577851500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577851800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577852100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577852400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577852700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577853000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-009",
+      "record_id": "syn-009",
+      "linked_at_utc": 1577854800,
+      "observations": [
+        {
+          "timestamp_utc": 1577853300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577853600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577853900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577854200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577854500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577854800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-010",
+      "record_id": "syn-010",
+      "linked_at_utc": 1577856600,
+      "observations": [
+        {
+          "timestamp_utc": 1577855100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577855400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577855700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577856000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577856300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577856600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-011",
+      "record_id": "syn-011",
+      "linked_at_utc": 1577858400,
+      "observations": [
+        {
+          "timestamp_utc": 1577856900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577857200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577857500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577857800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577858100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577858400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-012",
+      "record_id": "syn-012",
+      "linked_at_utc": 1577860200,
+      "observations": [
+        {
+          "timestamp_utc": 1577858700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577859000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577859300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577859600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577859900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577860200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-013",
+      "record_id": "syn-013",
+      "linked_at_utc": 1577862000,
+      "observations": [
+        {
+          "timestamp_utc": 1577860500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577860800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577861100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577861400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577861700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577862000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-014",
+      "record_id": "syn-014",
+      "linked_at_utc": 1577863800,
+      "observations": [
+        {
+          "timestamp_utc": 1577862300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577862600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577862900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577863200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577863500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577863800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-015",
+      "record_id": "syn-015",
+      "linked_at_utc": 1577865600,
+      "observations": [
+        {
+          "timestamp_utc": 1577864100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577864400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577864700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577865000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577865300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577865600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-016",
+      "record_id": "syn-016",
+      "linked_at_utc": 1577867400,
+      "observations": [
+        {
+          "timestamp_utc": 1577865900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577866200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577866500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577866800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577867100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577867400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-017",
+      "record_id": "syn-017",
+      "linked_at_utc": 1577869200,
+      "observations": [
+        {
+          "timestamp_utc": 1577867700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577868000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577868300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577868600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577868900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577869200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-018",
+      "record_id": "syn-018",
+      "linked_at_utc": 1577871000,
+      "observations": [
+        {
+          "timestamp_utc": 1577869500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577869800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577870100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577870400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577870700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577871000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-019",
+      "record_id": "syn-019",
+      "linked_at_utc": 1577872800,
+      "observations": [
+        {
+          "timestamp_utc": 1577871300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577871600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577871900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577872200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577872500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577872800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-020",
+      "record_id": "syn-020",
+      "linked_at_utc": 1577874600,
+      "observations": [
+        {
+          "timestamp_utc": 1577873100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577873400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577873700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577874000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577874300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577874600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-021",
+      "record_id": "syn-021",
+      "linked_at_utc": 1577876400,
+      "observations": [
+        {
+          "timestamp_utc": 1577874900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577875200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577875500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577875800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577876100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577876400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-022",
+      "record_id": "syn-022",
+      "linked_at_utc": 1577878200,
+      "observations": [
+        {
+          "timestamp_utc": 1577876700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577877000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577877300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577877600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577877900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577878200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-023",
+      "record_id": "syn-023",
+      "linked_at_utc": 1577880000,
+      "observations": [
+        {
+          "timestamp_utc": 1577878500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577878800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577879100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577879400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577879700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577880000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-024",
+      "record_id": "syn-024",
+      "linked_at_utc": 1577881800,
+      "observations": [
+        {
+          "timestamp_utc": 1577880300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577880600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577880900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577881200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577881500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577881800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-025",
+      "record_id": "syn-025",
+      "linked_at_utc": 1577883600,
+      "observations": [
+        {
+          "timestamp_utc": 1577882100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577882400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577882700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577883000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577883300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577883600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-026",
+      "record_id": "syn-026",
+      "linked_at_utc": 1577885400,
+      "observations": [
+        {
+          "timestamp_utc": 1577883900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577884200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577884500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577884800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577885100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577885400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-027",
+      "record_id": "syn-027",
+      "linked_at_utc": 1577887200,
+      "observations": [
+        {
+          "timestamp_utc": 1577885700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577886000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577886300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577886600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577886900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577887200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-028",
+      "record_id": "syn-028",
+      "linked_at_utc": 1577889000,
+      "observations": [
+        {
+          "timestamp_utc": 1577887500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577887800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577888100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577888400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577888700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577889000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-029",
+      "record_id": "syn-029",
+      "linked_at_utc": 1577890800,
+      "observations": [
+        {
+          "timestamp_utc": 1577889300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577889600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577889900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577890200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577890500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577890800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-030",
+      "record_id": "syn-030",
+      "linked_at_utc": 1577892600,
+      "observations": [
+        {
+          "timestamp_utc": 1577891100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577891400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577891700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577892000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577892300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577892600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-031",
+      "record_id": "syn-031",
+      "linked_at_utc": 1577894400,
+      "observations": [
+        {
+          "timestamp_utc": 1577892900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577893200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577893500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577893800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577894100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577894400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-032",
+      "record_id": "syn-032",
+      "linked_at_utc": 1577896200,
+      "observations": [
+        {
+          "timestamp_utc": 1577894700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577895000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577895300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577895600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577895900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577896200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-033",
+      "record_id": "syn-033",
+      "linked_at_utc": 1577898000,
+      "observations": [
+        {
+          "timestamp_utc": 1577896500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577896800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577897100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577897400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577897700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577898000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-034",
+      "record_id": "syn-034",
+      "linked_at_utc": 1577899800,
+      "observations": [
+        {
+          "timestamp_utc": 1577898300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577898600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577898900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577899200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577899500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577899800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-035",
+      "record_id": "syn-035",
+      "linked_at_utc": 1577901600,
+      "observations": [
+        {
+          "timestamp_utc": 1577900100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577900400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577900700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577901000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577901300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577901600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-036",
+      "record_id": "syn-036",
+      "linked_at_utc": 1577903400,
+      "observations": [
+        {
+          "timestamp_utc": 1577901900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577902200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577902500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577902800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577903100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577903400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-037",
+      "record_id": "syn-037",
+      "linked_at_utc": 1577905200,
+      "observations": [
+        {
+          "timestamp_utc": 1577903700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577904000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577904300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577904600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577904900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577905200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-038",
+      "record_id": "syn-038",
+      "linked_at_utc": 1577907000,
+      "observations": [
+        {
+          "timestamp_utc": 1577905500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577905800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577906100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577906400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577906700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577907000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-039",
+      "record_id": "syn-039",
+      "linked_at_utc": 1577908800,
+      "observations": [
+        {
+          "timestamp_utc": 1577907300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577907600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577907900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577908200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577908500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577908800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-040",
+      "record_id": "syn-040",
+      "linked_at_utc": 1577910600,
+      "observations": [
+        {
+          "timestamp_utc": 1577909100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577909400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577909700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577910000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577910300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577910600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-041",
+      "record_id": "syn-041",
+      "linked_at_utc": 1577912400,
+      "observations": [
+        {
+          "timestamp_utc": 1577910900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577911200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577911500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577911800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577912100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577912400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-042",
+      "record_id": "syn-042",
+      "linked_at_utc": 1577914200,
+      "observations": [
+        {
+          "timestamp_utc": 1577912700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577913000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577913300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577913600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577913900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577914200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-043",
+      "record_id": "syn-043",
+      "linked_at_utc": 1577916000,
+      "observations": [
+        {
+          "timestamp_utc": 1577914500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577914800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577915100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577915400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577915700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577916000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-044",
+      "record_id": "syn-044",
+      "linked_at_utc": 1577917800,
+      "observations": [
+        {
+          "timestamp_utc": 1577916300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577916600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577916900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577917200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577917500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577917800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-045",
+      "record_id": "syn-045",
+      "linked_at_utc": 1577919600,
+      "observations": [
+        {
+          "timestamp_utc": 1577918100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577918400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577918700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577919000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577919300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577919600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-046",
+      "record_id": "syn-046",
+      "linked_at_utc": 1577921400,
+      "observations": [
+        {
+          "timestamp_utc": 1577919900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577920200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577920500,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577920800,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577921100,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577921400,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    },
+    {
+      "outcome_id": "out-047",
+      "record_id": "syn-047",
+      "linked_at_utc": 1577923200,
+      "observations": [
+        {
+          "timestamp_utc": 1577921700,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577922000,
+          "value_mg_dl": 140.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577922300,
+          "value_mg_dl": 148.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577922600,
+          "value_mg_dl": 116.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577922900,
+          "value_mg_dl": 124.0,
+          "status": "ok"
+        },
+        {
+          "timestamp_utc": 1577923200,
+          "value_mg_dl": 132.0,
+          "status": "ok"
+        }
+      ],
+      "maturity_status": "matured",
+      "treatment_regime_provenance": "synthetic_policy"
+    }
+  ],
+  "revisions": [],
+  "shadow_prediction_meaning": "paired_alternative_forecast_under_trio_policy_not_counterfactual",
+  "integrity_sha256": "0586cb6b7fafd081d3fea61f6bd84a28b7c752ea4599856562e61bbcfd962a0e"
+}

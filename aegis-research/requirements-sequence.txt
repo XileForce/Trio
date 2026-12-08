@@ -1,0 +1,4 @@
+# PyTorch sequence-model research.
+# Torch in the working .venv comes from the cu128 index in pyproject.toml.
+-r requirements-core.txt
+torch>=2.6

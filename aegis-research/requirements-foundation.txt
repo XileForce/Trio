@@ -1,0 +1,5 @@
+# Foundation-model research. Pins match the Phase 1.5 Chronos-3 Mini stack.
+-r requirements-sequence.txt
+chronos-forecasting==3.0.0
+huggingface-hub==2.6.0
+safetensors==0.8.0

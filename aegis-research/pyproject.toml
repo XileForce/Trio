@@ -20,6 +20,41 @@ dependencies = [
     "safetensors==0.8.0",
 ]
 
+[project.optional-dependencies]
+# Selective installs for new environments. The checked-in .venv stays the
+# full research environment; do not rebuild it from a single extra.
+core = [
+    "numpy>=2.0",
+    "polars>=1.0",
+    "pandas>=2.2",
+    "pyarrow>=18.0",
+    "scikit-learn>=1.5",
+    "lightgbm>=4.5",
+    "xgboost>=2.1",
+    "lxml>=5.3",
+    "pyyaml>=6.0",
+    "psutil>=6.0",
+]
+sequence = [
+    "torch>=2.6",
+]
+foundation = [
+    "torch>=2.6",
+    "chronos-forecasting==3.0.0",
+    "huggingface-hub==2.6.0",
+    "safetensors==0.8.0",
+]
+finetune = [
+    "peft>=0.14",
+    "optuna>=4.0",
+    "accelerate>=1.0",
+]
+mobile = [
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+    "coremltools>=8.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",
@@ -39,6 +74,13 @@ torch = { index = "pytorch-cu128" }
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+markers = [
+    "mobile_export: optional ONNX and Core ML conversion packages",
+    "foundation_model: Chronos and torch foundation-model research",
+    "sequence_model: torch sequence-model research",
+    "finetune: optional PEFT and HPO packages",
+    "native_swift: macOS Swift research tests, not collected on Windows",
+]
 
 [tool.ruff]
 line-length = 80

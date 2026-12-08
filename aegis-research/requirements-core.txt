@@ -1,0 +1,13 @@
+# Core statistical and tabular ML.
+# The working .venv already contains these plus the research extras.
+# Installing only this file is for a new environment, not a rebuild of .venv.
+numpy>=2.0
+polars>=1.0
+pandas>=2.2
+pyarrow>=18.0
+scikit-learn>=1.5
+lightgbm>=4.5
+xgboost>=2.1
+lxml>=5.3
+pyyaml>=6.0
+psutil>=6.0
