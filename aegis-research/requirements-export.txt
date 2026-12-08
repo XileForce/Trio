@@ -1,0 +1,26 @@
+# Isolated optional environment for mobile export and conversion.
+# Do not install this into the core research environment.
+#
+# coremltools 9 disables its scikit-learn converter above scikit-learn
+# 1.5.1 and documents torch 2.7.0 as its tested ceiling. The research
+# lock uses a newer torch. Keep these packages in their own virtualenv:
+#
+#   python -m venv .venv-export
+#   .venv-export/bin/pip install -r requirements-export.txt
+#
+# Core research packages (numpy, scikit-learn, lightgbm, torch) stay in
+# pyproject.toml. This file is only the conversion stack. The lightweight
+# JSON exporter does not need any package listed here.
+#
+# The resolved probe environment, including torch, numpy, scipy,
+# lightgbm, and scikit-learn, is recorded in
+# requirements-export.lock.json. That lock is a report of one export
+# virtualenv. It is not the research lock and it is not installed by
+# this requirements file.
+
+coremltools==9.0
+onnx==1.23.2
+onnxruntime==1.32.0
+onnxmltools==1.16.0
+skl2onnx==1.20.0
+protobuf==7.36.2

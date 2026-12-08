@@ -10,11 +10,17 @@ import argparse
 import json
 from pathlib import Path
 
+from ml_research.mobile_export.chronos_conversion import (
+    run_chronos_conversion_probe,
+)
 from ml_research.mobile_export.chronos_pathways import (
     run_chronos_export_feasibility,
 )
 from ml_research.mobile_export.lightgbm_mobile import (
     run_lightgbm_export_feasibility,
+)
+from ml_research.mobile_export.sequence_feasibility import (
+    run_sequence_export_feasibility,
 )
 
 
@@ -42,10 +48,14 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     report = {
         "lightgbm": run_lightgbm_export_feasibility(args.out_dir / "lightgbm"),
+        "sequence": run_sequence_export_feasibility(args.out_dir / "sequence"),
         "chronos3_mini": run_chronos_export_feasibility(
             args.model_dir,
             args.out_dir / "chronos",
             include_palettization=not args.skip_palettization,
+        ),
+        "chronos3_mini_conversion_probe": run_chronos_conversion_probe(
+            args.out_dir / "chronos_probe"
         ),
     }
     destination = args.out_dir / "feasibility.json"
