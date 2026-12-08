@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from ml_research.foundation.context import CONTEXT_PREPROCESSING_VERSION
 from ml_research.foundation.ensembles import (
     combine_points,
     fit_convex_weights,
@@ -182,14 +183,31 @@ def event_pass_plan(finalists: dict[str, Any]) -> list[dict[str, Any]]:
     return jobs
 
 
+def matched_interval_jobs() -> list[dict[str, Any]]:
+    """1.5E at the same 7-day float16 point as the holdout, both modes."""
+    point = holdout_operating_point()
+    return [
+        {
+            "mode": mode,
+            "context_len": int(point["context_len"]),
+            "dtype_name": str(point["dtype_name"]),
+            "batch_size": int(point["batch_size"]),
+            "cross_learning": False,
+            "context_role": "matched_holdout_finalist",
+        }
+        for mode in ("cgm_only", "wearables")
+    ]
+
+
 def event_quantile_stem(
     mode: str, context_len: int, n: int, dtype_name: str
 ) -> str:
-    """Artifact name. Float32 keeps the original stem so finished files hit."""
-    base = f"{mode}_{context_len}_{n}"
+    """Artifact name, including the builder version so a stale file misses."""
     if dtype_name == "float32":
-        return base
-    return f"{mode}_{context_len}_{dtype_name}_{n}"
+        base = f"{mode}_{context_len}_{n}"
+    else:
+        base = f"{mode}_{context_len}_{dtype_name}_{n}"
+    return f"{base}_{CONTEXT_PREPROCESSING_VERSION}"
 
 
 def probabilistic_scores(

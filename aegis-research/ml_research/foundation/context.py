@@ -79,7 +79,11 @@ CONTEXT_EXPERIMENT_MODES: tuple[str, ...] = (
     "wearables",
 )
 
-CONTEXT_PREPROCESSING_VERSION = "phase15c_v1"
+# Bumped when window construction changes. Chunk files and the Chronos
+# cache key both include it, so a sliding-window bug cannot be reloaded.
+CONTEXT_PREPROCESSING_VERSION = "phase15_exact_v2"
+# Right-edge rebuilds stay exact and cheap. Anything older is a full rebuild.
+_MAX_INCREMENT_BINS = 8
 _HR_TYPE = "HKQuantityTypeIdentifierHeartRate"
 _KCAL_TYPE = "HKQuantityTypeIdentifierActiveEnergyBurned"
 _STEPS_TYPE = "HKQuantityTypeIdentifierStepCount"
@@ -772,7 +776,7 @@ def build_chronos_batch(
     config: Phase1Config | None = None,
     iana_zone: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Build causal Chronos windows, reusing indexes across the schedule."""
+    """Build causal windows that match one-cutoff builds exactly."""
     builder = ReusableCausalSequenceBuilder(
         tables,
         context_len=context_len,
@@ -786,8 +790,143 @@ def build_chronos_batch(
     return builder.build_many(cutoffs_utc, rows)
 
 
+class _PointIndex:
+    """Event/availability arrays sorted by availability for one stream."""
+
+    def __init__(
+        self,
+        events: list[int],
+        avails: list[int],
+        *,
+        dedup: bool,
+        affects_calendar: bool = False,
+    ) -> None:
+        n = min(len(events), len(avails))
+        self.events = np.asarray(events[:n], dtype=np.int64)
+        self.avails = np.asarray(avails[:n], dtype=np.int64)
+        self.dedup = dedup
+        self.affects_calendar = affects_calendar
+        order = np.argsort(self.avails, kind="mergesort")
+        self._order = order
+        self._by_avail = self.avails[order]
+
+    def new_positions(self, prev_t: int, cutoff_t: int) -> np.ndarray:
+        lo = int(np.searchsorted(self._by_avail, prev_t, side="right"))
+        hi = int(np.searchsorted(self._by_avail, cutoff_t, side="right"))
+        if hi <= lo:
+            return self._order[:0]
+        return self._order[lo:hi]
+
+
+class _IntervalIndex:
+    """Start/end/availability arrays for one prorated stream."""
+
+    def __init__(
+        self,
+        starts: list[int],
+        ends: list[int],
+        avails: list[int],
+        *,
+        tracks_state: bool,
+    ) -> None:
+        n = min(len(starts), len(ends), len(avails))
+        self.starts = np.asarray(starts[:n], dtype=np.int64)
+        self.ends = np.asarray(ends[:n], dtype=np.int64)
+        self.avails = np.asarray(avails[:n], dtype=np.int64)
+        self.tracks_state = tracks_state
+        avail_order = np.argsort(self.avails, kind="mergesort")
+        end_order = np.argsort(self.ends, kind="mergesort")
+        self._avail_order = avail_order
+        self._by_avail = self.avails[avail_order]
+        self._end_order = end_order
+        self._by_end = self.ends[end_order]
+
+    def new_positions(self, prev_t: int, cutoff_t: int) -> np.ndarray:
+        lo = int(np.searchsorted(self._by_avail, prev_t, side="right"))
+        hi = int(np.searchsorted(self._by_avail, cutoff_t, side="right"))
+        became_available = self._avail_order[lo:hi]
+        # Already available, but require_complete flips when the end arrives.
+        elo = int(np.searchsorted(self._by_end, prev_t, side="right"))
+        ehi = int(np.searchsorted(self._by_end, cutoff_t, side="right"))
+        ended = self._end_order[elo:ehi]
+        if ended.size:
+            keep = self.avails[ended] <= prev_t
+            ended = ended[keep]
+        if ended.size == 0:
+            return became_available
+        if became_available.size == 0:
+            return ended
+        return np.unique(np.concatenate([became_available, ended]))
+
+
+class _CausalTouchIndex:
+    """Which bins a record that became visible on this step can change."""
+
+    def __init__(self, builder: ReusableCausalSequenceBuilder) -> None:
+        events, avails, dedup = _cgm_detection_rows(builder.tables)
+        self.points: list[_PointIndex] = [
+            _PointIndex(
+                events, avails, dedup=dedup, affects_calendar=True
+            )
+        ]
+        self.intervals: list[_IntervalIndex] = []
+        wear = builder._wear
+        if wear is not None:
+            hr = wear["hr"]
+            self.points.append(
+                _PointIndex(hr[0], hr[2], dedup=False)
+            )
+            for key in ("st", "ae", "sl"):
+                start, end, avail, _val, _look = wear[key]
+                self.intervals.append(
+                    _IntervalIndex(start, end, avail, tracks_state=False)
+                )
+        work = builder._work
+        if work is not None:
+            self.intervals.append(
+                _IntervalIndex(work[0], work[1], work[2], tracks_state=True)
+            )
+
+
+_CAUSAL_CACHE: dict[tuple[int, str], _CausalTouchIndex] = {}
+
+
+def _cgm_detection_rows(
+    tables: dict[str, dict[str, list[Any]]],
+) -> tuple[list[int], list[int], bool]:
+    """Same CGM rows ``_cgm_visible_series`` would consider, plus dedup."""
+    raw = tables.get("cgm_raw")
+    pit_ready = bool(
+        raw
+        and raw.get("event_utc")
+        and raw.get("source_priority")
+        and raw.get("source_name")
+        and raw.get("local_hour")
+        and raw.get("day_of_week")
+        and raw.get("is_tz_shift")
+        and raw.get("glucose_mgdl")
+    )
+    if raw and pit_ready:
+        return (
+            list(raw.get("event_utc", [])),
+            list(raw.get("available_utc", [])),
+            True,
+        )
+    tbl = tables.get("cgm_raw") or tables["cgm"]
+    events = list(tbl.get("event_utc", []))
+    avails = list(tbl.get("available_utc", events))
+    return events, avails, False
+
+
 class ReusableCausalSequenceBuilder:
-    """Preindex once and slide a window when the next cutoff is +5 minutes."""
+    """Preindex once and reuse bins a later cutoff cannot change.
+
+    A consecutive cutoff is 300 seconds later. Bins are copied only when
+    every newly visible record touches the right edge and nothing earlier.
+    A long sleep, workout, or backfilled point rebuilds that cutoff with
+    the same function as a one-off build. The stitched arrays match,
+    including NaNs.
+    """
 
     def __init__(
         self,
@@ -848,22 +987,163 @@ class ReusableCausalSequenceBuilder:
             offset_index=self._offsets,
         )
 
-    def _slide(
-        self, prev: dict[str, Any], cutoff_t: int, row: np.ndarray | None
-    ) -> dict[str, Any]:
-        tail = self._fresh(cutoff_t, row, context_len=1)
-        target = np.concatenate([prev["target"][1:], tail["target"]])
-        window: dict[str, Any] = {"target": target}
-        if "past_covariates" in prev:
-            past = {}
-            for key, values in prev["past_covariates"].items():
-                past[key] = np.concatenate(
-                    [values[1:], tail["past_covariates"][key]]
+    def _touch_index(self) -> _CausalTouchIndex:
+        key = (id(self.tables), self.covariate_mode)
+        found = _CAUSAL_CACHE.get(key)
+        if found is None:
+            found = _CausalTouchIndex(self)
+            _CAUSAL_CACHE[key] = found
+        return found
+
+    def _bin_of(self, event_t: int, cutoff_t: int) -> int:
+        left = cutoff_t - self.context_len * 300
+        if event_t <= left or event_t > cutoff_t:
+            return -1
+        return int((event_t - left - 1) // 300)
+
+    def _point_effect_bin(
+        self, event_t: int, cutoff_t: int, stream: _PointIndex
+    ) -> int | None:
+        """Earliest bin whose value or calendar entry this point can change."""
+        left = cutoff_t - self.context_len * 300
+        if event_t > cutoff_t:
+            return None
+        if event_t <= left:
+            reaches_grid = stream.dedup and event_t + 150 > left
+            if stream.affects_calendar or reaches_grid:
+                return 0
+            return None
+        reach = event_t - 150 if stream.dedup else event_t
+        if reach <= left:
+            return 0
+        return self._bin_of(reach, cutoff_t)
+
+    def _interval_effect_bin(
+        self,
+        start: int,
+        end: int,
+        cutoff_t: int,
+        tracks_state: bool,
+    ) -> int | None:
+        """Earliest bin a newly visible interval can change."""
+        left = cutoff_t - self.context_len * 300
+        start_i = int(start)
+        end_i = int(end)
+        adjusted = end_i if end_i >= start_i else start_i
+        earliest: int | None = None
+        visible_end = adjusted if adjusted <= cutoff_t else cutoff_t
+        if visible_end > start_i and visible_end > left:
+            if start_i <= left:
+                earliest = 0
+            else:
+                # Prorate overlap starts after the bin edge. Elapsed minutes
+                # are written on the grid timestamp equal to the start.
+                prorate_bin = self._bin_of(start_i + 1, cutoff_t)
+                if tracks_state:
+                    elapsed_bin = self._bin_of(start_i, cutoff_t)
+                    choices = [
+                        bin_at
+                        for bin_at in (prorate_bin, elapsed_bin)
+                        if bin_at >= 0
+                    ]
+                    earliest = min(choices) if choices else None
+                else:
+                    earliest = prorate_bin if prorate_bin >= 0 else None
+        if tracks_state and end_i <= cutoff_t:
+            since_bin = 0 if end_i <= left else self._bin_of(end_i, cutoff_t)
+            if since_bin >= 0:
+                earliest = (
+                    since_bin
+                    if earliest is None
+                    else min(earliest, since_bin)
                 )
+        if earliest is None or earliest < 0:
+            return None
+        return earliest
+
+    def _earliest_changed_bin(self, prev_t: int, cutoff_t: int) -> int:
+        index = self._touch_index()
+        earliest = self.context_len - 1
+        for stream in index.points:
+            for pos in stream.new_positions(prev_t, cutoff_t):
+                slot = int(pos)
+                if int(stream.avails[slot]) < 0:
+                    continue
+                touched = self._point_effect_bin(
+                    int(stream.events[slot]), cutoff_t, stream
+                )
+                if touched is None:
+                    continue
+                earliest = min(earliest, touched)
+                if earliest == 0:
+                    return 0
+        for stream in index.intervals:
+            for pos in stream.new_positions(prev_t, cutoff_t):
+                slot = int(pos)
+                touched = self._interval_effect_bin(
+                    int(stream.starts[slot]),
+                    int(stream.ends[slot]),
+                    cutoff_t,
+                    stream.tracks_state,
+                )
+                if touched is None:
+                    continue
+                earliest = min(earliest, touched)
+                if earliest == 0:
+                    return 0
+        return earliest
+
+    def _stitch(
+        self,
+        prev: dict[str, Any],
+        tail: dict[str, Any],
+        n_suf: int,
+    ) -> dict[str, Any]:
+        keep = self.context_len - n_suf
+        target = np.concatenate(
+            [prev["target"][1 : keep + 1], tail["target"]]
+        )
+        if target.shape != (self.context_len,):
+            raise RuntimeError("Stitched Chronos target length drifted")
+        window: dict[str, Any] = {
+            "target": np.ascontiguousarray(target, dtype=np.float32)
+        }
+        prev_past = prev.get("past_covariates")
+        if prev_past:
+            tail_past = tail.get("past_covariates") or {}
+            past: dict[str, np.ndarray] = {}
+            for key, values in prev_past.items():
+                piece = np.concatenate(
+                    [values[1 : keep + 1], tail_past[key]]
+                )
+                if piece.shape != values.shape:
+                    raise RuntimeError(
+                        f"Stitched covariate {key} length drifted"
+                    )
+                past[key] = np.ascontiguousarray(piece, dtype=np.float32)
             window["past_covariates"] = past
-        if "future_covariates" in tail:
-            window["future_covariates"] = tail["future_covariates"]
+        future = tail.get("future_covariates")
+        if future:
+            window["future_covariates"] = {
+                key: np.ascontiguousarray(value, dtype=np.float32)
+                for key, value in future.items()
+            }
         return window
+
+    def _increment(
+        self,
+        prev: dict[str, Any],
+        prev_t: int,
+        cutoff_t: int,
+        row: np.ndarray | None,
+    ) -> dict[str, Any] | None:
+        """Reuse an unchanged prefix, or give up and let the caller rebuild."""
+        earliest = self._earliest_changed_bin(prev_t, cutoff_t)
+        n_suf = self.context_len - earliest
+        if n_suf < 1 or n_suf > _MAX_INCREMENT_BINS:
+            return None
+        tail = self._fresh(cutoff_t, row, n_suf)
+        return self._stitch(prev, tail, n_suf)
 
     def build_many(
         self,
@@ -876,6 +1156,7 @@ class ReusableCausalSequenceBuilder:
         for i, raw_t in enumerate(cutoffs_utc):
             cutoff_t = int(raw_t)
             row = x_tabular[i] if x_tabular is not None else None
+            window: dict[str, Any] | None = None
             if (
                 prev is not None
                 and prev_t is not None
@@ -883,8 +1164,8 @@ class ReusableCausalSequenceBuilder:
                 and self.context_len > 1
                 and self.covariate_mode != "insulin_context"
             ):
-                window = self._slide(prev, cutoff_t, row)
-            else:
+                window = self._increment(prev, prev_t, cutoff_t, row)
+            if window is None:
                 window = self._fresh(cutoff_t, row, self.context_len)
             out.append(window)
             prev = window

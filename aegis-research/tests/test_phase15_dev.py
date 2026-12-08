@@ -14,6 +14,7 @@ from ml_research.foundation.phase15_dev import (
     fit_regime_ensemble,
     holdout_operating_point,
     interval_outcomes,
+    matched_interval_jobs,
     missingness_sensitivity,
     path_minimum,
     probabilistic_scores,
@@ -153,11 +154,22 @@ def test_wearables_event_pass_uses_the_resource_finalist() -> None:
     assert jobs["wearables"]["cross_learning"] is False
     assert event_pass_plan(finalists)[0]["mode"] == "cgm_only"
     assert event_quantile_stem("cgm_only", 8640, 43649, "float32") == (
-        "cgm_only_8640_43649"
+        "cgm_only_8640_43649_phase15_exact_v2"
     )
     assert event_quantile_stem("wearables", 2016, 43649, "float16") == (
-        "wearables_2016_float16_43649"
+        "wearables_2016_float16_43649_phase15_exact_v2"
     )
+
+
+def test_matched_interval_jobs_use_the_holdout_finalist() -> None:
+    jobs = matched_interval_jobs()
+    assert [job["mode"] for job in jobs] == ["cgm_only", "wearables"]
+    for job in jobs:
+        assert job["context_len"] == 2016
+        assert job["dtype_name"] == "float16"
+        assert job["batch_size"] == 64
+        assert job["cross_learning"] is False
+        assert job["context_role"] == "matched_holdout_finalist"
 
 
 def test_residual_correlation_is_one_on_the_diagonal() -> None:

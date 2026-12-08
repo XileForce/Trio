@@ -40,6 +40,7 @@ from ml_research.foundation.chronos_limits import (
 )
 from ml_research.foundation.context import (
     CONTEXT_EXPERIMENT_MODES,
+    CONTEXT_PREPROCESSING_VERSION,
     build_chronos_batch,
 )
 from ml_research.foundation.ensembles import (
@@ -58,6 +59,7 @@ from ml_research.foundation.phase15_dev import (
     event_report,
     fit_regime_ensemble,
     interval_outcomes,
+    matched_interval_jobs,
     missingness_sensitivity,
     path_minimum,
     probabilistic_scores,
@@ -555,6 +557,7 @@ def _predict_event_quantiles(
     dtype_name: str = "float32",
     batch_size: int | None = None,
     context_role: str = "performance_finalist",
+    endpoint_override: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[int, np.ndarray], dict[str, Any]]:
     stem = quant_cache / event_quantile_stem(
         mode, context_len, len(cutoffs), dtype_name
@@ -578,6 +581,12 @@ def _predict_event_quantiles(
         timing.setdefault("cross_learning", False)
         timing.setdefault("context_role", context_role)
         return endpoint, mins, timing
+    if endpoint_override is not None and len(endpoint_override) != len(
+        cutoffs
+    ):
+        raise RuntimeError(
+            "Reused endpoint forecasts do not match the calibration rows"
+        )
 
     parts_end: list[np.ndarray] = []
     parts_min: dict[int, list[np.ndarray]] = {30: [], 60: [], 120: []}
@@ -627,17 +636,23 @@ def _predict_event_quantiles(
             audit = audit_model_window(windows[0], mode)
             if not audit["passed"]:
                 raise RuntimeError(f"Interval-min audit failed for {mode}")
-        end_q, meta = _forward(
-            forecaster,
-            windows,
-            prediction_length=24,
-            context_length=context_len,
-            aggregation=None,
-            cache_dir=cache_dir,
-            profile=profile,
-            batch_size=batch_size,
-        )
-        _accumulate_timing(timing, meta, len(windows))
+        if endpoint_override is None:
+            end_q, meta = _forward(
+                forecaster,
+                windows,
+                prediction_length=24,
+                context_length=context_len,
+                aggregation=None,
+                cache_dir=cache_dir,
+                profile=profile,
+                batch_size=batch_size,
+            )
+            _accumulate_timing(timing, meta, len(windows))
+        else:
+            end_q = np.asarray(
+                endpoint_override[start : start + len(chunk)]
+            )
+            timing["endpoint_source"] = "holdout_calibration_slice"
         if timing["single_window_latency_sec"] is not None:
             profile = False
         mins_here: dict[int, np.ndarray] = {}
@@ -1609,6 +1624,161 @@ def _markdown_d(summary: dict[str, Any], payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def run_phase15e_matched(
+    processed_dir: str | Path,
+    models_dir: str | Path,
+    report_dir: str | Path,
+    config: Phase1Config,
+    iana_zone: str = "America/Los_Angeles",
+) -> dict[str, Any]:
+    """Rescore 1.5E at the holdout finalist without rerunning 1.5B-D.
+
+    Endpoint quantiles are the calibration slice of the clean holdout
+    run when that file is present. Aggregation-minimum heads are fit
+    on the same windows.
+    """
+    report = assert_private_output_path(report_dir)
+    report.mkdir(parents=True, exist_ok=True)
+    cache_dir = assert_private_output_path(Path(processed_dir).parent / "cache")
+    quant_cache = cache_dir / "phase15_dev"
+    holdout_cache = cache_dir / "phase15_holdout"
+    quant_cache.mkdir(parents=True, exist_ok=True)
+    raw_tables = load_processed_tables(processed_dir)
+    tables = apply_availability_scenario(raw_tables, SCENARIO_C1_NEAR_RT)
+    cgm_ev = np.asarray(tables["cgm"]["event_utc"], dtype=np.int64)
+    schedule = build_prespecified_prediction_schedule(
+        int(cgm_ev[0]), int(cgm_ev[-1])
+    )
+    splits = make_chronological_splits(
+        schedule,
+        purge_gap_hours=config.splits.purge_gap_hours,
+        train_frac=config.splits.train_frac,
+        cal_frac=config.splits.cal_frac,
+    )
+    selection_mask, interval_mask = split_selection_and_calibration(
+        schedule, splits.cal_mask
+    )
+    _context_mask, weight_mask = split_selection_and_calibration(
+        schedule, selection_mask
+    )
+    event_idx = np.flatnonzero(interval_mask)
+    n_weight = int(np.sum(weight_mask))
+    n_interval = int(len(event_idx))
+    n_holdout = int(np.sum(splits.holdout_mask))
+    outcomes = _schedule_outcomes(tables, schedule)
+    prior_path = report / "phase15_dev_summary.json"
+    prior = (
+        json.loads(prior_path.read_text(encoding="utf-8"))
+        if prior_path.exists()
+        else {}
+    )
+    jobs = matched_interval_jobs()
+    chronos_dir = Path(models_dir) / "chronos-3-mini"
+    forecaster = Chronos3MiniForecaster(
+        model_dir=chronos_dir,
+        device="cuda",
+        dtype_name="float16",
+    )
+    forecaster._load()
+    reused_all = True
+    rows: list[dict[str, Any]] = []
+    try:
+        for job in jobs:
+            mode = str(job["mode"])
+            length = int(job["context_len"])
+            dtype_name = str(job["dtype_name"])
+            override = _holdout_calibration_endpoints(
+                holdout_cache,
+                mode,
+                length,
+                dtype_name,
+                n_weight,
+                n_interval,
+                n_holdout,
+            )
+            reused_all = reused_all and override is not None
+            print(
+                f"1.5E matched {mode} context {length} {dtype_name} "
+                f"endpoints={'reused' if override is not None else 'forward'}",
+                flush=True,
+            )
+            endpoint_q, min_q, timing = _predict_event_quantiles(
+                forecaster,
+                tables,
+                schedule[event_idx],
+                length,
+                mode,
+                iana_zone,
+                cache_dir / "chronos3",
+                quant_cache,
+                dtype_name=dtype_name,
+                batch_size=job["batch_size"],
+                context_role=str(job["context_role"]),
+                endpoint_override=override,
+            )
+            rows.append(
+                _event_metrics(
+                    endpoint_q,
+                    min_q,
+                    outcomes,
+                    event_idx,
+                    schedule,
+                    timing,
+                    mode,
+                    length,
+                )
+            )
+    finally:
+        _release_forecaster(forecaster)
+    summary = {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "git_commit": current_git_commit(),
+        "scenario": SCENARIO_C1_NEAR_RT.scenario_id,
+        "iana_zone": iana_zone,
+        "n_schedule": int(len(schedule)),
+        "n_holdout_reserved": n_holdout,
+        "n_context_screen": prior.get("n_context_screen"),
+        "n_weight_screen": prior.get("n_weight_screen"),
+        "n_interval_screen": prior.get("n_interval_screen"),
+        "n_event_interval": n_interval,
+        "operating_point": "7d_2016_float16_batch64_both_modes",
+        "endpoints_reused_from_holdout": reused_all,
+        "complementary": prior.get("complementary"),
+        "wearables_event_batch": select_event_batch(),
+        "interval_minimum": rows,
+    }
+    _write_json(report / "phase15e_matched_summary.json", summary)
+    (report / "05_PHASE15E_INTERVAL_MIN_PRIVATE.md").write_text(
+        _markdown_e(summary, rows), encoding="utf-8"
+    )
+    print(f"Matched 1.5E report -> {report}", flush=True)
+    return summary
+
+
+def _holdout_calibration_endpoints(
+    holdout_cache: Path,
+    mode: str,
+    context_len: int,
+    dtype_name: str,
+    n_weight: int,
+    n_interval: int,
+    n_holdout: int,
+) -> np.ndarray | None:
+    """Calibration rows of the joined finalist endpoint file, if present."""
+    n_joined = n_weight + n_interval + n_holdout
+    path = holdout_cache / (
+        f"{mode}_{context_len}_{dtype_name}_{n_joined}_endpoint_"
+        f"{CONTEXT_PREPROCESSING_VERSION}_all.npz"
+    )
+    if not path.exists():
+        return None
+    quant = np.load(path)["q"]
+    sliced = quant[n_weight : n_weight + n_interval]
+    if len(sliced) != n_interval:
+        raise RuntimeError("Holdout calibration slice length drifted")
+    return sliced
+
+
 def _markdown_e(summary: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     lines = [
         _header(summary, "Phase 1.5E interval minimum and low glucose"),
@@ -1616,11 +1786,7 @@ def _markdown_e(summary: dict[str, Any], rows: list[dict[str, Any]]) -> str:
         "minimum of stepwise medians, and persistence are different estimands.",
         "Episode metrics use the canonical matcher. The alarm threshold stays",
         "at 0.20. Counts below the canonical minimum are not a tuning target.",
-        "",
-        "CGM-only is the finished 30-day float32 performance pass.",
-        "Wearables is the 7-day resource finalist in native float16.",
-        "The interrupted 30-day wearables chunks are a partial sample and",
-        "are not this result.",
+        "Each row below names its own context length, dtype, and batch.",
         "",
     ]
     partial = summary.get("partial_performance_sample")

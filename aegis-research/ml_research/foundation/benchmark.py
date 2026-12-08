@@ -49,6 +49,7 @@ from ml_research.foundation.chronos_limits import (
 )
 from ml_research.foundation.context import (
     CONTEXT_EXPERIMENT_MODES,
+    CONTEXT_PREPROCESSING_VERSION,
     build_chronos_batch,
     groups_passed_for_mode,
 )
@@ -182,7 +183,7 @@ def _predict_quantiles_chunked(
     aggregation: str | None = None,
     chunk_size: int = 128,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Checkpointed Chronos forward. Float32 stems stay unchanged elsewhere."""
+    """Checkpointed Chronos forward. The stem includes the builder version."""
     from ml_research.foundation.phase15_dev import trim_future_covariates
 
     quant_cache.mkdir(parents=True, exist_ok=True)
@@ -193,6 +194,7 @@ def _predict_quantiles_chunked(
     )
     stem = quant_cache / (
         f"{mode}_{context_len}_{dtype_name}_{len(cutoffs)}_{tag}"
+        f"_{CONTEXT_PREPROCESSING_VERSION}"
     )
     done_path = stem.with_name(stem.name + "_all.npz")
     timing_path = stem.with_name(stem.name + "_timing.json")
