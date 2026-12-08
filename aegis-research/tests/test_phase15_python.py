@@ -227,6 +227,83 @@ def test_timezone_dst_and_uncertain_future_travel() -> None:
     assert pst.hour != pdt.hour
 
 
+def test_delayed_availability_uses_the_same_calendar_as_a_full_scan() -> None:
+    """A constant CGM delay must not change the visible offset prefix."""
+    zone = ZoneInfo("America/Los_Angeles")
+    summer = datetime(2026, 6, 2, 18, 0, tzinfo=zone)
+    base = int(summer.timestamp()) - 40 * 300
+    times = [base + k * 300 for k in range(48)]
+    offsets = []
+    for ts in times:
+        delta = datetime.fromtimestamp(ts, tz=zone).utcoffset()
+        assert delta is not None
+        offsets.append(int(delta.total_seconds() // 60))
+    delay = 60
+    tables = {
+        "cgm": {
+            "event_utc": times,
+            "available_utc": [t + delay for t in times],
+            "glucose_mgdl": [100.0 + (k % 5) for k in range(len(times))],
+            "utc_offset_min": offsets,
+        },
+        "wearables": {},
+        "workouts": {},
+    }
+    cutoff = times[-2]
+    direct = build_chronos_input_window(
+        tables,
+        cutoff,
+        context_len=12,
+        prediction_steps=4,
+        covariate_mode="circadian",
+        iana_zone="America/Los_Angeles",
+    )
+    batched = build_chronos_batch(
+        tables,
+        np.array([cutoff], dtype=np.int64),
+        context_len=12,
+        prediction_steps=4,
+        covariate_mode="circadian",
+        iana_zone="America/Los_Angeles",
+    )[0]
+    for key in ("tod_sin", "tod_cos", "dow_sin", "dow_cos"):
+        np.testing.assert_allclose(
+            direct["past_covariates"][key],
+            batched["past_covariates"][key],
+            equal_nan=True,
+        )
+        np.testing.assert_allclose(
+            direct["future_covariates"][key],
+            batched["future_covariates"][key],
+            equal_nan=True,
+        )
+    assert np.isfinite(batched["future_covariates"]["tod_sin"]).all()
+
+    bad = dict(tables)
+    bad["cgm"] = dict(tables["cgm"])
+    bad_offsets = list(offsets)
+    bad_offsets[20] = -300
+    bad["cgm"]["utc_offset_min"] = bad_offsets
+    direct_bad = build_chronos_input_window(
+        bad,
+        times[-1],
+        context_len=12,
+        prediction_steps=4,
+        covariate_mode="circadian",
+        iana_zone="America/Los_Angeles",
+    )
+    batched_bad = build_chronos_batch(
+        bad,
+        np.array([times[-1]], dtype=np.int64),
+        context_len=12,
+        prediction_steps=4,
+        covariate_mode="circadian",
+        iana_zone="America/Los_Angeles",
+    )[0]
+    assert np.isnan(direct_bad["future_covariates"]["tod_sin"]).all()
+    assert np.isnan(batched_bad["future_covariates"]["tod_sin"]).all()
+
+
 def test_prediction_schedule_is_stable_and_accounts_for_every_cutoff() -> None:
     start = 1_700_000_100
     end = start + 3600

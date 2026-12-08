@@ -1211,6 +1211,20 @@ def main() -> None:
         ),
     )
 
+    p_15 = sub.add_parser(
+        "phase15-dev",
+        help="Phase 1.5B-E development screen. Does not score holdout.",
+    )
+    p_15.add_argument("--processed-dir", type=Path, required=True)
+    p_15.add_argument("--models-dir", type=Path, required=True)
+    p_15.add_argument(
+        "--report-dir",
+        type=Path,
+        default=Path("data_local/reports/phase15_dev"),
+    )
+    p_15.add_argument("--screening-windows", type=int, default=400)
+    p_15.add_argument("--iana-zone", type=str, default="America/Los_Angeles")
+
     p_fut = sub.add_parser(
         "evaluate-future", help="Evaluate frozen models on post-cutoff export"
     )
@@ -1378,6 +1392,22 @@ def main() -> None:
         print(
             f"Phase 1.4 complete -> {args.report_md} "
             f"(Gate1A={res14['gate_1a']}, Rec={res14['recommendation']})"
+        )
+    elif args.cmd == "phase15-dev":
+        from ml_research.foundation.phase15_run import run_phase15_development
+
+        summary = run_phase15_development(
+            args.processed_dir,
+            args.models_dir,
+            args.report_dir,
+            cfg,
+            screening_windows=args.screening_windows,
+            iana_zone=args.iana_zone,
+        )
+        finalists = summary.get("finalists", {}).get("modes", {})
+        print(
+            f"Phase 1.5B-E development screen -> {args.report_dir} "
+            f"(finalists={finalists})"
         )
     elif args.cmd == "evaluate-future":
         from ml_research.prospective import evaluate_frozen_future_export

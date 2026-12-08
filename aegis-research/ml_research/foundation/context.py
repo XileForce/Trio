@@ -156,19 +156,30 @@ def _prorate_interval_totals(
     grid_t: np.ndarray,
     cutoff_t: int,
     require_complete: bool,
+    max_lookback_sec: int | None = None,
 ) -> np.ndarray:
     """Put each interval's total into bins in proportion to overlap.
 
     Overlap with a bin is counted once. The sum of bin contributions is
     at most the original total. Incomplete intervals are omitted when
     ``require_complete`` is set. Uncovered bins stay NaN.
+
+    ``starts`` must be sorted. ``max_lookback_sec`` is the longest
+    interval duration, so the scan stays inside the grid instead of
+    the whole history. The assigned shares are unchanged.
     """
     out = np.full(len(grid_t), np.nan, dtype=np.float32)
     if not starts or len(grid_t) == 0:
         return out
     acc = np.zeros(len(grid_t), dtype=np.float64)
     seen = np.zeros(len(grid_t), dtype=bool)
-    for start, end, avail, val in zip(starts, ends, avails, vals):
+    left_edge = int(grid_t[0]) - 300
+    lookback = 0 if max_lookback_sec is None else int(max_lookback_sec)
+    lo = bisect.bisect_left(starts, left_edge - lookback)
+    hi = bisect.bisect_right(starts, min(cutoff_t, int(grid_t[-1])))
+    for start, end, avail, val in zip(
+        starts[lo:hi], ends[lo:hi], avails[lo:hi], vals[lo:hi]
+    ):
         if int(avail) < 0 or int(avail) > cutoff_t:
             continue
         s = int(start)
@@ -229,13 +240,112 @@ def _visible_offsets(
     return [times[i] for i in order], [offs[i] for i in order]
 
 
-def _offset_at(times: list[int], offsets: list[int], query_t: int) -> float:
+def _offset_at(
+    times: list[int],
+    offsets: list[int],
+    query_t: int,
+    hi: int | None = None,
+) -> float:
     if not times:
         return float("nan")
-    pos = bisect.bisect_right(times, query_t) - 1
+    end = len(times) if hi is None else hi
+    pos = bisect.bisect_right(times, query_t, 0, end) - 1
     if pos < 0:
         return float("nan")
     return float(offsets[pos])
+
+
+class _CgmOffsetIndex:
+    """Sorted CGM offsets, built once and queried per cutoff.
+
+    A row is visible at ``cutoff`` when both its event and its available
+    time are at or before that cutoff. Zone verification is decided once,
+    at the first visible mismatch, instead of rescanning history.
+    """
+
+    def __init__(
+        self, table: dict[str, list[Any]], iana_zone: str | None
+    ) -> None:
+        events = table.get("event_utc", [])
+        avails = table.get("available_utc", [])
+        offsets = table.get("utc_offset_min", [])
+        evs: list[int] = []
+        avs: list[int] = []
+        offs: list[int] = []
+        for i, off in enumerate(offsets):
+            if i >= len(events) or not _finite(off):
+                continue
+            ev = int(events[i])
+            av = int(avails[i]) if i < len(avails) else ev
+            if av < 0:
+                continue
+            evs.append(ev)
+            avs.append(av)
+            offs.append(int(off))
+        order = sorted(range(len(evs)), key=lambda i: (evs[i], avs[i]))
+        self.events = [evs[i] for i in order]
+        self.avails = [avs[i] for i in order]
+        self.offsets = [offs[i] for i in order]
+        self._avail_le_event = all(
+            av <= ev for av, ev in zip(self.avails, self.events)
+        )
+        # A constant or growing delay keeps availability sorted with events,
+        # so the visible rows are a prefix. A shrinking delay is not.
+        self._avail_is_prefix = self._avail_le_event or (
+            bool(self.avails)
+            and all(av >= ev for av, ev in zip(self.avails, self.events))
+            and all(
+                self.avails[i] <= self.avails[i + 1]
+                for i in range(len(self.avails) - 1)
+            )
+        )
+        self._zone: ZoneInfo | None = None
+        self._mismatch_at: int | None = None
+        if iana_zone and self.events:
+            self._prepare_zone(iana_zone)
+
+    def _prepare_zone(self, iana_zone: str) -> None:
+        try:
+            zone = ZoneInfo(iana_zone)
+        except ZoneInfoNotFoundError:
+            self._mismatch_at = self.events[0]
+            return
+        self._zone = zone
+        for ev, av, off in zip(self.events, self.avails, self.offsets):
+            visible_at = ev if av <= ev else av
+            dt = datetime.fromtimestamp(ev, tz=zone)
+            delta = dt.utcoffset()
+            expected = (
+                None if delta is None else int(delta.total_seconds() // 60)
+            )
+            if expected != int(off):
+                self._mismatch_at = visible_at
+                return
+
+    def prefix_end(self, cutoff_t: int) -> int | None:
+        """Exclusive end of the visible prefix, or None if it is not a prefix.
+
+        Visibility is ``available <= cutoff`` and ``event <= cutoff``. When
+        availability never moves backward along the event order, those rows
+        are a prefix and a bisect matches a full scan.
+        """
+        if not self.events:
+            return 0
+        if self._avail_le_event:
+            return bisect.bisect_right(self.events, cutoff_t)
+        if self._avail_is_prefix:
+            return bisect.bisect_right(self.avails, cutoff_t)
+        return None
+
+    def future_zone(self, cutoff_t: int) -> ZoneInfo | None:
+        if self._zone is None or not self.events:
+            return None
+        if self._mismatch_at is not None and cutoff_t >= self._mismatch_at:
+            return None
+        end = self.prefix_end(cutoff_t)
+        if end is None or end == 0:
+            return None
+        return self._zone
 
 
 def _resolve_future_zone(
@@ -271,6 +381,7 @@ def _calendar_arrays(
     offset_values: list[int],
     future_zone: ZoneInfo | None,
     future: bool,
+    offset_hi: int | None = None,
 ) -> dict[str, np.ndarray]:
     n = len(times_utc)
     cols = {k: np.full(n, np.nan, dtype=np.float32) for k in _CALENDAR}
@@ -283,7 +394,7 @@ def _calendar_arrays(
         elif future:
             continue
         else:
-            off = _offset_at(offset_times, offset_values, ts)
+            off = _offset_at(offset_times, offset_values, ts, offset_hi)
             if math.isnan(off):
                 continue
             hour, dow = _local_parts(ts, int(off))
@@ -293,11 +404,30 @@ def _calendar_arrays(
     return cols
 
 
+def _ordered_stream(
+    starts: list[int],
+    ends: list[int],
+    avails: list[int],
+    vals: list[float],
+) -> tuple[list[int], list[int], list[int], list[float], int]:
+    """Sort by start time and record the longest duration."""
+    if any(starts[i] > starts[i + 1] for i in range(len(starts) - 1)):
+        order = sorted(range(len(starts)), key=lambda i: starts[i])
+        starts = [starts[i] for i in order]
+        ends = [ends[i] for i in order]
+        avails = [avails[i] for i in order]
+        vals = [vals[i] for i in order]
+    lookback = 0
+    for start, end in zip(starts, ends):
+        lookback = max(lookback, int(end) - int(start))
+    return starts, ends, avails, vals, lookback
+
+
 def _preindex_wearables(
     wear: dict[str, list[Any]],
-) -> dict[str, tuple[list[int], list[int], list[int], list[float]]]:
-    """Split wearable streams once: start, end, available, value."""
-    out: dict[str, tuple[list[int], list[int], list[int], list[float]]] = {
+) -> dict[str, tuple[list[int], list[int], list[int], list[float], int]]:
+    """Split wearable streams once: start, end, available, value, lookback."""
+    raw: dict[str, tuple[list[int], list[int], list[int], list[float]]] = {
         "hr": ([], [], [], []),
         "ae": ([], [], [], []),
         "st": ([], [], [], []),
@@ -318,16 +448,16 @@ def _preindex_wearables(
         key = key_map.get(rt)
         if key is None or int(a) < 0:
             continue
-        out[key][0].append(int(s))
-        out[key][1].append(int(e) if int(e) >= int(s) else int(s))
-        out[key][2].append(int(a))
-        out[key][3].append(float(v))
-    return out
+        raw[key][0].append(int(s))
+        raw[key][1].append(int(e) if int(e) >= int(s) else int(s))
+        raw[key][2].append(int(a))
+        raw[key][3].append(float(v))
+    return {key: _ordered_stream(*stream) for key, stream in raw.items()}
 
 
 def _preindex_workouts(
     work: dict[str, list[Any]],
-) -> tuple[list[int], list[int], list[int], list[float]]:
+) -> tuple[list[int], list[int], list[int], list[float], int]:
     starts = [int(x) for x in work.get("start_utc", [])]
     ends_raw = work.get("end_utc", [])
     ends = [
@@ -340,7 +470,7 @@ def _preindex_workouts(
     if not kcals:
         kcals = [float("nan")] * len(starts)
         n = min(len(starts), len(ends), len(avails))
-    return starts[:n], ends[:n], avails[:n], kcals[:n]
+    return _ordered_stream(starts[:n], ends[:n], avails[:n], kcals[:n])
 
 
 def _cgm_visible_series(
@@ -384,29 +514,42 @@ def _workout_state(
     grid_t: np.ndarray,
     cutoff_t: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Elapsed minutes and minutes since the last completed workout."""
+    """Elapsed minutes and minutes since the last completed workout.
+
+    Later workouts overwrite earlier ones on a bin, matching a single
+    forward scan. Completed and active states can both be present.
+    """
     elapsed = np.full(len(grid_t), np.nan, dtype=np.float32)
     since = np.full(len(grid_t), np.nan, dtype=np.float32)
-    if not starts:
+    if not starts or len(grid_t) == 0:
         return elapsed, since
-    for i, tk in enumerate(grid_t):
-        t = int(tk)
+    eligible: list[tuple[int, int]] = []
+    for start, end, avail in zip(starts, ends, avails):
+        if int(avail) < 0 or int(avail) > cutoff_t:
+            continue
+        eligible.append((int(start), int(end)))
+    completed = sorted(end for _start, end in eligible)
+    pointer = 0
+    last_end = -1
+    for i, raw_t in enumerate(grid_t):
+        t = int(raw_t)
         if t > cutoff_t:
             continue
-        best_end = -1
-        active_elapsed = float("nan")
-        for s, e, a in zip(starts, ends, avails):
-            if a < 0 or a > cutoff_t or s > t:
-                continue
-            if e <= t:
-                if e > best_end:
-                    best_end = e
-            elif s <= t:
-                active_elapsed = (t - s) / 60.0
-        if not math.isnan(active_elapsed):
-            elapsed[i] = np.float32(active_elapsed)
-        if best_end >= 0:
-            since[i] = np.float32((t - best_end) / 60.0)
+        while pointer < len(completed) and completed[pointer] <= t:
+            last_end = completed[pointer]
+            pointer += 1
+        if last_end >= 0:
+            since[i] = np.float32((t - last_end) / 60.0)
+    grid_list = [int(t) for t in grid_t]
+    for start, end in eligible:
+        if start > cutoff_t or end <= start:
+            continue
+        lo = bisect.bisect_left(grid_list, start)
+        hi = bisect.bisect_left(grid_list, end)
+        for i in range(lo, hi):
+            t = grid_list[i]
+            if t <= cutoff_t:
+                elapsed[i] = np.float32((t - start) / 60.0)
     return elapsed, since
 
 
@@ -420,12 +563,17 @@ def build_chronos_input_window(
     tab_names_idx: dict[str, int] | None = None,
     future_covariates_override: dict[str, np.ndarray] | None = None,
     preindexed_wear: (
-        dict[str, tuple[list[int], list[int], list[int], list[float]]] | None
+        dict[
+            str, tuple[list[int], list[int], list[int], list[float], int]
+        ]
+        | None
     ) = None,
-    preindexed_workouts: tuple[list[int], list[int], list[int], list[float]]
-    | None = None,
+    preindexed_workouts: (
+        tuple[list[int], list[int], list[int], list[float], int] | None
+    ) = None,
     config: Phase1Config | None = None,
     iana_zone: str | None = None,
+    offset_index: _CgmOffsetIndex | None = None,
 ) -> dict[str, Any]:
     """Build one strictly causal Chronos-3 input aligned to ``cutoff_t``."""
     passed = groups_passed_for_mode(covariate_mode)
@@ -462,16 +610,32 @@ def build_chronos_input_window(
         return {"target": target}
 
     cgm_tbl = tables.get("cgm_raw") or tables["cgm"]
-    off_t, off_v = _visible_offsets(cgm_tbl, cutoff_t)
     zone_name = iana_zone
     tz_ctx = tables.get("timezone_context") or {}
     if zone_name is None:
         raw_zone = tz_ctx.get("iana")
         zone_name = str(raw_zone) if raw_zone else None
-    _status, future_zone = _resolve_future_zone(off_t, off_v, zone_name)
-    past_cal = _calendar_arrays(grid_past, off_t, off_v, None, future=False)
+    off_hi: int | None = None
+    index = offset_index
+    indexed = index.prefix_end(cutoff_t) if index is not None else None
+    if index is not None and indexed is not None:
+        off_t = index.events
+        off_v = index.offsets
+        off_hi = indexed
+        future_zone = index.future_zone(cutoff_t) if zone_name else None
+    else:
+        off_t, off_v = _visible_offsets(cgm_tbl, cutoff_t)
+        _status, future_zone = _resolve_future_zone(off_t, off_v, zone_name)
+    past_cal = _calendar_arrays(
+        grid_past, off_t, off_v, None, future=False, offset_hi=off_hi
+    )
     fut_cal = _calendar_arrays(
-        grid_fut, off_t, off_v, future_zone, future=True
+        grid_fut,
+        off_t,
+        off_v,
+        future_zone,
+        future=True,
+        offset_hi=off_hi,
     )
 
     past_cov: dict[str, np.ndarray] = {}
@@ -491,32 +655,53 @@ def build_chronos_input_window(
         wear = _preindex_wearables(tables.get("wearables", {}))
 
     if "hr" in passed and wear is not None:
-        ev, _en, av, vv = wear["hr"]
+        ev, _en, av, vv, _look = wear["hr"]
         past_cov["hr"], _hr_mask = _bin_points_exclusive(
             ev, av, vv, grid_past, cutoff_t, tol_sec=150
         )
 
     if "steps" in passed and wear is not None:
-        st, en, av, vv = wear["st"]
+        st, en, av, vv, look = wear["st"]
         past_cov["steps"] = _prorate_interval_totals(
-            st, en, av, vv, grid_past, cutoff_t, require_complete=True
+            st,
+            en,
+            av,
+            vv,
+            grid_past,
+            cutoff_t,
+            require_complete=True,
+            max_lookback_sec=look,
         )
     if "active_kcal" in passed and wear is not None:
-        st, en, av, vv = wear["ae"]
+        st, en, av, vv, look = wear["ae"]
         past_cov["active_kcal"] = _prorate_interval_totals(
-            st, en, av, vv, grid_past, cutoff_t, require_complete=True
+            st,
+            en,
+            av,
+            vv,
+            grid_past,
+            cutoff_t,
+            require_complete=True,
+            max_lookback_sec=look,
         )
     if "sleep_min" in passed and wear is not None:
-        st, en, av, vv = wear["sl"]
+        st, en, av, vv, look = wear["sl"]
         past_cov["sleep_min"] = _prorate_interval_totals(
-            st, en, av, vv, grid_past, cutoff_t, require_complete=True
+            st,
+            en,
+            av,
+            vv,
+            grid_past,
+            cutoff_t,
+            require_complete=True,
+            max_lookback_sec=look,
         )
 
     if any(name in passed for name in _WORKOUT):
         work = preindexed_workouts
         if work is None:
             work = _preindex_workouts(tables.get("workouts", {}))
-        wk_s, wk_e, wk_a, wk_k = work
+        wk_s, wk_e, wk_a, wk_k, wk_look = work
         if "workout_kcal" in passed:
             past_cov["workout_kcal"] = _prorate_interval_totals(
                 wk_s,
@@ -526,6 +711,7 @@ def build_chronos_input_window(
                 grid_past,
                 cutoff_t,
                 require_complete=True,
+                max_lookback_sec=wk_look,
             )
         elapsed_needed = (
             "workout_elapsed_min" in passed
@@ -639,6 +825,10 @@ class ReusableCausalSequenceBuilder:
             in {"workout", "wearables", "full_context", "insulin_context"}
             else None
         )
+        offset_table = tables.get("cgm") or {}
+        if not offset_table.get("utc_offset_min"):
+            offset_table = tables.get("cgm_raw") or offset_table
+        self._offsets = _CgmOffsetIndex(offset_table, iana_zone)
 
     def _fresh(
         self, cutoff_t: int, row: np.ndarray | None, context_len: int
@@ -655,6 +845,7 @@ class ReusableCausalSequenceBuilder:
             preindexed_workouts=self._work,
             config=self.config,
             iana_zone=self.iana_zone,
+            offset_index=self._offsets,
         )
 
     def _slide(
