@@ -158,10 +158,16 @@ def domain_commands() -> dict[str, list[str]]:
 
 
 def collect_test_ids(command: list[str], cwd: Path) -> list[str]:
+    # ``-q`` collapses collection to file counts. Override addopts so the
+    # evidence record stores node ids.
     collect = [
         *command[:3],
         "--collect-only",
         "-q",
+        "--override-ini",
+        "addopts=",
+        "--override-ini",
+        "console_output_style=classic",
         "-p",
         "no:cacheprovider",
         *command[7:],
@@ -424,8 +430,7 @@ def execute_gate1a() -> dict[str, Any]:
         ],
         artifact_hashes=restoration["artifact_hashes"],
         result=restoration["result"],
-        known_limitations=restoration["known_limitations"]
-        + [restoration["probe_detail"]],
+        known_limitations=list(restoration["known_limitations"]),
     )
     manifests = verify_manifests()
     manifest_record = domains["manifest_validation"]
