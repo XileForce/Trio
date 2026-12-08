@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "aegis.observational.v1",
+  "recordID": "prerecorded-partial-1",
+  "archivedAtUTC": 1700000000,
+  "provenance": {
+    "schemaVersion": "aegis.observational.v1",
+    "origin": "prerecorded",
+    "producer": "phase2b-fixture",
+    "producerVersion": "1",
+    "trioSoftwareVersion": {"status": "unknown"},
+    "sourceArtifactName": {"status": "known", "value": "partial_archive.json"},
+    "capturedAtUTC": {"status": "unknown"},
+    "livePumpAttached": false,
+    "treatmentControlLinked": false
+  },
+  "cgmHistory": [
+    {
+      "timestampUTC": 1700000000,
+      "glucoseMgdl": 101,
+      "sourceIdentifier": "fixture-cgm",
+      "isManual": false
+    }
+  ],
+  "iobEstimates": null,
+  "cobEstimates": [],
+  "nativePredictionTrajectories": "not-a-trajectory-list",
+  "recommendedBolusUnits": 5.5
+}
