@@ -9,8 +9,10 @@ from ml_research.acceptance import (
     evaluate_engineering_acceptance,
 )
 from ml_research.config import Phase1Config
+from ml_research.foundation.restoration import assert_epoch_writable
 from ml_research.ingest import ingest_export
 from ml_research.prospective import (
+    assess_evidence_sufficiency,
     evaluate_frozen_future_export,
     freeze_champion_models,
 )
@@ -42,6 +44,55 @@ def test_acceptance_gate_never_unconditionally_passes() -> None:
     res_blk = evaluate_engineering_acceptance(full_bad)
     assert res_blk["overall_status"] == "BLOCKED"
     assert res_blk["blocked_domains"] == ["cache_correctness"]
+
+
+def test_one_positive_horizon_is_not_sufficient_evidence() -> None:
+    """A 30-minute win without 60 minutes, or without Chronos, cannot pass."""
+    accounting = {
+        30: {
+            "successful_predictions": 3000,
+            "total_scheduled": 3200,
+            "usable_input": 3000,
+        },
+        60: {
+            "successful_predictions": 3000,
+            "total_scheduled": 3200,
+            "usable_input": 3000,
+        },
+    }
+    one_horizon = {
+        30: {
+            "LightGBM": {
+                "n_eval": 3000,
+                "pi90_coverage_pct": 90.0,
+                "skill_vs_ridge_ar": {"ci95_lo_pct": 4.0, "n_common": 3000},
+            }
+        },
+        60: {
+            "LightGBM": {
+                "n_eval": 3000,
+                "pi90_coverage_pct": 90.0,
+                "skill_vs_ridge_ar": {"ci95_lo_pct": -1.0, "n_common": 3000},
+            }
+        },
+    }
+    judged = assess_evidence_sufficiency(
+        30.0, 14.0, 2000, accounting, one_horizon
+    )
+    assert judged["status"] == "RESEARCH_EVIDENCE_INCONCLUSIVE"
+    assert judged["criteria"]["performance_30_and_60"]["passed"] is False
+    assert judged["single_horizon_cannot_pass"] is True
+
+
+def test_phase1_epochs_are_not_overwritten(tmp_path: Path) -> None:
+    epoch = tmp_path / "phase1_4_epoch"
+    epoch.mkdir()
+    (epoch / "keep.txt").write_text("existing", encoding="utf-8")
+    try:
+        assert_epoch_writable(epoch, "phase1_4_epoch")
+    except FileExistsError:
+        return
+    raise AssertionError("Phase 1.4 epoch was writable")
 
 
 def test_freeze_and_prospective_embargo_enforcement(tmp_path: Path) -> None:

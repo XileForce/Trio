@@ -1225,6 +1225,39 @@ def main() -> None:
     p_15.add_argument("--screening-windows", type=int, default=400)
     p_15.add_argument("--iana-zone", type=str, default="America/Los_Angeles")
 
+    p_ho = sub.add_parser(
+        "phase15-holdout",
+        help=(
+            "Phase 1.5A finalist holdout, freeze, and prospective check. "
+            "Does not refit on holdout."
+        ),
+    )
+    p_ho.add_argument("--processed-dir", type=Path, required=True)
+    p_ho.add_argument("--models-dir", type=Path, required=True)
+    p_ho.add_argument(
+        "--report-md",
+        type=Path,
+        default=Path("data_local/reports/05_PHASE15A_HOLDOUT_PRIVATE.md"),
+    )
+    p_ho.add_argument(
+        "--acceptance-md",
+        type=Path,
+        default=Path(
+            "data_local/reports/05_PHASE15A_ACCEPTANCE_PRIVATE.md"
+        ),
+    )
+    p_ho.add_argument(
+        "--freeze-dir",
+        type=Path,
+        default=Path("data_local/freeze"),
+    )
+    p_ho.add_argument("--epoch-id", type=str, default="phase15_epoch")
+    p_ho.add_argument(
+        "--prospective-md",
+        type=Path,
+        default=Path("data_local/reports/05_PHASE15G_PROSPECTIVE_PRIVATE.md"),
+    )
+
     p_fut = sub.add_parser(
         "evaluate-future", help="Evaluate frozen models on post-cutoff export"
     )
@@ -1408,6 +1441,26 @@ def main() -> None:
         print(
             f"Phase 1.5B-E development screen -> {args.report_dir} "
             f"(finalists={finalists})"
+        )
+    elif args.cmd == "phase15-holdout":
+        from ml_research.foundation.phase15_holdout import (
+            run_phase15_holdout_freeze,
+        )
+
+        outcome = run_phase15_holdout_freeze(
+            args.processed_dir,
+            args.models_dir,
+            args.report_md,
+            args.acceptance_md,
+            args.freeze_dir,
+            args.epoch_id,
+            args.prospective_md,
+            cfg,
+        )
+        print(
+            f"Phase 1.5 holdout -> {args.report_md} "
+            f"outcome={outcome['outcome']} "
+            f"prospective={outcome['prospective_status']}"
         )
     elif args.cmd == "evaluate-future":
         from ml_research.prospective import evaluate_frozen_future_export

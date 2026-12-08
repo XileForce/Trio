@@ -35,6 +35,7 @@ from ml_research.evaluation import (
     paired_skill_bootstrap,
 )
 from ml_research.foundation.restoration import (
+    assert_epoch_writable,
     load_research_manifest,
     probe_record,
     save_research_manifest,
@@ -92,6 +93,7 @@ def freeze_champion_models(
         freeze_dir, allow_public_synthetic=allow_public_synthetic
     )
     fdir = base_fdir / epoch_id if epoch_id else base_fdir
+    assert_epoch_writable(fdir, epoch_id)
     fm_path = fdir / "freeze_manifest.json"
     if fm_path.exists():
         raise FileExistsError(
@@ -292,6 +294,113 @@ def freeze_champion_models(
     return freeze_manifest
 
 
+EVIDENCE_CRITERIA: tuple[str, ...] = (
+    "observation_duration",
+    "matured_outcomes",
+    "data_coverage",
+    "matched_comparison_coverage",
+    "forecasting_uncertainty",
+    "performance_30_and_60",
+    "contextual_robustness",
+)
+
+
+def _criterion(passed: bool, detail: str) -> dict[str, Any]:
+    return {"passed": bool(passed), "detail": detail}
+
+
+def assess_evidence_sufficiency(
+    observation_days: float,
+    min_days: float,
+    min_rows: int,
+    accounting: dict[int, dict[str, int]],
+    results: dict[int, dict[str, Any]],
+    coverage_floor: float = 0.80,
+) -> dict[str, Any]:
+    """Require all seven criteria. One positive horizon is not enough.
+
+    ``RESEARCH_EVIDENCE_SUFFICIENT`` is returned only when every criterion
+    passes. A single model at 30 minutes cannot open that status.
+    """
+    def _acc(horizon: int, key: str) -> int:
+        return int(accounting.get(horizon, {}).get(key, 0))
+
+    duration_ok = float(observation_days) >= float(min_days)
+    matured_ok = all(
+        _acc(horizon, "successful_predictions") >= int(min_rows)
+        for horizon in (30, 60)
+    )
+    coverage_ok = True
+    for horizon in (30, 60):
+        total = _acc(horizon, "total_scheduled")
+        usable = _acc(horizon, "usable_input")
+        if total <= 0 or usable / total < coverage_floor:
+            coverage_ok = False
+    matched_ok = True
+    uncertainty_ok = True
+    skill_ok = True
+    families: set[str] = set()
+    for horizon in (30, 60):
+        models = results.get(horizon) or {}
+        if len(models) < 2:
+            matched_ok = False
+        families.update(models)
+        horizon_skill = False
+        for metrics in models.values():
+            skill = metrics.get("skill_vs_ridge_ar") or metrics.get(
+                "skill_vs_lightgbm_only_ensemble"
+            ) or {}
+            n_common = int(skill.get("n_common") or metrics.get("n_eval") or 0)
+            if n_common < int(min_rows):
+                matched_ok = False
+            if metrics.get("pi90_coverage_pct") is None:
+                uncertainty_ok = False
+            lo = skill.get("ci95_lo_pct")
+            if lo is not None and float(lo) > 0.0:
+                horizon_skill = True
+        if not horizon_skill:
+            skill_ok = False
+    contextual_ok = (
+        len(families) >= 2
+        and any("Chronos" in name or "chronos" in name for name in families)
+        and all(len(results.get(horizon) or {}) >= 2 for horizon in (30, 60))
+    )
+    criteria = {
+        "observation_duration": _criterion(
+            duration_ok, f"{observation_days} days vs minimum {min_days}"
+        ),
+        "matured_outcomes": _criterion(
+            matured_ok, f"both 30 and 60 minutes need {min_rows} matured rows"
+        ),
+        "data_coverage": _criterion(
+            coverage_ok, f"usable input fraction at least {coverage_floor}"
+        ),
+        "matched_comparison_coverage": _criterion(
+            matched_ok, "comparison rows at both 30 and 60 minutes"
+        ),
+        "forecasting_uncertainty": _criterion(
+            uncertainty_ok, "interval coverage is present at both horizons"
+        ),
+        "performance_30_and_60": _criterion(
+            skill_ok, "skill confidence interval is positive at both horizons"
+        ),
+        "contextual_robustness": _criterion(
+            contextual_ok,
+            "at least two families, including Chronos, at both horizons",
+        ),
+    }
+    all_pass = all(item["passed"] for item in criteria.values())
+    return {
+        "status": (
+            "RESEARCH_EVIDENCE_SUFFICIENT"
+            if all_pass
+            else "RESEARCH_EVIDENCE_INCONCLUSIVE"
+        ),
+        "criteria": criteria,
+        "single_horizon_cannot_pass": True,
+    }
+
+
 def evaluate_frozen_future_export(
     freeze_dir: str | Path,
     future_processed_dir: str | Path,
@@ -349,6 +458,17 @@ def evaluate_frozen_future_export(
                 if research is not None
                 else None
             ),
+            "evidence_criteria": {
+                name: {
+                    "passed": False,
+                    "detail": (
+                        "No post-embargo cutoff. The historical holdout "
+                        "is not a prospective score."
+                    ),
+                }
+                for name in EVIDENCE_CRITERIA
+            },
+            "historical_holdout_is_not_prospective": True,
         }
         rep_path.parent.mkdir(parents=True, exist_ok=True)
         rep_path.write_text(
@@ -500,6 +620,10 @@ def evaluate_frozen_future_export(
                     (~ab_f) & (~ab_r),
                 )
 
+    judged = assess_evidence_sufficiency(
+        obs_days, min_days, min_rows, accounting, eval_results
+    )
+    evidence_criteria = judged["criteria"]
     max_succ = max(
         (v["successful_predictions"] for v in accounting.values()), default=0
     )
@@ -512,17 +636,7 @@ def evaluate_frozen_future_export(
     elif obs_days < min_days or max_succ < min_rows:
         suff_status = "POST_FREEZE_DATA_ACCUMULATING"
     else:
-        h30 = eval_results.get(30, {})
-        has_sig = any(
-            m.get("skill_vs_ridge_ar", {}).get("ci95_lo_pct", -1.0) > 0.0
-            for k, m in h30.items()
-            if k != "RidgeAR"
-        )
-        suff_status = (
-            "RESEARCH_EVIDENCE_SUFFICIENT"
-            if has_sig
-            else "RESEARCH_EVIDENCE_INCONCLUSIVE"
-        )
+        suff_status = judged["status"]
 
     research = load_research_manifest(fdir)
     restoration = (
@@ -539,12 +653,18 @@ def evaluate_frozen_future_export(
         "observation_days": round(obs_days, 2),
         "opportunity_accounting": accounting,
         "results": eval_results,
+        "evidence_criteria": evidence_criteria,
+        "historical_holdout_is_not_prospective": True,
+        "single_horizon_cannot_pass": True,
     }
     lines = [
         "# Phase 1.4 Prospective Evaluation Report",
         "",
         f"- **Execution Status:** `{out['status']}`",
         f"- **Evidence Sufficiency:** `{suff_status}`",
+        "- One model at one horizon cannot mark evidence sufficient.",
+        "- Historical holdout scores are not prospective predictions.",
+        f"- **Criteria:** `{evidence_criteria}`",
         f"- **Earliest Eligible Cutoff:** "
         f"`{out['earliest_prospective_cutoff_utc']}`",
         f"- **Scheduled 5-Min Opportunities:** {len(grid_cutoffs):,} "

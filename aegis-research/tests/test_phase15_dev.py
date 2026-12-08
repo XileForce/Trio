@@ -12,6 +12,7 @@ from ml_research.foundation.phase15_dev import (
     event_quantile_stem,
     event_report,
     fit_regime_ensemble,
+    holdout_operating_point,
     interval_outcomes,
     missingness_sensitivity,
     path_minimum,
@@ -91,6 +92,14 @@ def test_resource_finalist_breaks_ties_by_latency_then_length() -> None:
     picked = select_context_finalists(rows)["modes"]["cgm_only"]
     assert picked["performance_context_len"] == 72
     assert picked["resource_context_len"] == 864
+
+
+def test_holdout_operating_point_is_the_resource_finalist() -> None:
+    point = holdout_operating_point()
+    assert point["context_len"] == 2016
+    assert point["dtype_name"] == "float16"
+    assert point["batch_size"] == 64
+    assert point["cross_learning"] is False
 
 
 def test_event_batch_prefers_the_small_tie_under_the_vram_cap() -> None:

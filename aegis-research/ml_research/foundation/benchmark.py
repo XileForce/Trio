@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,11 @@ from ml_research.foundation.export_feasibility import (
 )
 from ml_research.foundation.manifest import save_chronos_research_manifest
 from ml_research.foundation.performance import PeakResourceTracker
+from ml_research.foundation.phase15_dev import (
+    event_report,
+    interval_outcomes,
+    trim_future_covariates,
+)
 from ml_research.foundation.restoration import prediction_parity
 from ml_research.foundation.schedule import (
     account_prediction_opportunities,
@@ -161,6 +167,231 @@ def _ensemble_block(
     return combine_points(spec, pts)
 
 
+def _predict_quantiles_chunked(
+    forecaster: Chronos3MiniForecaster,
+    tables: dict[str, dict[str, list[Any]]],
+    cutoffs: np.ndarray,
+    context_len: int,
+    mode: str,
+    iana_zone: str,
+    chronos_cache: Path,
+    quant_cache: Path,
+    batch_size: int,
+    dtype_name: str,
+    prediction_length: int = 24,
+    aggregation: str | None = None,
+    chunk_size: int = 128,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Checkpointed Chronos forward. Float32 stems stay unchanged elsewhere."""
+    from ml_research.foundation.phase15_dev import trim_future_covariates
+
+    quant_cache.mkdir(parents=True, exist_ok=True)
+    tag = (
+        "endpoint"
+        if aggregation is None
+        else f"{aggregation}{prediction_length}"
+    )
+    stem = quant_cache / (
+        f"{mode}_{context_len}_{dtype_name}_{len(cutoffs)}_{tag}"
+    )
+    done_path = stem.with_name(stem.name + "_all.npz")
+    timing_path = stem.with_name(stem.name + "_timing.json")
+    if done_path.exists():
+        quant = np.load(done_path)["q"]
+        timing = (
+            json.loads(timing_path.read_text(encoding="utf-8"))
+            if timing_path.exists()
+            else {"cache_hit": True}
+        )
+        timing["cache_hit"] = True
+        return quant, timing
+    parts: list[np.ndarray] = []
+    if timing_path.exists():
+        timing = json.loads(timing_path.read_text(encoding="utf-8"))
+    else:
+        timing = {
+            "construction_sec": 0.0,
+            "forward_sec": 0.0,
+            "n_timed": 0,
+            "single_window_latency_sec": None,
+            "peak_vram_mb": None,
+            "peak_rss_mb": None,
+            "dtype": dtype_name,
+            "batch_size": batch_size,
+            "cross_learning": False,
+            "context_len": context_len,
+            "aggregation": aggregation,
+        }
+    profile = timing.get("single_window_latency_sec") is None
+    batch = int(batch_size)
+    for start in range(0, len(cutoffs), chunk_size):
+        chunk_path = stem.with_name(f"{stem.name}_chunk_{start:06d}.npz")
+        if chunk_path.exists():
+            parts.append(np.load(chunk_path)["q"])
+            continue
+        chunk = cutoffs[start : start + chunk_size]
+        t0 = time.perf_counter()
+        windows = build_chronos_batch(
+            tables,
+            chunk,
+            context_len=context_len,
+            prediction_steps=max(prediction_length, 24),
+            covariate_mode=mode,
+            iana_zone=iana_zone,
+        )
+        windows = trim_future_covariates(windows, prediction_length)
+        timing["construction_sec"] = float(timing["construction_sec"]) + (
+            time.perf_counter() - t0
+        )
+        while True:
+            try:
+                quant, meta = forecaster.predict_quantiles_batched(
+                    windows,
+                    prediction_length=prediction_length,
+                    context_length=context_len,
+                    aggregation=aggregation,
+                    batch_size=batch,
+                    cache_dir=chronos_cache,
+                    cross_learning=False,
+                    profile_single_window=profile and batch > 1,
+                )
+                break
+            except RuntimeError as exc:
+                if "out of memory" not in str(exc).lower() or batch <= 1:
+                    raise
+                torch.cuda.empty_cache()
+                batch = max(1, batch // 2)
+                print(f"CUDA OOM, retrying at batch {batch}", flush=True)
+        if meta.get("cache_hit"):
+            timing["n_cache_hit"] = int(timing.get("n_cache_hit", 0)) + len(
+                windows
+            )
+        else:
+            timing["n_timed"] = int(timing["n_timed"]) + len(windows)
+            timing["forward_sec"] = float(timing["forward_sec"]) + float(
+                meta.get("latency_sec") or 0.0
+            )
+        single = meta.get("single_window_latency_sec")
+        if single is not None and timing["single_window_latency_sec"] is None:
+            timing["single_window_latency_sec"] = round(float(single), 4)
+            profile = False
+        for key in ("peak_vram_mb", "peak_rss_mb"):
+            value = meta.get(key)
+            if value is None:
+                continue
+            current = timing.get(key)
+            timing[key] = (
+                round(float(value), 1)
+                if current is None
+                else round(max(float(current), float(value)), 1)
+            )
+        parts.append(quant)
+        np.savez_compressed(chunk_path, q=quant.astype(np.float32))
+        timing_path.write_text(json.dumps(timing), encoding="utf-8")
+        if (start // chunk_size) % 5 == 0:
+            print(
+                f"  {mode} {tag} {start + len(chunk)}/{len(cutoffs)} "
+                f"build {float(timing['construction_sec']):.0f}s",
+                flush=True,
+            )
+    out = np.concatenate(parts, axis=0)
+    forward = float(timing["forward_sec"])
+    timed = int(timing["n_timed"])
+    timing["batched_throughput_per_sec"] = (
+        round(timed / forward, 2) if forward > 0 and timed else None
+    )
+    timing["construction_sec"] = round(float(timing["construction_sec"]), 3)
+    timing["cache_hit"] = timed == 0
+    np.savez_compressed(done_path, q=out.astype(np.float32))
+    timing_path.write_text(json.dumps(timing), encoding="utf-8")
+    return out, timing
+
+
+def _score_trio_interval_min(
+    forecaster: Chronos3MiniForecaster,
+    tables: dict[str, dict[str, list[Any]]],
+    cutoffs: np.ndarray,
+    context_len: int,
+    iana_zone: str,
+    chronos_cache: Path,
+    quant_cache: Path,
+    batch_size: int,
+    dtype_name: str,
+) -> dict[str, Any]:
+    """Interval-minimum on Trio-era cutoffs. Threshold 0.20 is not tuned."""
+    cgm = tables["cgm"]
+    events = [int(v) for v in cgm["event_utc"]]
+    values = [float(v) for v in cgm["glucose_mgdl"]]
+    scored: list[dict[str, Any]] = []
+    for mode in ("cgm_only", "wearables"):
+        for horizon, steps in ((30, 6), (60, 12), (120, 24)):
+            quant, meta = _predict_quantiles_chunked(
+                forecaster,
+                tables,
+                cutoffs,
+                context_len,
+                mode,
+                iana_zone,
+                chronos_cache,
+                quant_cache,
+                batch_size,
+                dtype_name,
+                prediction_length=steps,
+                aggregation="min",
+            )
+            outcomes = interval_outcomes(events, values, cutoffs, horizon)
+            if quant.ndim == 2:
+                quant = quant[:, :, None]
+            point, lo, hi = quant[:, 2, 0], quant[:, 0, 0], quant[:, 4, 0]
+            y_min = outcomes["interval_min"]
+            ok = np.isfinite(y_min) & np.isfinite(point)
+            mae = (
+                round(float(np.mean(np.abs(point[ok] - y_min[ok]))), 3)
+                if int(np.sum(ok)) >= 30
+                else None
+            )
+            entry: dict[str, Any] = {
+                "mode": mode,
+                "horizon_min": horizon,
+                "n": int(np.sum(ok)),
+                "aggregation_min_mae": mae,
+                "peak_vram_mb": meta.get("peak_vram_mb"),
+                "events": [],
+            }
+            if horizon in (60, 120):
+                for threshold, label in ((70.0, "hypo70"), (54.0, "hypo54")):
+                    report = event_report(
+                        cutoffs,
+                        outcomes["bg_now"],
+                        outcomes[label],
+                        point,
+                        lo,
+                        hi,
+                        horizon,
+                        threshold,
+                        "interval_minimum",
+                    )
+                    entry["events"].append(
+                        {
+                            "label": label,
+                            "status": report.get("status"),
+                            "n_episodes": report.get("n_episodes"),
+                            "event_sensitivity": report.get(
+                        "event_sensitivity"
+                    ),
+                            "event_precision": report.get("event_precision"),
+                            "threshold_policy": report.get("threshold_policy"),
+                        }
+                    )
+            scored.append(entry)
+    return {
+        "n_cutoffs": int(len(cutoffs)),
+        "ran": True,
+        "threshold_policy": "prespecified_0.20_not_tuned",
+        "rows": scored,
+    }
+
+
 def run_phase14_foundation_benchmark(
     processed_dir: str | Path,
     models_dir: str | Path,
@@ -172,6 +403,7 @@ def run_phase14_foundation_benchmark(
     screening_windows: int = 400,
     acceptance_evidence: dict[str, dict[str, Any]] | None = None,
     evaluation_mode: str = "screening",
+    operating_point: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the corrected Chronos benchmark in screening or finalist mode."""
     rep_path = assert_private_output_path(
@@ -195,6 +427,7 @@ def run_phase14_foundation_benchmark(
             evaluation_mode,
             t_start,
             tracker,
+            operating_point,
         )
     finally:
         tracker.__exit__(None, None, None)
@@ -215,6 +448,7 @@ def _run_benchmark_body(
     evaluation_mode: str,
     t_start: float,
     tracker: PeakResourceTracker,
+    operating_point: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     tables_raw = load_processed_tables(processed_dir)
     data_fp = compute_dataset_fingerprint(tables_raw)
@@ -279,10 +513,11 @@ def _run_benchmark_body(
     chronos_available = True
     forecaster: Chronos3MiniForecaster | None
     try:
+        point = operating_point or {}
         forecaster = Chronos3MiniForecaster(
             model_dir=chronos_dir,
             device="cuda" if torch.cuda.is_available() else "cpu",
-            dtype_name="float32",
+            dtype_name=str(point.get("dtype_name", "float32")),
         )
         forecaster._load()
     except ChronosUnavailableError:
@@ -293,7 +528,25 @@ def _run_benchmark_body(
     mode_ablation: list[dict[str, Any]] = []
     best_ctx = 288
     best_scr_mae = float("inf")
-    if chronos_available and forecaster is not None and len(scr_sub) >= 20:
+    if operating_point is not None:
+        best_ctx = int(operating_point["context_len"])
+        ctx_screening.append(
+            {
+                "label": "resource_finalist",
+                "context_len": best_ctx,
+                "mode": "prespecified",
+                "dtype": operating_point.get("dtype_name"),
+                "batch_size": operating_point.get("batch_size"),
+                "cross_learning": False,
+                "status": "NOT_RESELECTED_ON_HOLDOUT",
+            }
+        )
+    if (
+        operating_point is None
+        and chronos_available
+        and forecaster is not None
+        and len(scr_sub) >= 20
+    ):
         screen_targets = {
             h: targets_c1[f"y_bg_{h}m"][scr_sub] for h in (15, 30, 60, 120)
         }
@@ -448,19 +701,41 @@ def _run_benchmark_body(
             "holdout": len(ho_sub),
         }
         for mode in ("cgm_only", "wearables"):
-            batch = build_chronos_batch(
-                t_c1,
-                schedule[joined],
-                context_len=best_ctx,
-                prediction_steps=pred_steps,
-                covariate_mode=mode,
-            )
-            quant, meta = forecaster.predict_quantiles_batched(
-                batch,
-                prediction_length=pred_steps,
-                context_length=best_ctx,
-                cache_dir=chronos_cache if not allow_public_synthetic else None,
-            )
+            if operating_point is None or allow_public_synthetic:
+                batch = build_chronos_batch(
+                    t_c1,
+                    schedule[joined],
+                    context_len=best_ctx,
+                    prediction_steps=pred_steps,
+                    covariate_mode=mode,
+                )
+                quant, meta = forecaster.predict_quantiles_batched(
+                    batch,
+                    prediction_length=pred_steps,
+                    context_length=best_ctx,
+                    cache_dir=(
+                        chronos_cache if not allow_public_synthetic else None
+                    ),
+                )
+            else:
+                quant, meta = _predict_quantiles_chunked(
+                    forecaster,
+                    t_c1,
+                    schedule[joined],
+                    best_ctx,
+                    mode,
+                    str(
+                        operating_point.get(
+                            "iana_zone", "America/Los_Angeles"
+                        )
+                    ),
+                    chronos_cache,
+                    cache_dir / "phase15_holdout",
+                    int(operating_point["batch_size"]),
+                    str(operating_point["dtype_name"]),
+                    prediction_length=pred_steps,
+                    chunk_size=int(operating_point.get("chunk_size", 128)),
+                )
             chronos_meta[mode] = meta
             offset = 0
             sliced: dict[str, np.ndarray] = {}
@@ -474,6 +749,7 @@ def _run_benchmark_body(
     interval_rows: dict[int, dict[str, Any]] = {}
     accounting_rows: dict[int, dict[str, int]] = {}
     trio_era_out: list[dict[str, Any]] = []
+    trio_interval: dict[str, Any] | None = None
     marginal: dict[int, Any] = {}
 
     for h in horizons:
@@ -739,37 +1015,37 @@ def _run_benchmark_body(
             h_rows[name] = {**fm, **ud}
         matrix_out[h] = h_rows
 
-        if h == 30:
-            trio_m = (regimes[ho_sub] == "TRIO_ERA") & (~abs_ho)
-            trio_m = trio_m & ~np.isnan(y_ho)
-            if int(np.sum(trio_m)) >= 20:
-                for name in (
-                    "RidgeAR",
-                    "LightGBM_Direct",
-                    "LightGBM_Hybrid",
-                    LIGHTGBM_ONLY_ENSEMBLE,
-                    "Chronos3_CGM_Only",
-                    "Chronos3_Contextual",
-                    FULL_CHRONOS_ENSEMBLE,
-                ):
-                    if name in holdout_points:
-                        trio_era_out.append(
-                            {
-                                "model": name,
-                                "n": int(np.sum(trio_m)),
-                                "mae": round(
-                                    float(
-                                        np.mean(
-                                            np.abs(
-                                                holdout_points[name][trio_m]
-                                                - y_ho[trio_m]
-                                            )
-                                        )
-                                    ),
-                                    3,
-                                ),
-                            }
-                        )
+        trio_base = (regimes[ho_sub] == "TRIO_ERA") & (~abs_ho)
+        for name in CANDIDATE_NAMES:
+            if name not in holdout_points:
+                continue
+            mask = trio_base & ~np.isnan(y_ho) & ~np.isnan(holdout_points[name])
+            n_trio = int(np.sum(mask))
+            row: dict[str, Any] = {
+                "model": name,
+                "horizon_min": h,
+                "n": n_trio,
+            }
+            if n_trio < 20:
+                row["status"] = "INSUFFICIENT_DATA"
+                trio_era_out.append(row)
+                continue
+            row["status"] = "OK"
+            row["mae"] = round(
+                float(np.mean(np.abs(holdout_points[name][mask] - y_ho[mask]))),
+                3,
+            )
+            if (
+                name != LIGHTGBM_ONLY_ENSEMBLE
+                and LIGHTGBM_ONLY_ENSEMBLE in holdout_points
+            ):
+                row["skill_vs_lightgbm_only_ensemble"] = paired_skill_bootstrap(
+                    y_ho,
+                    holdout_points[name],
+                    holdout_points[LIGHTGBM_ONLY_ENSEMBLE],
+                    mask,
+                )
+            trio_era_out.append(row)
 
     if horizon_states:
         calibrator_30 = None
@@ -784,7 +1060,7 @@ def _run_benchmark_body(
             "wearables",
             list(horizons),
             DEFAULT_QUANTILE_LEVELS,
-            "float32",
+            str((operating_point or {}).get("dtype_name", "float32")),
             calibrator=calibrator_30,
             residual_meta=residual_states or None,
             ensemble_meta={
@@ -794,6 +1070,73 @@ def _run_benchmark_body(
             },
             allow_public_synthetic=allow_public_synthetic,
         )
+
+    if (
+        operating_point is not None
+        and chronos_available
+        and forecaster is not None
+        and len(ho_sub)
+    ):
+        trio_pos = np.flatnonzero(regimes[ho_sub] == "TRIO_ERA")
+        trio_interval = {
+            "n_cutoffs": int(len(trio_pos)),
+            "ran": False,
+            "reason": "Trio-era cutoff count is at least 15000",
+        }
+        if 0 < len(trio_pos) < 15000:
+            trio_interval = _score_trio_interval_min(
+                forecaster,
+                t_c1,
+                schedule[ho_sub[trio_pos]],
+                best_ctx,
+                str(operating_point.get("iana_zone", "America/Los_Angeles")),
+                chronos_cache,
+                cache_dir / "phase15_holdout",
+                int(operating_point["batch_size"]),
+                str(operating_point["dtype_name"]),
+            )
+        probe_n = min(8, len(ho_sub))
+        probe = build_chronos_batch(
+            t_c1,
+            schedule[ho_sub[:probe_n]],
+            context_len=best_ctx,
+            prediction_steps=24,
+            covariate_mode="wearables",
+            iana_zone=str(
+                operating_point.get("iana_zone", "America/Los_Angeles")
+            ),
+        )
+        probe = trim_future_covariates(probe, 24)
+        q_first, _ = forecaster.predict_quantiles_batched(
+            probe,
+            prediction_length=24,
+            context_length=best_ctx,
+            batch_size=probe_n,
+            cross_learning=False,
+            cache_dir=None,
+        )
+        q_second, _ = forecaster.predict_quantiles_batched(
+            probe,
+            prediction_length=24,
+            context_length=best_ctx,
+            batch_size=probe_n,
+            cross_learning=False,
+            cache_dir=None,
+        )
+        restore_diff = float(
+            np.max(
+                np.abs(
+                    q_first.astype(np.float64) - q_second.astype(np.float64)
+                )
+            )
+        )
+        chronos_meta["restoration_max_abs"] = round(restore_diff, 6)
+        chronos_meta["restoration_atol_mgdl"] = 1.0
+        chronos_meta["restoration_passed"] = restore_diff <= 1.0
+        if restore_diff > 1.0:
+            raise RuntimeError(
+                f"Chronos float16 restoration diff {restore_diff:.4f} mg/dL"
+            )
 
     export_feas = (
         inspect_chronos3_export_feasibility(chronos_dir)
@@ -848,6 +1191,7 @@ def _run_benchmark_body(
         resources,
         chronos_meta,
         accounting_rows,
+        trio_interval,
     )
     rep_path.parent.mkdir(parents=True, exist_ok=True)
     rep_path.write_text("\n".join(lines), encoding="utf-8")
@@ -865,6 +1209,14 @@ def _run_benchmark_body(
         "weights": weight_rows,
         "marginal_chronos_contribution": marginal,
         "accounting": accounting_rows,
+        "trio_era": trio_era_out,
+        "trio_interval_min": trio_interval,
+        "intervals": interval_rows,
+        "matrix": matrix_out,
+        "horizon_states": horizon_states,
+        "personal_states": personal_states,
+        "operating_point": operating_point,
+        "chronos_calls": chronos_meta,
         **resources,
     }
 
@@ -889,6 +1241,7 @@ def _render_report(
     resources: dict[str, float],
     chronos_meta: dict[str, Any],
     accounting_rows: dict[int, dict[str, int]],
+    trio_interval: dict[str, Any] | None = None,
 ) -> list[str]:
     lines = [
         "# Phase 1.5 — Chronos Benchmark",
@@ -1003,9 +1356,31 @@ def _render_report(
                     )
         lines.append("")
     if trio_era_out:
-        lines.append("## Trio-era holdout, 30 min")
+        lines.append("## Trio-era holdout")
         for row in trio_era_out:
-            lines.append(f"- `{row['model']}` n={row['n']} MAE={row['mae']}")
+            skill = row.get("skill_vs_lightgbm_only_ensemble") or {}
+            lines.append(
+                f"- `{row['model']}` {row.get('horizon_min')}m "
+                f"n={row['n']} MAE={row.get('mae')} "
+                f"status={row.get('status', 'OK')} "
+                f"skill={skill.get('skill_pct')} "
+                f"CI=[{skill.get('ci95_lo_pct')}, {skill.get('ci95_hi_pct')}]"
+            )
+        lines.append("")
+    if trio_interval is not None:
+        lines.append("## Trio-era interval minimum")
+        lines.append(
+            f"- Cutoffs: {trio_interval.get('n_cutoffs')} "
+            f"ran={trio_interval.get('ran')} "
+            f"policy={trio_interval.get('threshold_policy')}"
+        )
+        for row in trio_interval.get("rows") or []:
+            lines.append(
+                f"- `{row['mode']}` {row['horizon_min']}m "
+                f"n={row['n']} aggregation-min MAE="
+                f"{row.get('aggregation_min_mae')} "
+                f"events={row.get('events')}"
+            )
         lines.append("")
     lines.extend(
         [

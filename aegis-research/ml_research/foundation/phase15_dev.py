@@ -132,6 +132,20 @@ def select_event_batch(
     }
 
 
+def holdout_operating_point() -> dict[str, Any]:
+    """Resource-finalist point for both Chronos modes on the holdout."""
+    batch = select_event_batch()
+    return {
+        "context_len": 2016,
+        "dtype_name": "float16",
+        "batch_size": int(batch["batch_size"]),
+        "cross_learning": False,
+        "chunk_size": 128,
+        "iana_zone": "America/Los_Angeles",
+        "source": "phase15b_resource_finalist",
+    }
+
+
 def event_pass_plan(finalists: dict[str, Any]) -> list[dict[str, Any]]:
     """Dense interval jobs. Wearables uses the resource finalist.
 
