@@ -130,7 +130,7 @@ final class LightweightModelTests: XCTestCase {
         let abstained = try abstaining.predict([-999])
         XCTAssertTrue(abstained.abstained)
         XCTAssertNil(abstained.pointMgDl)
-        XCTAssertEqual(abstained.abstentionReason, "missing_fraction")
+        XCTAssertEqual(abstained.abstentionReason, "missing_features")
 
         let low = try load(
             ridge(
@@ -142,7 +142,7 @@ final class LightweightModelTests: XCTestCase {
                 maxCgm: 400
             )
         )
-        XCTAssertEqual(try low.predict([20]).abstentionReason, "outside_range")
+        XCTAssertEqual(try low.predict([20]).abstentionReason, "cgm_out_of_range")
         XCTAssertEqual(try low.predict([100]).pointMgDl, 10)
         XCTAssertNil(try low.predict([Double.nan]).abstentionReason)
 
@@ -166,32 +166,29 @@ final class LightweightModelTests: XCTestCase {
         var categorical = treeModel(defaultLeft: true)
         categorical.trees?.trees[0].nodes[0].decisionType = "=="
         XCTAssertThrowsError(try categorical.sealed()) { error in
-            XCTAssertEqual(error as? LightweightModelError, .malformed("decision_type"))
+            XCTAssertEqual(error as? LightweightModelError, .malformed("categorical"))
         }
 
-        var tooMany = treeModel(defaultLeft: true)
-        tooMany.trees = TreeBooster(
-            trees: (0..<(LightweightModelLimits.maxTrees + 1)).map { _ in leafTree(1) }
-        )
-        XCTAssertThrowsError(try tooMany.sealed()) { error in
-            XCTAssertEqual(error as? LightweightModelError, .bounds("tree_count"))
+        XCTAssertThrowsError(try LightweightModelLimits.enforce(totalNodes: LightweightModelLimits.maxTotalNodes + 1)) { error in
+            XCTAssertEqual(error as? LightweightModelError, .bounds("total_nodes"))
         }
 
         var deep = treeModel(defaultLeft: true)
         var nodes: [LightweightNode] = []
-        for index in 0..<8 {
+        let splits = LightweightModelLimits.maxDepth + 1
+        for index in 0..<splits {
             nodes.append(.split(
                 nodeID: index,
                 feature: 0,
                 threshold: 0,
                 left: index + 1,
-                right: 9 + index,
+                right: splits + 1 + index,
                 defaultLeft: true
             ))
         }
-        nodes.append(.split(nodeID: 8, feature: 0, threshold: 0, left: 18, right: 17, defaultLeft: true))
-        for offset in 0..<10 {
-            nodes.append(.leaf(0, nodeID: 9 + offset))
+        nodes.append(.leaf(0, nodeID: splits))
+        for index in 0..<splits {
+            nodes.append(.leaf(0, nodeID: splits + 1 + index))
         }
         deep.trees = TreeBooster(trees: [LightweightTree(nodes: nodes)])
         XCTAssertThrowsError(try deep.sealed()) { error in

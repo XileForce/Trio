@@ -1,10 +1,66 @@
 import Foundation
 
 public enum LightweightModelLimits {
-    public static let maxTrees = 64
-    public static let maxDepth = 8
-    public static let maxNodesPerTree = 256
+    public static let maxArtifactBytes = 16 * 1024 * 1024
+    public static let maxTotalNodes = 1_000_000
+    public static let maxNodesPerTree = 65_536
+    public static let maxDepth = 64
     public static let maxFeatures = 128
+    public static let researchOnlyApproval = "research_only_unapproved"
+
+    public static func enforce(totalNodes: Int) throws {
+        if totalNodes > maxTotalNodes {
+            throw LightweightModelError.bounds("total_nodes")
+        }
+    }
+
+    public static func enforce(nodesInTree: Int) throws {
+        if nodesInTree > maxNodesPerTree {
+            throw LightweightModelError.bounds("node_count")
+        }
+    }
+}
+
+extension LightweightModelError {
+    /// Phrase the shared malformed-fixture contract expects to see.
+    public var contractNote: String {
+        switch self {
+        case .bounds("artifact_bytes"):
+            return "MAX_ARTIFACT_BYTES"
+        case .bounds("node_count"):
+            return "MAX_NODES_PER_TREE"
+        case .bounds("total_nodes"):
+            return "MAX_TOTAL_NODES"
+        case .bounds("depth"):
+            return "MAX_TREE_DEPTH"
+        case .malformed("tree_cycle_or_index"):
+            return "cycle"
+        case .malformed("unreachable_node"):
+            return "unreachable"
+        case .malformed("decision_type"):
+            return "decision_type"
+        case .malformed("categorical"):
+            return "categorical"
+        case .malformed("nan_threshold"), .malformed("non_finite_scalar"), .malformed("non_finite_impute"), .malformed("non_finite_scaler"):
+            return "not finite"
+        case .malformed("calibration_method"):
+            return "calibration method"
+        case .malformed("calibration_ordering"):
+            return "calibration ordering"
+        case .hashMismatch:
+            return "integrity_sha256"
+        case .malformed("treatment_claim"):
+            return "treatment authorization"
+        case .malformed(let detail):
+            return detail
+        case .bounds(let detail):
+            return detail
+        case .unsupportedFamily(let family):
+            return family
+        case .featureCountMismatch:
+            return "feature_count"
+        }
+    }
 }
 
 public enum LightweightModelError: Error, Equatable, Sendable {
@@ -163,22 +219,123 @@ public struct CalibrationSpec: Equatable, Sendable {
     public static let none = CalibrationSpec(method: "none")
 }
 
+public struct FeatureBound: Equatable, Sendable {
+    public var lower: Double
+    public var upper: Double
+
+    public init(lower: Double, upper: Double) {
+        self.lower = lower
+        self.upper = upper
+    }
+}
+
+/// Optional request context for `aegis.abstention.v1`.
+/// A declared condition whose value is missing abstains. Undeclared conditions are not inferred.
+public struct EvaluationContext: Equatable, Sendable {
+    public var inputSchemaVersion: String?
+    public var dataAgeSeconds: Double?
+    public var observationStalenessSeconds: Double?
+    public var eligibilityFlags: Set<String>
+
+    public init(
+        inputSchemaVersion: String? = nil,
+        dataAgeSeconds: Double? = nil,
+        observationStalenessSeconds: Double? = nil,
+        eligibilityFlags: Set<String> = []
+    ) {
+        self.inputSchemaVersion = inputSchemaVersion
+        self.dataAgeSeconds = dataAgeSeconds
+        self.observationStalenessSeconds = observationStalenessSeconds
+        self.eligibilityFlags = eligibilityFlags
+    }
+
+    public static let unspecified = EvaluationContext()
+}
+
 public struct AbstentionSpec: Equatable, Sendable {
     public var minFiniteFeatures: Int
     public var maxMissingFraction: Double
     public var minCgmMgDl: Double
     public var maxCgmMgDl: Double
+    public var schemaVersion: String?
+    public var requiredInputSchemaVersion: String?
+    public var maxDataAgeSeconds: Double?
+    public var maxObservationStalenessSeconds: Double?
+    public var maxIntervalWidthMgDl: Double?
+    public var oodFeatureBounds: [String: FeatureBound]?
+    public var requiredEligibilityFlags: [String]?
+    public var supportedConditions: [String]?
+    public var unsupportedRequiredConditions: [String]?
+    public var declaredCompleteness: String?
+    /// Keys present in the source JSON. Absent keys stay out of the integrity digest.
+    var canonicalKeys: Set<String>
 
     public init(
         minFiniteFeatures: Int,
         maxMissingFraction: Double,
         minCgmMgDl: Double,
-        maxCgmMgDl: Double
+        maxCgmMgDl: Double,
+        schemaVersion: String? = nil,
+        requiredInputSchemaVersion: String? = nil,
+        maxDataAgeSeconds: Double? = nil,
+        maxObservationStalenessSeconds: Double? = nil,
+        maxIntervalWidthMgDl: Double? = nil,
+        oodFeatureBounds: [String: FeatureBound]? = nil,
+        requiredEligibilityFlags: [String]? = nil,
+        supportedConditions: [String]? = nil,
+        unsupportedRequiredConditions: [String]? = nil,
+        declaredCompleteness: String? = nil
     ) {
         self.minFiniteFeatures = minFiniteFeatures
         self.maxMissingFraction = maxMissingFraction
         self.minCgmMgDl = minCgmMgDl
         self.maxCgmMgDl = maxCgmMgDl
+        self.schemaVersion = schemaVersion
+        self.requiredInputSchemaVersion = requiredInputSchemaVersion
+        self.maxDataAgeSeconds = maxDataAgeSeconds
+        self.maxObservationStalenessSeconds = maxObservationStalenessSeconds
+        self.maxIntervalWidthMgDl = maxIntervalWidthMgDl
+        self.oodFeatureBounds = oodFeatureBounds
+        self.requiredEligibilityFlags = requiredEligibilityFlags
+        self.supportedConditions = supportedConditions
+        self.unsupportedRequiredConditions = unsupportedRequiredConditions
+        self.declaredCompleteness = declaredCompleteness
+        var keys: Set<String> = [
+            "max_cgm_mg_dl", "max_missing_fraction", "min_cgm_mg_dl", "min_finite_features",
+        ]
+        if schemaVersion != nil { keys.insert("schema_version") }
+        if requiredInputSchemaVersion != nil { keys.insert("required_input_schema_version") }
+        if maxDataAgeSeconds != nil { keys.insert("max_data_age_seconds") }
+        if maxObservationStalenessSeconds != nil { keys.insert("max_observation_staleness_seconds") }
+        if maxIntervalWidthMgDl != nil { keys.insert("max_interval_width_mg_dl") }
+        if oodFeatureBounds != nil { keys.insert("ood_feature_bounds") }
+        if requiredEligibilityFlags != nil { keys.insert("required_eligibility_flags") }
+        if supportedConditions != nil { keys.insert("supported_conditions") }
+        if unsupportedRequiredConditions != nil { keys.insert("unsupported_required_conditions") }
+        if declaredCompleteness != nil { keys.insert("research_runtime_completeness") }
+        self.canonicalKeys = keys
+    }
+
+    /// Conditions a complete `aegis.abstention.v1` block declares, in contract order.
+    public var omittedConditions: [String] {
+        var names: [String] = []
+        if requiredInputSchemaVersion == nil { names.append("input_schema_version") }
+        if maxDataAgeSeconds == nil { names.append("data_freshness") }
+        if maxObservationStalenessSeconds == nil { names.append("observation_staleness") }
+        if requiredEligibilityFlags == nil { names.append("model_eligibility_flags") }
+        if maxIntervalWidthMgDl == nil { names.append("forecast_uncertainty_width") }
+        if oodFeatureBounds == nil { names.append("ood_feature_bounds") }
+        return names
+    }
+
+    public var researchRuntimeCompleteness: String {
+        if let unsupported = unsupportedRequiredConditions, unsupported.isEmpty == false {
+            return "incomplete_research_runtime"
+        }
+        if omittedConditions.isEmpty == false {
+            return "incomplete_research_runtime"
+        }
+        return declaredCompleteness ?? "complete_for_declared_contract"
     }
 }
 
@@ -187,6 +344,10 @@ public struct LightweightPrediction: Equatable, Sendable {
     public var quantiles: [String: Double]
     public var abstained: Bool
     public var abstentionReason: String?
+    public var runtimeStatus: String
+    public var researchRuntimeCompleteness: String
+    public var omittedConditions: [String]
+    public var unsupportedRequiredConditions: [String]
 
     public var q05: Double? { quantiles["0.05"] }
     public var q95: Double? { quantiles["0.95"] }
@@ -195,12 +356,20 @@ public struct LightweightPrediction: Equatable, Sendable {
         pointMgDl: Double?,
         quantiles: [String: Double],
         abstained: Bool,
-        abstentionReason: String?
+        abstentionReason: String?,
+        runtimeStatus: String = "incomplete_research_runtime",
+        researchRuntimeCompleteness: String = "incomplete_research_runtime",
+        omittedConditions: [String] = [],
+        unsupportedRequiredConditions: [String] = []
     ) {
         self.pointMgDl = pointMgDl
         self.quantiles = quantiles
         self.abstained = abstained
         self.abstentionReason = abstentionReason
+        self.runtimeStatus = runtimeStatus
+        self.researchRuntimeCompleteness = researchRuntimeCompleteness
+        self.omittedConditions = omittedConditions
+        self.unsupportedRequiredConditions = unsupportedRequiredConditions
     }
 }
 
@@ -230,6 +399,8 @@ public struct LightweightModelArtifact: Equatable, Sendable {
     public var preprocessing: PreprocessingSpec
     public var calibration: CalibrationSpec
     public var abstention: AbstentionSpec
+    /// Present only when the export wrote it. Successful parsing is not treatment approval.
+    public var approvalStatus: String?
     public var ridge: RidgeSpec?
     public var trees: TreeBooster?
     public var quantileHeads: [String: QuantileHead]
@@ -245,6 +416,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         preprocessing: PreprocessingSpec,
         calibration: CalibrationSpec = .none,
         abstention: AbstentionSpec,
+        approvalStatus: String? = nil,
         ridge: RidgeSpec? = nil,
         trees: TreeBooster? = nil,
         quantileHeads: [String: QuantileHead] = [:],
@@ -259,6 +431,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         self.preprocessing = preprocessing
         self.calibration = calibration
         self.abstention = abstention
+        self.approvalStatus = approvalStatus
         self.ridge = ridge
         self.trees = trees
         self.quantileHeads = quantileHeads
@@ -284,53 +457,80 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         return Data(try PythonCanonicalJSON.render(pairs).utf8)
     }
 
-    public func predict(_ features: [Double]) throws -> LightweightPrediction {
+    public func predict(
+        _ features: [Double],
+        context: EvaluationContext = .unspecified
+    ) throws -> LightweightPrediction {
         try predict(features.map { value -> Double? in
             if value.isNaN { return nil }
             if let missingSentinel, value == missingSentinel { return nil }
             return value
-        })
+        }, context: context)
     }
 
-    public func predict(_ features: [Double?]) throws -> LightweightPrediction {
+    public func predict(
+        _ features: [Double?],
+        context: EvaluationContext = .unspecified
+    ) throws -> LightweightPrediction {
         try validateIntegrity()
+        return try predictWithoutIntegrity(features, context: context)
+    }
+
+    func predictWithoutIntegrity(
+        _ features: [Double?],
+        context: EvaluationContext
+    ) throws -> LightweightPrediction {
         guard features.count == featureNames.count else {
             throw LightweightModelError.featureCountMismatch(features.count, featureNames.count)
         }
-        if let reason = abstain(features) {
-            return abstained(reason)
+        if let reason = preAbstain(features, context: context) {
+            return finish(abstained(reason))
         }
+        let calibrated = try calibratedQuantiles(features)
+        return assemble(calibrated, features: features, context: context)
+    }
+
+    func calibratedQuantiles(_ features: [Double?]) throws -> (Double, Double, Double) {
         switch modelFamily {
         case "ridge_ar":
             let point = try ridgePoint(features)
-            let calibrated = try applyCalibration(point: point, q05: point, q95: point)
-            return publish(calibrated)
+            return try applyCalibration(point: point, q05: point, q95: point)
         case "lightgbm_direct":
             let point = try boosterScore(try requireTrees(), features)
             let raw05 = try boosterScore(try requireHead("0.05"), features)
             let raw95 = try boosterScore(try requireHead("0.95"), features)
-            let crossed = try applyCalibration(
+            return try applyCalibration(
                 point: point,
                 q05: min(raw05, point),
                 q95: max(raw95, point)
             )
-            return publish(crossed)
         case "lightgbm_hybrid_ridge":
             let statistical = try ridgePoint(features)
             let residual = try boosterScore(try requireTrees(), features)
             let raw05 = try boosterScore(try requireHead("0.05"), features)
             let raw95 = try boosterScore(try requireHead("0.95"), features)
-            let crossed05 = min(raw05, residual)
-            let crossed95 = max(raw95, residual)
-            let calibrated = try applyCalibration(
+            return try applyCalibration(
                 point: statistical + residual,
-                q05: statistical + crossed05,
-                q95: statistical + crossed95
+                q05: statistical + min(raw05, residual),
+                q95: statistical + max(raw95, residual)
             )
-            return publish(calibrated)
         default:
             throw LightweightModelError.unsupportedFamily(modelFamily)
         }
+    }
+
+    func assemble(
+        _ calibrated: (Double, Double, Double),
+        features: [Double?],
+        context: EvaluationContext
+    ) -> LightweightPrediction {
+        if let reason = preAbstain(features, context: context) {
+            return finish(abstained(reason))
+        }
+        if let reason = postAbstain(q05: calibrated.1, q95: calibrated.2) {
+            return finish(abstained(reason))
+        }
+        return finish(publish(calibrated))
     }
 
     /// Leaf reached by one point-booster tree. Branch probes use this.
@@ -382,7 +582,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
             guard means.count == featureNames.count, stds.count == featureNames.count else {
                 throw LightweightModelError.malformed("scaler")
             }
-            guard means.allSatisfy(\.isFinite), stds.allSatisfy(\.isFinite) else {
+            guard means.allSatisfy(\.isFinite), stds.allSatisfy({ $0.isFinite && $0 >= 0 }) else {
                 throw LightweightModelError.malformed("non_finite_scaler")
             }
         default:
@@ -390,6 +590,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         }
         try validateCalibration()
         try validateAbstention()
+        try validateApproval()
         switch modelFamily {
         case "ridge_ar":
             guard let ridge, trees == nil, quantileHeads.isEmpty else {
@@ -414,16 +615,30 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         default:
             throw LightweightModelError.unsupportedFamily(modelFamily)
         }
-        var treeCount = trees?.trees.count ?? 0
+        var totalNodes = 0
+        var boosters: [TreeBooster] = []
         if let trees {
-            try validate(trees)
+            boosters.append(trees)
         }
-        for head in quantileHeads.values {
-            treeCount += head.trees.trees.count
-            try validate(head.trees)
+        for key in quantileHeads.keys.sorted() {
+            boosters.append(quantileHeads[key]!.trees)
         }
-        if treeCount > LightweightModelLimits.maxTrees {
-            throw LightweightModelError.bounds("tree_count")
+        for booster in boosters {
+            for tree in booster.trees {
+                try LightweightModelLimits.enforce(nodesInTree: tree.nodes.count)
+                totalNodes += tree.nodes.count
+            }
+        }
+        try LightweightModelLimits.enforce(totalNodes: totalNodes)
+        for booster in boosters {
+            try validate(booster)
+        }
+    }
+
+    private func validateApproval() throws {
+        guard let approvalStatus else { return }
+        guard approvalStatus == LightweightModelLimits.researchOnlyApproval else {
+            throw LightweightModelError.malformed("treatment_claim")
         }
     }
 
@@ -441,12 +656,19 @@ public struct LightweightModelArtifact: Equatable, Sendable {
             throw LightweightModelError.malformed("calibration")
         }
         switch calibration.method {
-        case "none", "fixed_offset", "additive":
+        case "none", "additive":
             if let qHat = calibration.qHat {
                 guard qHat.isFinite else { throw LightweightModelError.malformed("calibration") }
             }
+        case "fixed_offset":
+            if let qHat = calibration.qHat {
+                guard qHat.isFinite else { throw LightweightModelError.malformed("calibration") }
+            }
+            guard calibration.lowerOffset <= calibration.upperOffset else {
+                throw LightweightModelError.malformed("calibration_ordering")
+            }
         case "split_conformal":
-            guard let qHat = calibration.qHat, qHat.isFinite else {
+            guard let qHat = calibration.qHat, qHat.isFinite, qHat >= 0 else {
                 throw LightweightModelError.malformed("calibration")
             }
         default:
@@ -528,6 +750,9 @@ public struct LightweightModelArtifact: Equatable, Sendable {
             }
             return
         }
+        if node.decisionType == "==" {
+            throw LightweightModelError.malformed("categorical")
+        }
         guard node.decisionType == "<=" else {
             throw LightweightModelError.malformed("decision_type")
         }
@@ -552,26 +777,62 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         try walkStructure(right, depth: depth + 1, byID: byID, seen: &seen, stack: next)
     }
 
-    private func abstain(_ features: [Double?]) -> String? {
+    func preAbstain(_ features: [Double?], context: EvaluationContext) -> String? {
+        if let unsupported = abstention.unsupportedRequiredConditions, unsupported.isEmpty == false {
+            return "incomplete_research_runtime"
+        }
+        if let required = abstention.requiredInputSchemaVersion {
+            guard context.inputSchemaVersion == required else {
+                return "unsupported_input_schema"
+            }
+        }
+        if let maxAge = abstention.maxDataAgeSeconds {
+            guard let age = context.dataAgeSeconds, age.isFinite, age <= maxAge else {
+                return "stale_data_freshness"
+            }
+        }
+        if let maxStale = abstention.maxObservationStalenessSeconds {
+            guard let stale = context.observationStalenessSeconds, stale.isFinite, stale <= maxStale else {
+                return "stale_observation"
+            }
+        }
+        if let requiredFlags = abstention.requiredEligibilityFlags {
+            for flag in requiredFlags where context.eligibilityFlags.contains(flag) == false {
+                return "ineligible_model_context"
+            }
+        }
         let finite = features.reduce(0) { $0 + (isMissing($1) ? 0 : 1) }
         let missing = features.count - finite
-        if finite < abstention.minFiniteFeatures {
-            return "min_finite_features"
-        }
-        if Double(missing) / Double(features.count) > abstention.maxMissingFraction {
-            return "missing_fraction"
+        if finite < abstention.minFiniteFeatures || Double(missing) / Double(features.count) > abstention.maxMissingFraction {
+            return "missing_features"
         }
         let cgmIndex = featureNames.firstIndex(of: "bg_now") ?? 0
         let cgm = features[cgmIndex]
         if isMissing(cgm) == false, let cgm {
             if cgm < abstention.minCgmMgDl || cgm > abstention.maxCgmMgDl {
-                return "outside_range"
+                return "cgm_out_of_range"
+            }
+        }
+        if let bounds = abstention.oodFeatureBounds {
+            for (index, name) in featureNames.enumerated() {
+                guard let bound = bounds[name], let value = features[index], isMissing(value) == false else { continue }
+                if value < bound.lower || value > bound.upper {
+                    return "ood_feature_value"
+                }
             }
         }
         return nil
     }
 
-    private func ridgePoint(_ features: [Double?]) throws -> Double {
+    func postAbstain(q05: Double, q95: Double) -> String? {
+        guard let maxWidth = abstention.maxIntervalWidthMgDl else { return nil }
+        if (q95 - q05) > maxWidth {
+            return "excessive_forecast_uncertainty"
+        }
+        return nil
+    }
+
+    func ridgePoint(_ features: [Double?]) throws -> Double {
         guard let ridge else { throw LightweightModelError.malformed("ridge_missing") }
         var total = ridge.intercept
         for index in features.indices {
@@ -671,14 +932,14 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         }
     }
 
-    private func isMissing(_ value: Double?) -> Bool {
+    func isMissing(_ value: Double?) -> Bool {
         guard let value else { return true }
         if value.isNaN { return true }
         if let missingSentinel, value == missingSentinel { return true }
         return false
     }
 
-    private func applyCalibration(point: Double, q05: Double, q95: Double) throws -> (Double, Double, Double) {
+    func applyCalibration(point: Double, q05: Double, q95: Double) throws -> (Double, Double, Double) {
         switch calibration.method {
         case "none":
             return (point, q05, q95)
@@ -696,7 +957,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         }
     }
 
-    private func publish(_ values: (Double, Double, Double)) -> LightweightPrediction {
+    func publish(_ values: (Double, Double, Double)) -> LightweightPrediction {
         let (point, q05, q95) = values
         guard point.isFinite, q05.isFinite, q95.isFinite else {
             return abstained("non_finite")
@@ -709,8 +970,17 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         )
     }
 
-    private func abstained(_ reason: String) -> LightweightPrediction {
+    func abstained(_ reason: String) -> LightweightPrediction {
         LightweightPrediction(pointMgDl: nil, quantiles: [:], abstained: true, abstentionReason: reason)
+    }
+
+    func finish(_ prediction: LightweightPrediction) -> LightweightPrediction {
+        var copy = prediction
+        copy.runtimeStatus = abstention.researchRuntimeCompleteness
+        copy.researchRuntimeCompleteness = abstention.researchRuntimeCompleteness
+        copy.omittedConditions = abstention.omittedConditions
+        copy.unsupportedRequiredConditions = abstention.unsupportedRequiredConditions ?? []
+        return copy
     }
 
     private func canonicalPairs() throws -> [(String, PythonCanonicalJSON.Value)] {
@@ -725,6 +995,9 @@ public struct LightweightModelArtifact: Equatable, Sendable {
             ("preprocessing", try preprocessing.canonicalValue()),
             ("schema_version", .string(schemaVersion)),
         ]
+        if let approvalStatus {
+            pairs.append(("approval_status", .string(approvalStatus)))
+        }
         if quantileHeads.isEmpty == false {
             var heads: [(String, PythonCanonicalJSON.Value)] = []
             for key in quantileHeads.keys.sorted() {
@@ -779,12 +1052,57 @@ extension CalibrationSpec {
 
 extension AbstentionSpec {
     func canonicalValue() throws -> PythonCanonicalJSON.Value {
-        .object([
-            ("max_cgm_mg_dl", try PythonCanonicalJSON.finiteDouble(maxCgmMgDl)),
-            ("max_missing_fraction", try PythonCanonicalJSON.finiteDouble(maxMissingFraction)),
-            ("min_cgm_mg_dl", try PythonCanonicalJSON.finiteDouble(minCgmMgDl)),
-            ("min_finite_features", .int(minFiniteFeatures)),
-        ])
+        var pairs: [(String, PythonCanonicalJSON.Value)] = []
+        func add(_ key: String, _ value: PythonCanonicalJSON.Value) {
+            if canonicalKeys.contains(key) {
+                pairs.append((key, value))
+            }
+        }
+        add("max_cgm_mg_dl", try PythonCanonicalJSON.finiteDouble(maxCgmMgDl))
+        if let maxDataAgeSeconds {
+            add("max_data_age_seconds", try PythonCanonicalJSON.finiteDouble(maxDataAgeSeconds))
+        }
+        if let maxIntervalWidthMgDl {
+            add("max_interval_width_mg_dl", try PythonCanonicalJSON.finiteDouble(maxIntervalWidthMgDl))
+        }
+        add("max_missing_fraction", try PythonCanonicalJSON.finiteDouble(maxMissingFraction))
+        if let maxObservationStalenessSeconds {
+            add("max_observation_staleness_seconds", try PythonCanonicalJSON.finiteDouble(maxObservationStalenessSeconds))
+        }
+        add("min_cgm_mg_dl", try PythonCanonicalJSON.finiteDouble(minCgmMgDl))
+        add("min_finite_features", .int(minFiniteFeatures))
+        if let bounds = oodFeatureBounds {
+            let entries: [(String, PythonCanonicalJSON.Value)] = try bounds.keys.sorted().map { key in
+                let bound = bounds[key]!
+                return (
+                    key,
+                    .array([
+                        try PythonCanonicalJSON.finiteDouble(bound.lower),
+                        try PythonCanonicalJSON.finiteDouble(bound.upper),
+                    ])
+                )
+            }
+            add("ood_feature_bounds", .object(entries))
+        }
+        if let requiredEligibilityFlags {
+            add("required_eligibility_flags", .array(requiredEligibilityFlags.map { .string($0) }))
+        }
+        if let requiredInputSchemaVersion {
+            add("required_input_schema_version", .string(requiredInputSchemaVersion))
+        }
+        if let declaredCompleteness {
+            add("research_runtime_completeness", .string(declaredCompleteness))
+        }
+        if let schemaVersion {
+            add("schema_version", .string(schemaVersion))
+        }
+        if let supportedConditions {
+            add("supported_conditions", .array(supportedConditions.map { .string($0) }))
+        }
+        if let unsupportedRequiredConditions {
+            add("unsupported_required_conditions", .array(unsupportedRequiredConditions.map { .string($0) }))
+        }
+        return .object(pairs)
     }
 }
 
@@ -960,6 +1278,7 @@ extension LightweightModelArtifact: Decodable {
         case preprocessing
         case calibration
         case abstention
+        case approvalStatus = "approval_status"
         case ridge
         case trees
         case quantileHeads = "quantile_heads"
@@ -977,6 +1296,7 @@ extension LightweightModelArtifact: Decodable {
         preprocessing = try container.decode(PreprocessingSpec.self, forKey: .preprocessing)
         calibration = try container.decode(CalibrationSpec.self, forKey: .calibration)
         abstention = try container.decode(AbstentionSpec.self, forKey: .abstention)
+        approvalStatus = try container.decodeIfPresent(String.self, forKey: .approvalStatus)
         ridge = try container.decodeIfPresent(RidgeSpec.self, forKey: .ridge)
         trees = try container.decodeIfPresent(TreeBooster.self, forKey: .trees)
         quantileHeads = try container.decodeIfPresent([String: QuantileHead].self, forKey: .quantileHeads) ?? [:]
@@ -1035,6 +1355,16 @@ extension AbstentionSpec: Decodable {
         case maxMissingFraction = "max_missing_fraction"
         case minCgmMgDl = "min_cgm_mg_dl"
         case maxCgmMgDl = "max_cgm_mg_dl"
+        case schemaVersion = "schema_version"
+        case requiredInputSchemaVersion = "required_input_schema_version"
+        case maxDataAgeSeconds = "max_data_age_seconds"
+        case maxObservationStalenessSeconds = "max_observation_staleness_seconds"
+        case maxIntervalWidthMgDl = "max_interval_width_mg_dl"
+        case oodFeatureBounds = "ood_feature_bounds"
+        case requiredEligibilityFlags = "required_eligibility_flags"
+        case supportedConditions = "supported_conditions"
+        case unsupportedRequiredConditions = "unsupported_required_conditions"
+        case declaredCompleteness = "research_runtime_completeness"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1043,6 +1373,34 @@ extension AbstentionSpec: Decodable {
         maxMissingFraction = try container.decode(Double.self, forKey: .maxMissingFraction)
         minCgmMgDl = try container.decode(Double.self, forKey: .minCgmMgDl)
         maxCgmMgDl = try container.decode(Double.self, forKey: .maxCgmMgDl)
+        schemaVersion = try container.decodeIfPresent(String.self, forKey: .schemaVersion)
+        requiredInputSchemaVersion = try container.decodeIfPresent(String.self, forKey: .requiredInputSchemaVersion)
+        maxDataAgeSeconds = try container.decodeIfPresent(Double.self, forKey: .maxDataAgeSeconds)
+        maxObservationStalenessSeconds = try container.decodeIfPresent(Double.self, forKey: .maxObservationStalenessSeconds)
+        maxIntervalWidthMgDl = try container.decodeIfPresent(Double.self, forKey: .maxIntervalWidthMgDl)
+        if let rawBounds = try container.decodeIfPresent([String: [Double]].self, forKey: .oodFeatureBounds) {
+            var bounds: [String: FeatureBound] = [:]
+            for (name, pair) in rawBounds {
+                guard pair.count == 2 else { throw LightweightModelError.malformed("ood_feature_bounds") }
+                bounds[name] = FeatureBound(lower: pair[0], upper: pair[1])
+            }
+            oodFeatureBounds = bounds
+        } else {
+            oodFeatureBounds = nil
+        }
+        requiredEligibilityFlags = try container.decodeIfPresent([String].self, forKey: .requiredEligibilityFlags)
+        supportedConditions = try container.decodeIfPresent([String].self, forKey: .supportedConditions)
+        unsupportedRequiredConditions = try container.decodeIfPresent([String].self, forKey: .unsupportedRequiredConditions)
+        declaredCompleteness = try container.decodeIfPresent(String.self, forKey: .declaredCompleteness)
+        var keys: Set<String> = [
+            "max_cgm_mg_dl", "max_missing_fraction", "min_cgm_mg_dl", "min_finite_features",
+        ]
+        for key in container.allKeys {
+            if let name = key.stringValue as String? {
+                keys.insert(name)
+            }
+        }
+        canonicalKeys = keys
     }
 }
 
@@ -1112,6 +1470,9 @@ public struct LightweightResearchModel: ResearchModel, Sendable {
     }
 
     public init(artifactData: Data) throws {
+        if artifactData.count > LightweightModelLimits.maxArtifactBytes {
+            throw LightweightModelError.bounds("artifact_bytes")
+        }
         let decoded: LightweightModelArtifact
         do {
             decoded = try JSONDecoder().decode(LightweightModelArtifact.self, from: artifactData)

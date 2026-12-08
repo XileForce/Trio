@@ -25,7 +25,14 @@ final class GoldenParityTests: XCTestCase {
                 XCTFail("missing model \(sample.modelFamily)")
                 continue
             }
-            let prediction = try artifact.predict(sample.features)
+            let prediction = try artifact.predict(sample.features, context: sample.context.evaluationContext)
+            let compiled = try CompiledLightweightModel(artifact: artifact)
+            let compiledPrediction = try compiled.predict(sample.features, context: sample.context.evaluationContext)
+            XCTAssertEqual(compiledPrediction.pointMgDl, prediction.pointMgDl, sample.id)
+            XCTAssertEqual(compiledPrediction.q05, prediction.q05, sample.id)
+            XCTAssertEqual(compiledPrediction.q95, prediction.q95, sample.id)
+            XCTAssertEqual(compiledPrediction.abstained, prediction.abstained, sample.id)
+            XCTAssertEqual(compiledPrediction.abstentionReason, prediction.abstentionReason, sample.id)
             if sample.expected.abstained {
                 XCTAssertTrue(prediction.abstained, sample.id)
                 XCTAssertNil(prediction.pointMgDl, sample.id)
@@ -58,18 +65,19 @@ final class GoldenParityTests: XCTestCase {
         XCTAssertEqual(libraryError["lightgbm_direct"], 0)
 
         let direct = try XCTUnwrap(models["lightgbm_direct"])
+        let compiledDirect = try CompiledLightweightModel(artifact: direct)
         for probe in bundle.branchProbes {
             XCTAssertEqual(probe.modelID, direct.modelID)
             XCTAssertEqual(
-                try direct.pointTreeLeaf(treeIndex: probe.treeIndex, features: probe.leftFeatures),
+                try compiledDirect.pointTreeLeaf(treeIndex: probe.treeIndex, features: probe.leftFeatures),
                 probe.expectedLeftLeaf
             )
             XCTAssertEqual(
-                try direct.pointTreeLeaf(treeIndex: probe.treeIndex, features: probe.rightFeatures),
+                try compiledDirect.pointTreeLeaf(treeIndex: probe.treeIndex, features: probe.rightFeatures),
                 probe.expectedRightLeaf
             )
             XCTAssertEqual(
-                try direct.pointTreeLeaf(treeIndex: probe.treeIndex, features: probe.missingFeatures),
+                try compiledDirect.pointTreeLeaf(treeIndex: probe.treeIndex, features: probe.missingFeatures),
                 probe.expectedMissingLeaf
             )
         }
@@ -120,6 +128,7 @@ private struct GoldenCase: Decodable {
     var id: String
     var modelFamily: String
     var features: [Double?]
+    var context: GoldenContext
     var expected: GoldenOutput
     var library: GoldenOutput?
 
@@ -127,8 +136,32 @@ private struct GoldenCase: Decodable {
         case id
         case modelFamily = "model_family"
         case features
+        case context
         case expected
         case library
+    }
+}
+
+private struct GoldenContext: Decodable {
+    var inputSchemaVersion: String?
+    var dataAgeSeconds: Double?
+    var observationStalenessSeconds: Double?
+    var eligibilityFlags: [String]
+
+    var evaluationContext: EvaluationContext {
+        EvaluationContext(
+            inputSchemaVersion: inputSchemaVersion,
+            dataAgeSeconds: dataAgeSeconds,
+            observationStalenessSeconds: observationStalenessSeconds,
+            eligibilityFlags: Set(eligibilityFlags)
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inputSchemaVersion = "input_schema_version"
+        case dataAgeSeconds = "data_age_seconds"
+        case observationStalenessSeconds = "observation_staleness_seconds"
+        case eligibilityFlags = "eligibility_flags"
     }
 }
 
