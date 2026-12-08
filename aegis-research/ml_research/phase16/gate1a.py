@@ -140,6 +140,7 @@ def domain_commands() -> dict[str, list[str]]:
                 "tests/test_causal_leakage.py",
                 "tests/test_prefix_invariance.py",
                 "tests/test_phase16_sequences.py",
+                "tests/test_phase17_sequence_contract.py",
             ],
         ),
         "cache_correctness": _pytest(
@@ -148,6 +149,7 @@ def domain_commands() -> dict[str, list[str]]:
                 "tests/test_cache_integrity.py",
                 "tests/test_artifacts_and_cache.py",
                 "tests/test_phase16_tiers.py",
+                "tests/test_phase17_provenance_cache.py",
             ],
         ),
         "insulin_quality": _pytest(root, ["tests/test_insulin_quality.py"]),

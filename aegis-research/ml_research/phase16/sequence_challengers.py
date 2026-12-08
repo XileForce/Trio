@@ -647,3 +647,12 @@ def register_sequence_challengers(
         ),
         patch_factory,
     )
+
+
+def build_multivariate_sequence(*args: Any, **kwargs: Any) -> Any:
+    """Causal LSTM and PatchTST channels. Missing treatment is not zero."""
+    from ml_research.phase17.sequence_contract import (
+        build_causal_sequences,
+    )
+
+    return build_causal_sequences(*args, **kwargs)

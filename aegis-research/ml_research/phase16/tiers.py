@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,8 +83,35 @@ def content_address(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _atomic_write_npy(path: Path, values: np.ndarray) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with tmp.open("wb") as handle:
+        np.save(handle, np.asarray(values), allow_pickle=False)
+    os.replace(tmp, path)
+
+
+def _meta_matches(path: Path, meta: dict[str, Any], payload_key: str) -> bool:
+    """A file on disk is reusable only when its bytes match the manifest."""
+    digest = meta.get("content_sha256")
+    if meta.get("sha256") != payload_key:
+        return False
+    if not isinstance(digest, str) or len(digest) != 64:
+        return False
+    return sha256_file(path) == digest
+
+
 class SharedReuseStore:
-    """Content-addressed sequences and forecasts under a private directory."""
+    """Content-addressed sequences and forecasts under a private directory.
+
+    A path that merely exists is not a hit. The payload key and the
+    SHA-256 of the array file both have to match the manifest.
+    """
 
     def __init__(
         self, root: str | Path, *, allow_public_synthetic: bool = False
@@ -94,23 +122,39 @@ class SharedReuseStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.hits = 0
         self.misses = 0
+        self.rejected = 0
         self.seconds_saved = 0.0
 
     def put_array(
-        self, payload: bytes, values: np.ndarray, unit_seconds: float
+        self,
+        payload: bytes,
+        values: np.ndarray,
+        unit_seconds: float,
+        provenance: dict[str, Any] | None = None,
     ) -> str:
         key = content_address(payload)
         path = self.root / f"{key}.npy"
-        meta = self.root / f"{key}.meta.json"
-        if path.exists() and meta.exists():
-            self.hits += 1
-            self.seconds_saved += unit_seconds
-            return key
+        meta_path = self.root / f"{key}.meta.json"
+        if path.exists() and meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                meta = None
+            if isinstance(meta, dict) and _meta_matches(path, meta, key):
+                self.hits += 1
+                self.seconds_saved += unit_seconds
+                return key
         self.misses += 1
-        np.save(path, np.asarray(values))
-        meta.write_text(
-            json.dumps({"sha256": key, "unit_seconds": unit_seconds}),
-            encoding="utf-8",
+        _atomic_write_npy(path, values)
+        body: dict[str, Any] = {
+            "sha256": key,
+            "content_sha256": sha256_file(path),
+            "unit_seconds": unit_seconds,
+        }
+        if provenance is not None:
+            body["provenance"] = provenance
+        _atomic_write_text(
+            meta_path, json.dumps(body, sort_keys=True, default=str)
         )
         return key
 
@@ -119,8 +163,17 @@ class SharedReuseStore:
     ) -> np.ndarray | None:
         key = content_address(payload)
         path = self.root / f"{key}.npy"
-        if not path.exists():
+        meta_path = self.root / f"{key}.meta.json"
+        if not path.exists() or not meta_path.exists():
             self.misses += 1
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            self.rejected += 1
+            return None
+        if not isinstance(meta, dict) or not _meta_matches(path, meta, key):
+            self.rejected += 1
             return None
         self.hits += 1
         self.seconds_saved += unit_seconds
