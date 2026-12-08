@@ -40,6 +40,144 @@ def batch_size_for_context(steps: int) -> int:
     return 32
 
 
+# RTX 4060 wearables sweep: context 2,016, native float16,
+# cross_learning=False, 256 windows, prediction length 24.
+# Peak reserved VRAM is the CUDA allocator footprint.
+FLOAT16_2016_BATCH_SWEEP: tuple[dict[str, Any], ...] = (
+    {
+        "batch_size": 64,
+        "windows_per_sec": 46.57,
+        "peak_allocated_mb": 273.3,
+        "peak_reserved_mb": 344.0,
+        "max_abs_vs_batch1": 1.0,
+        "median_mae_delta_vs_batch1": 0.020833,
+        "cross_learning": False,
+    },
+    {
+        "batch_size": 128,
+        "windows_per_sec": 46.27,
+        "peak_allocated_mb": 440.6,
+        "peak_reserved_mb": 608.0,
+        "max_abs_vs_batch1": 1.0,
+        "median_mae_delta_vs_batch1": 0.0,
+        "cross_learning": False,
+    },
+    {
+        "batch_size": 256,
+        "windows_per_sec": 46.86,
+        "peak_allocated_mb": 786.4,
+        "peak_reserved_mb": 1140.0,
+        "max_abs_vs_batch1": 1.0,
+        "median_mae_delta_vs_batch1": 0.010417,
+        "cross_learning": False,
+    },
+)
+EVENT_VRAM_LIMIT_MB = 4096.0
+EVENT_ISOLATION_MAX_ABS = 1.0
+EVENT_ISOLATION_MEDIAN_MEAN = 0.05
+EVENT_SPEED_TIE = 0.02
+
+
+def select_event_batch(
+    rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Pick the dense-pass batch from a float16 isolation sweep.
+
+    A batch is eligible when ``cross_learning`` is off, reserved VRAM is
+    under 4 GB, and every quantile stays within one integer mg/dL of the
+    same window predicted alone. Float16 Chronos outputs are integers, so
+    that bound is one rounding bin. Throughput within 2% is a tie and the
+    smaller batch wins, because a larger batch did not buy speed.
+    """
+    pool = list(FLOAT16_2016_BATCH_SWEEP if rows is None else rows)
+    eligible: list[dict[str, Any]] = []
+    for row in pool:
+        if row.get("cross_learning") is not False:
+            continue
+        vram = row.get("peak_reserved_mb", row.get("peak_allocated_mb"))
+        if vram is None or float(vram) >= EVENT_VRAM_LIMIT_MB:
+            continue
+        max_abs = row.get("max_abs_vs_batch1")
+        median_delta = row.get("median_mae_delta_vs_batch1")
+        if max_abs is None or float(max_abs) > EVENT_ISOLATION_MAX_ABS:
+            continue
+        if (
+            median_delta is None
+            or float(median_delta) > EVENT_ISOLATION_MEDIAN_MEAN
+        ):
+            continue
+        eligible.append(row)
+    if not eligible:
+        raise ValueError(
+            "No batch stayed under 4 GB and within one mg/dL of batch 1"
+        )
+    fastest = max(float(row["windows_per_sec"]) for row in eligible)
+    tied = [
+        row
+        for row in eligible
+        if float(row["windows_per_sec"]) >= fastest * (1.0 - EVENT_SPEED_TIE)
+    ]
+    chosen = min(tied, key=lambda row: int(row["batch_size"]))
+    return {
+        "batch_size": int(chosen["batch_size"]),
+        "windows_per_sec": float(chosen["windows_per_sec"]),
+        "peak_reserved_mb": chosen.get("peak_reserved_mb"),
+        "peak_allocated_mb": chosen.get("peak_allocated_mb"),
+        "max_abs_vs_batch1": float(chosen["max_abs_vs_batch1"]),
+        "median_mae_delta_vs_batch1": float(
+            chosen["median_mae_delta_vs_batch1"]
+        ),
+        "vram_limit_mb": EVENT_VRAM_LIMIT_MB,
+        "tie_break": "within 2 percent of the fastest, smallest batch",
+    }
+
+
+def event_pass_plan(finalists: dict[str, Any]) -> list[dict[str, Any]]:
+    """Dense interval jobs. Wearables uses the resource finalist.
+
+    CGM-only keeps the performance length and float32 so an already
+    finished 30-day pass is reloaded instead of recomputed. Wearables
+    uses native float16 at the resource length. Float32 jobs are first.
+    """
+    batch = select_event_batch()
+    jobs: list[dict[str, Any]] = []
+    for mode, info in finalists.get("modes", {}).items():
+        if mode == "wearables":
+            jobs.append(
+                {
+                    "mode": mode,
+                    "context_len": int(info["resource_context_len"]),
+                    "dtype_name": "float16",
+                    "batch_size": int(batch["batch_size"]),
+                    "cross_learning": False,
+                    "context_role": "resource_finalist",
+                }
+            )
+        else:
+            jobs.append(
+                {
+                    "mode": mode,
+                    "context_len": int(info["performance_context_len"]),
+                    "dtype_name": "float32",
+                    "batch_size": None,
+                    "cross_learning": False,
+                    "context_role": "performance_finalist",
+                }
+            )
+    jobs.sort(key=lambda job: (job["dtype_name"] != "float32", job["mode"]))
+    return jobs
+
+
+def event_quantile_stem(
+    mode: str, context_len: int, n: int, dtype_name: str
+) -> str:
+    """Artifact name. Float32 keeps the original stem so finished files hit."""
+    base = f"{mode}_{context_len}_{n}"
+    if dtype_name == "float32":
+        return base
+    return f"{mode}_{context_len}_{dtype_name}_{n}"
+
+
 def probabilistic_scores(
     y_true: np.ndarray,
     q05: np.ndarray,

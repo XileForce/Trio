@@ -53,6 +53,8 @@ from ml_research.foundation.phase15_dev import (
     audit_model_window,
     batch_size_for_context,
     circadian_bin,
+    event_pass_plan,
+    event_quantile_stem,
     event_report,
     fit_regime_ensemble,
     interval_outcomes,
@@ -63,6 +65,7 @@ from ml_research.foundation.phase15_dev import (
     residual_correlations,
     roc_mgdl_per_min,
     select_context_finalists,
+    select_event_batch,
     slice_mae,
     trim_future_covariates,
     window_regime_flags,
@@ -199,7 +202,7 @@ def run_phase15_development(
         checkpoint / "stage_c.jsonl",
         b_rows,
     )
-    e_rows = _stage_interval_minimum(
+    e_rows, partial_sample = _stage_interval_minimum(
         forecaster,
         tables,
         schedule,
@@ -245,6 +248,8 @@ def run_phase15_development(
         d_payload,
         e_rows,
     )
+    summary["partial_performance_sample"] = partial_sample
+    summary["wearables_event_batch"] = select_event_batch()
     _write_reports(
         report, summary, b_rows, c_rows, d_payload, e_rows, finalists
     )
@@ -464,47 +469,78 @@ def _stage_interval_minimum(
     cache_dir: Path,
     quant_cache: Path,
     jsonl_path: Path,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     done = {
         (int(row["context_len"]), row["mode"]): row
         for row in _load_jsonl(jsonl_path)
     }
     rows: list[dict[str, Any]] = []
-    jobs: list[tuple[str, int]] = []
-    for mode, info in finalists.get("modes", {}).items():
-        jobs.append((str(mode), int(info["performance_context_len"])))
+    jobs = event_pass_plan(finalists)
     cutoffs = schedule[event_idx]
-    for mode, length in jobs:
-        if (length, mode) in done:
-            rows.append(done[(length, mode)])
-            continue
-        print(
-            f"1.5E {mode} context {length} on {len(cutoffs)} interval cutoffs",
-            flush=True,
-        )
-        endpoint_q, min_q, timing = _predict_event_quantiles(
-            forecaster,
-            tables,
-            cutoffs,
-            length,
-            mode,
-            iana_zone,
-            cache_dir,
-            quant_cache,
-        )
-        row = _event_metrics(
-            endpoint_q,
-            min_q,
-            outcomes,
-            event_idx,
-            schedule,
-            timing,
-            mode,
-            length,
-        )
-        _append_jsonl(jsonl_path, row)
-        rows.append(row)
-    return rows
+    wearables = finalists.get("modes", {}).get("wearables", {})
+    partial = _label_partial_wearables(
+        quant_cache,
+        len(cutoffs),
+        int(wearables.get("performance_context_len", 0)),
+    )
+    special: Chronos3MiniForecaster | None = None
+    try:
+        for job in jobs:
+            mode = str(job["mode"])
+            length = int(job["context_len"])
+            if (length, mode) in done:
+                row = done[(length, mode)]
+                row.setdefault("dtype", job["dtype_name"])
+                row.setdefault("context_role", job["context_role"])
+                row.setdefault("cross_learning", False)
+                rows.append(row)
+                continue
+            use = forecaster
+            if job["dtype_name"] != forecaster.dtype_name:
+                if special is None:
+                    _release_forecaster(forecaster)
+                    special = Chronos3MiniForecaster(
+                        model_dir=forecaster.model_dir,
+                        device=forecaster.device,
+                        dtype_name=str(job["dtype_name"]),
+                        verify_weights_hash=forecaster.verify_weights_hash,
+                    )
+                    special._load()
+                use = special
+            print(
+                f"1.5E {mode} context {length} {job['dtype_name']} "
+                f"batch {job['batch_size']} on {len(cutoffs)} cutoffs",
+                flush=True,
+            )
+            endpoint_q, min_q, timing = _predict_event_quantiles(
+                use,
+                tables,
+                cutoffs,
+                length,
+                mode,
+                iana_zone,
+                cache_dir,
+                quant_cache,
+                dtype_name=str(job["dtype_name"]),
+                batch_size=job["batch_size"],
+                context_role=str(job["context_role"]),
+            )
+            row = _event_metrics(
+                endpoint_q,
+                min_q,
+                outcomes,
+                event_idx,
+                schedule,
+                timing,
+                mode,
+                length,
+            )
+            _append_jsonl(jsonl_path, row)
+            rows.append(row)
+    finally:
+        if special is not None:
+            _release_forecaster(special)
+    return rows, partial
 
 
 def _predict_event_quantiles(
@@ -516,8 +552,13 @@ def _predict_event_quantiles(
     iana_zone: str,
     cache_dir: Path,
     quant_cache: Path,
+    dtype_name: str = "float32",
+    batch_size: int | None = None,
+    context_role: str = "performance_finalist",
 ) -> tuple[np.ndarray, dict[int, np.ndarray], dict[str, Any]]:
-    stem = quant_cache / f"{mode}_{context_len}_{len(cutoffs)}"
+    stem = quant_cache / event_quantile_stem(
+        mode, context_len, len(cutoffs), dtype_name
+    )
     end_path = stem.with_name(stem.name + "_endpoint.npz")
     min_paths = {
         horizon: stem.with_name(stem.name + f"_min{horizon}.npz")
@@ -532,6 +573,10 @@ def _predict_event_quantiles(
             if timing_path.exists()
             else {"construction_sec": None, "cache_hit": True}
         )
+        timing.setdefault("dtype", dtype_name)
+        timing.setdefault("batch_size", batch_size)
+        timing.setdefault("cross_learning", False)
+        timing.setdefault("context_role", context_role)
         return endpoint, mins, timing
 
     parts_end: list[np.ndarray] = []
@@ -547,7 +592,15 @@ def _predict_event_quantiles(
             "peak_rss_mb": None,
             "peak_vram_mb": None,
             "n_cache_hit": 0,
+            "dtype": dtype_name,
+            "batch_size": batch_size,
+            "cross_learning": False,
+            "context_role": context_role,
         }
+    timing["dtype"] = dtype_name
+    timing["batch_size"] = batch_size
+    timing["cross_learning"] = False
+    timing["context_role"] = context_role
     profile = timing.get("single_window_latency_sec") is None
     for start in range(0, len(cutoffs), CHUNK):
         chunk_path = stem.with_name(f"{stem.name}_chunk_{start:06d}.npz")
@@ -582,6 +635,7 @@ def _predict_event_quantiles(
             aggregation=None,
             cache_dir=cache_dir,
             profile=profile,
+            batch_size=batch_size,
         )
         _accumulate_timing(timing, meta, len(windows))
         if timing["single_window_latency_sec"] is not None:
@@ -596,6 +650,7 @@ def _predict_event_quantiles(
                 aggregation="min",
                 cache_dir=cache_dir,
                 profile=profile,
+                batch_size=batch_size,
             )
             _accumulate_timing(timing, min_meta, len(windows))
             if timing["single_window_latency_sec"] is not None:
@@ -646,6 +701,10 @@ def _event_metrics(
     row: dict[str, Any] = {
         "mode": mode,
         "context_len": context_len,
+        "context_role": timing.get("context_role"),
+        "dtype": timing.get("dtype"),
+        "batch_size": timing.get("batch_size"),
+        "cross_learning": timing.get("cross_learning", False),
         "n_cutoffs": int(len(event_idx)),
         "estimands": {},
         "events": [],
@@ -1113,6 +1172,52 @@ def _residual_study(
     return out
 
 
+def _release_forecaster(forecaster: Chronos3MiniForecaster) -> None:
+    """Drop loaded weights so the next precision can use the GPU."""
+    forecaster._pipeline = None
+    import torch
+
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def _label_partial_wearables(
+    quant_cache: Path, n_cutoffs: int, performance_len: int
+) -> dict[str, Any] | None:
+    """Record interrupted 30-day wearables chunks without reading glucose."""
+    if performance_len <= 0 or n_cutoffs <= 0:
+        return None
+    stem = event_quantile_stem(
+        "wearables", performance_len, n_cutoffs, "float32"
+    )
+    chunks = sorted(quant_cache.glob(f"{stem}_chunk_*.npz"))
+    if not chunks:
+        return None
+    starts = [int(path.stem.rsplit("_", 1)[1]) for path in chunks]
+    with np.load(chunks[-1]) as saved:
+        last_n = int(saved["end"].shape[0])
+    expected = list(range(0, starts[-1] + CHUNK, CHUNK))
+    label = {
+        "role": "partial_performance_context_sample",
+        "mode": "wearables",
+        "context_len": performance_len,
+        "dtype": "float32",
+        "batch_size": batch_size_for_context(performance_len),
+        "cross_learning": False,
+        "n_windows_saved": int(starts[-1] + last_n),
+        "n_windows_requested": int(n_cutoffs),
+        "chunk_starts_contiguous": starts == expected,
+        "horizons_in_each_chunk": ["endpoint", "min30", "min60", "min120"],
+        "used_as_phase15e_result": False,
+        "reason": (
+            "Interrupted float32 30-day wearables pass. The reported "
+            "wearables interval result uses the resource finalist."
+        ),
+    }
+    _write_json(quant_cache / f"{stem}_PARTIAL.json", label)
+    return label
+
+
 def _forward(
     forecaster: Chronos3MiniForecaster,
     windows: list[dict[str, Any]],
@@ -1121,8 +1226,13 @@ def _forward(
     aggregation: str | None,
     cache_dir: Path,
     profile: bool,
+    batch_size: int | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    batch = batch_size_for_context(context_length)
+    batch = (
+        int(batch_size)
+        if batch_size is not None
+        else batch_size_for_context(context_length)
+    )
     windows = trim_future_covariates(windows, prediction_length)
     while True:
         try:
@@ -1133,6 +1243,7 @@ def _forward(
                 aggregation=aggregation,
                 batch_size=batch,
                 cache_dir=cache_dir,
+                cross_learning=False,
                 profile_single_window=profile and batch > 1,
             )
         except RuntimeError as exc:
@@ -1449,6 +1560,8 @@ def _markdown_d(summary: dict[str, Any], payload: dict[str, Any]) -> str:
         "interval screen. The active regime is prespecified as a 15-minute",
         "glucose rate of at least 2 mg/dL per minute in either direction,",
         "an ongoing workout, or post-exercise recovery within 180 minutes.",
+        "Chronos rows here use the performance context and float32, matching",
+        "the context screen. The dense wearables interval pass is separate.",
         "",
         f"Contextual context length: {payload.get('contextual_context_len')}",
         f"CGM-only context length: {payload.get('cgm_context_len')}",
@@ -1504,7 +1617,35 @@ def _markdown_e(summary: dict[str, Any], rows: list[dict[str, Any]]) -> str:
         "Episode metrics use the canonical matcher. The alarm threshold stays",
         "at 0.20. Counts below the canonical minimum are not a tuning target.",
         "",
+        "CGM-only is the finished 30-day float32 performance pass.",
+        "Wearables is the 7-day resource finalist in native float16.",
+        "The interrupted 30-day wearables chunks are a partial sample and",
+        "are not this result.",
+        "",
     ]
+    partial = summary.get("partial_performance_sample")
+    batch = summary.get("wearables_event_batch")
+    if batch:
+        lines.append(
+            "Float16 batch sweep chose batch "
+            f"{batch.get('batch_size')} "
+            f"({batch.get('windows_per_sec')} windows/s, "
+            f"reserved {batch.get('peak_reserved_mb')} MB, "
+            f"max abs vs batch 1 = {batch.get('max_abs_vs_batch1')} mg/dL). "
+            f"{batch.get('tie_break')}."
+        )
+        lines.append("")
+    if partial:
+        lines.append(
+            "Partial performance sample: "
+            f"{partial.get('n_windows_saved')} of "
+            f"{partial.get('n_windows_requested')} "
+            f"{partial.get('mode')} windows at context "
+            f"{partial.get('context_len')} {partial.get('dtype')}. "
+            "used_as_phase15e_result="
+            f"{partial.get('used_as_phase15e_result')}."
+        )
+        lines.append("")
     for row in rows:
         for event in row.get("events", []):
             if event.get("status") == "OK":

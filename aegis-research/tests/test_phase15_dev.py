@@ -8,6 +8,8 @@ from ml_research.foundation.phase15_dev import (
     apply_regime_ensemble,
     audit_model_window,
     circadian_bin,
+    event_pass_plan,
+    event_quantile_stem,
     event_report,
     fit_regime_ensemble,
     interval_outcomes,
@@ -18,6 +20,7 @@ from ml_research.foundation.phase15_dev import (
     residual_correlations,
     roc_mgdl_per_min,
     select_context_finalists,
+    select_event_batch,
     slice_mae,
     trim_future_covariates,
     window_regime_flags,
@@ -88,6 +91,64 @@ def test_resource_finalist_breaks_ties_by_latency_then_length() -> None:
     picked = select_context_finalists(rows)["modes"]["cgm_only"]
     assert picked["performance_context_len"] == 72
     assert picked["resource_context_len"] == 864
+
+
+def test_event_batch_prefers_the_small_tie_under_the_vram_cap() -> None:
+    chosen = select_event_batch()
+    assert chosen["batch_size"] == 64
+    assert chosen["peak_reserved_mb"] < 4096
+    faster = [
+        {
+            "batch_size": 64,
+            "windows_per_sec": 40.0,
+            "peak_reserved_mb": 400.0,
+            "max_abs_vs_batch1": 1.0,
+            "median_mae_delta_vs_batch1": 0.01,
+            "cross_learning": False,
+        },
+        {
+            "batch_size": 256,
+            "windows_per_sec": 50.0,
+            "peak_reserved_mb": 1200.0,
+            "max_abs_vs_batch1": 1.0,
+            "median_mae_delta_vs_batch1": 0.01,
+            "cross_learning": False,
+        },
+    ]
+    assert select_event_batch(faster)["batch_size"] == 256
+    over = [faster[0], dict(faster[1], peak_reserved_mb=5000.0)]
+    assert select_event_batch(over)["batch_size"] == 64
+    leaked = [dict(faster[0], max_abs_vs_batch1=2.0), faster[1]]
+    assert select_event_batch(leaked)["batch_size"] == 256
+
+
+def test_wearables_event_pass_uses_the_resource_finalist() -> None:
+    finalists = {
+        "modes": {
+            "cgm_only": {
+                "performance_context_len": 8640,
+                "resource_context_len": 2016,
+            },
+            "wearables": {
+                "performance_context_len": 8640,
+                "resource_context_len": 2016,
+            },
+        }
+    }
+    jobs = {job["mode"]: job for job in event_pass_plan(finalists)}
+    assert jobs["cgm_only"]["context_len"] == 8640
+    assert jobs["cgm_only"]["dtype_name"] == "float32"
+    assert jobs["wearables"]["context_len"] == 2016
+    assert jobs["wearables"]["dtype_name"] == "float16"
+    assert jobs["wearables"]["batch_size"] == 64
+    assert jobs["wearables"]["cross_learning"] is False
+    assert event_pass_plan(finalists)[0]["mode"] == "cgm_only"
+    assert event_quantile_stem("cgm_only", 8640, 43649, "float32") == (
+        "cgm_only_8640_43649"
+    )
+    assert event_quantile_stem("wearables", 2016, 43649, "float16") == (
+        "wearables_2016_float16_43649"
+    )
 
 
 def test_residual_correlation_is_one_on_the_diagonal() -> None:
