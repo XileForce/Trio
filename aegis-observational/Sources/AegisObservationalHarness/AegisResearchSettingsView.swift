@@ -12,56 +12,77 @@ public enum AegisResearchSettingsViewAvailability {
 import AegisObservationalCore
 import SwiftUI
 
-/// Mock Aegis settings for a synthetic, pump-disabled harness.
+/// Retrospective Aegis settings for a synthetic, pump-disabled harness.
 /// Every control starts disabled. The view does not render live forecasts,
-/// alarms, or dosing advice.
+/// alarms, widgets, Live Activities, dosing advice, or model hyperparameters.
 public struct AegisResearchSettingsView: View {
     private let session: ResearchSession
+    private let chart: ForecastComparisonChartModel?
+    private let dashboard: HistoricalPerformanceDashboard?
     @State private var settings: ResearchSettingsState
+    @State private var viewState: ResearchSettingsViewState
     @State private var statusMessage: String
 
-    public init(session: ResearchSession) {
+    public init(
+        session: ResearchSession,
+        chart: ForecastComparisonChartModel? = nil,
+        dashboard: HistoricalPerformanceDashboard? = nil
+    ) {
         self.session = session
-        _settings = State(initialValue: session.settings)
-        _statusMessage = State(initialValue: session.operatingState.rawValue)
-    }
-
-    public var body: some View {
-        let presentation = ResearchSettingsPresenter.present(
-            settings: settings,
-            operatingState: session.operatingState,
-            storedRecordCount: session.storedRecordCount,
+        self.chart = chart
+        self.dashboard = dashboard
+        let initial = ResearchSettingsPresenter.present(
+            settings: .disabledDefault,
+            operatingState: .disabled,
+            storedRecordCount: .unknown,
             lastEvaluation: nil,
-            evictedCount: session.recordsEvictedByRetention,
-            lastError: session.lastError,
+            evictedCount: 0,
+            lastError: nil,
             latestResource: nil,
             modelProvenance: nil
         )
+        _settings = State(initialValue: .disabledDefault)
+        _viewState = State(initialValue: initial)
+        _statusMessage = State(initialValue: initial.operatingState.rawValue)
+    }
+
+    public var body: some View {
         NavigationStack {
             Form {
                 Section("Enable Aegis research") {
                     toggle("Enable Aegis research", action: { .setResearchEnabled($0) }, keyPath: \.researchEnabled)
-                    Text("Pump attached: \(presentation.pumpAttached ? "yes" : "no"). Treatment control linked: \(presentation.treatmentControlLinked ? "yes" : "no").")
+                    Text("Off by default.")
                         .font(.footnote)
+                }
+                Section("Status") {
                     Text("State: \(statusMessage)")
+                    Text("Pump attached: \(viewState.pumpAttached ? "yes" : "no"). Treatment control linked: \(viewState.treatmentControlLinked ? "yes" : "no").")
+                        .font(.footnote)
+                    Text(DeferredFifthCurve.notice)
                         .font(.footnote)
                 }
-                Section("Optional contextual data consent") {
+                Section("Historical comparisons") {
                     toggle(
-                        "Optional contextual data consent",
-                        action: { .setContextualDataConsent($0) },
-                        keyPath: \.contextualDataConsent
-                    )
-                    Text("Read-only heart rate, exercise, activity, and sleep. Consent is independent and off by default.")
-                        .font(.footnote)
-                }
-                Section("Historical research results") {
-                    toggle(
-                        "Historical research results",
+                        "Historical comparisons",
                         action: { .setHistoricalResultsVisible($0) },
                         keyPath: \.historicalResultsVisible
                     )
-                    Text(historicalCopy(presentation.historicalResults))
+                    Text(viewState.historicalComparisonSummary)
+                        .font(.footnote)
+                    if let chart {
+                        ForecastComparisonChartView(model: chart)
+                    } else {
+                        Text("No archived comparison is loaded.")
+                            .font(.footnote)
+                    }
+                }
+                Section("Model performance") {
+                    Text(viewState.modelPerformanceSummary)
+                        .font(.footnote)
+                    if let dashboard {
+                        HistoricalPerformanceDashboardView(model: dashboard)
+                    }
+                    Text("No model hyperparameters are configured here.")
                         .font(.footnote)
                 }
                 Section("Model provenance") {
@@ -70,10 +91,19 @@ public struct AegisResearchSettingsView: View {
                         action: { .setModelProvenanceVisible($0) },
                         keyPath: \.modelProvenanceVisible
                     )
-                    Text("Provenance is shown only after research and this control are both enabled. Intended use is offline observational research.")
+                    Text("Provenance is shown only after research and this control are both enabled.")
                         .font(.footnote)
                 }
-                Section("Research diagnostics") {
+                Section("Optional wearable context") {
+                    toggle(
+                        "Optional wearable context",
+                        action: { .setContextualDataConsent($0) },
+                        keyPath: \.contextualDataConsent
+                    )
+                    Text(viewState.wearableContextSummary)
+                        .font(.footnote)
+                }
+                Section("Diagnostics") {
                     toggle(
                         "Research diagnostics",
                         action: { .setDiagnosticsVisible($0) },
@@ -82,40 +112,35 @@ public struct AegisResearchSettingsView: View {
                     Text("Diagnostics report storage and resource state. They do not emit alarms.")
                         .font(.footnote)
                 }
-                Section("Data retention") {
+                Section("Data and privacy") {
+                    Text(viewState.privacySummary)
+                        .font(.footnote)
+                }
+                Section("Retention") {
                     toggle("Data retention", action: { .setRetentionEnabled($0) }, keyPath: \.retentionEnabled)
-                    Text("Retention is off by default. Enabling it bounds only this research store.")
+                    Text("Retention is off by default. Hard record and byte ceilings still apply.")
                         .font(.footnote)
                 }
                 Section("Export") {
                     toggle("Arm export", action: { .setExportArmed($0) }, keyPath: \.exportArmed)
                     Button("Export") {
-                        do {
-                            _ = try session.export()
-                            settings = session.settings
-                            statusMessage = "Export completed. No dosing advice included."
-                        } catch {
-                            statusMessage = "Export disabled."
-                        }
+                        Task { await export() }
                     }
-                    .disabled(!presentation.exportControl.actionable)
+                    .disabled(!viewState.exportControl.actionable)
                 }
                 Section("Delete research data") {
                     toggle("Arm delete research data", action: { .setDeleteArmed($0) }, keyPath: \.deleteArmed)
-                    Button("Delete research data") {
-                        do {
-                            try session.deleteResearchData()
-                            settings = session.settings
-                            statusMessage = "Research data deleted."
-                        } catch {
-                            statusMessage = "Delete disabled."
-                        }
+                    Button("Delete existing research data") {
+                        Task { await deleteExisting() }
                     }
-                    .disabled(!presentation.deleteControl.actionable)
+                    .disabled(viewState.researchEnabled && !viewState.deleteControl.actionable)
+                    Text("Deleting research data does not change insulin delivery.")
+                        .font(.footnote)
                 }
             }
             .navigationTitle("Aegis Research")
         }
+        .task { await reload() }
     }
 
     private func toggle(
@@ -129,19 +154,44 @@ public struct AegisResearchSettingsView: View {
                 get: { settings[keyPath: keyPath] },
                 set: { newValue in
                     settings = ResearchSettingsReducer.reduce(settings, action(newValue))
-                    session.replaceSettings(settings)
-                    statusMessage = session.operatingState.rawValue
+                    Task {
+                        await session.replaceSettings(settings)
+                        await reload()
+                    }
                 }
             )
         )
     }
 
-    private func historicalCopy(_ results: HistoricalResultsPresentation) -> String {
-        switch results {
-        case .disabled:
-            return "Disabled. No live forecast, alarm, or dosing advice is available."
-        case .notYetRun, .available:
-            return "Retrospective comparisons of archived observations only. Live forecasts, alarms, and dosing advice are not shown."
+    private func reload() async {
+        let presentation = await session.presentation(modelProvenance: nil)
+        viewState = presentation
+        settings = await session.settings
+        statusMessage = presentation.operatingState.rawValue
+    }
+
+    private func export() async {
+        do {
+            _ = try await session.export()
+            await reload()
+            statusMessage = "Export completed. No dosing advice included."
+        } catch {
+            statusMessage = "Export disabled."
+        }
+    }
+
+    private func deleteExisting() async {
+        do {
+            if settings.researchEnabled {
+                try await session.deleteResearchData()
+            } else {
+                let request = try ExplicitResearchDeletion(phrase: ExplicitResearchDeletion.requiredPhrase)
+                try await session.deleteExistingResearchData(request)
+            }
+            await reload()
+            statusMessage = "Research data deleted."
+        } catch {
+            statusMessage = "Delete disabled."
         }
     }
 }

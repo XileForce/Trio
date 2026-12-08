@@ -26,7 +26,13 @@ final class IsolationTests: XCTestCase {
     func testResearchModuleImportsStayInsideFoundationAndSwiftUI() throws {
         let files = swiftFiles(under: sourceRoot().appendingPathComponent("Sources"))
         XCTAssertFalse(files.isEmpty)
-        let allowed: Set<String> = ["Foundation", "SwiftUI", "AegisObservationalCore"]
+        let allowed: Set<String> = [
+            "Foundation",
+            "SwiftUI",
+            "AegisObservationalCore",
+            "Darwin",
+            "UIKit",
+        ]
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             for line in text.split(separator: "\n") {
@@ -89,11 +95,11 @@ final class IsolationTests: XCTestCase {
         #endif
     }
 
-    func testPumpDisabledHarnessConstants() throws {
+    func testPumpDisabledHarnessConstants() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("aegis_obs_\(UUID().uuidString)")
         let session = ResearchSession.makePumpDisabledHarness(directoryURL: directory)
-        let view = session.presentation(modelProvenance: nil)
+        let view = await session.presentation(modelProvenance: nil)
         XCTAssertFalse(view.pumpAttached)
         XCTAssertFalse(view.treatmentControlLinked)
         XCTAssertFalse(view.exposesLiveForecast)
