@@ -72,22 +72,22 @@ final class SchemaStorageEvaluationTests: XCTestCase {
         }
     }
 
-    func testUnknownStepIsNotAssumedAndKnownTrajectoryIsScored() throws {
+    func testUnknownStepIsNotAssumedAndKnownTrajectoryIsScored() async throws {
         let directory = try makeTempDir()
         let clock: Int64 = 1_700_000_100
         let session = ResearchSession(
             storage: ResearchStorage(directoryURL: directory),
             now: { clock }
         )
-        session.send(.setResearchEnabled(true))
-        session.send(.setHistoricalResultsVisible(true))
-        session.send(.setModelProvenanceVisible(true))
-        let stored = try session.ingest(from: SyntheticObservationalProvider())
+        await session.send(.setResearchEnabled(true))
+        await session.send(.setHistoricalResultsVisible(true))
+        await session.send(.setModelProvenanceVisible(true))
+        let stored = try await session.ingest(from: SyntheticObservationalProvider())
         XCTAssertEqual(stored.cobEstimates, .unknown)
         XCTAssertEqual(stored.provenance.origin, .synthetic)
         XCTAssertFalse(stored.provenance.livePumpAttached)
 
-        let evaluations = try session.evaluate(using: try makeEvaluator())
+        let evaluations = try await session.evaluate(using: try makeEvaluator())
         XCTAssertEqual(evaluations.count, 1)
         XCTAssertFalse(evaluations[0].abstained)
         XCTAssertEqual(evaluations[0].horizonComparisons.map(\.absoluteErrorMgdl), [.known(0), .known(2)])
@@ -119,7 +119,7 @@ final class SchemaStorageEvaluationTests: XCTestCase {
         XCTAssertEqual(abstained.abstentionReasons, ["step_minutes_not_known"])
         XCTAssertTrue(abstained.horizonComparisons.isEmpty)
 
-        let presentation = session.presentation(modelProvenance: try makeEvaluator().provenance)
+        let presentation = await session.presentation(modelProvenance: try makeEvaluator().provenance)
         guard case .available(let compared, let abstainedRecords) = presentation.historicalResults else {
             return XCTFail("Expected retrospective results")
         }
@@ -132,84 +132,103 @@ final class SchemaStorageEvaluationTests: XCTestCase {
         XCTAssertTrue(prohibited)
     }
 
-    func testStorageExportDeleteRetentionAndCorruption() throws {
+    func testStorageExportDeleteRetentionAndCorruption() async throws {
         let directory = try makeTempDir()
         let storage = ResearchStorage(directoryURL: directory, hardRecordCeiling: 1)
         let provider = SyntheticObservationalProvider()
         let first = try provider.loadRecord(nowUTC: 10)
-        XCTAssertEqual(try storage.append(first, retention: .disabled), 0)
+        checkEqual(try await storage.append(first, retention: .disabled), 0)
         let second = try provider.loadRecord(nowUTC: 20)
-        XCTAssertThrowsError(try storage.append(second, retention: .disabled)) { error in
+        do {
+            _ = try await storage.append(second, retention: .disabled)
+            XCTFail("Expected the hard record ceiling")
+        } catch {
             XCTAssertEqual(error as? ResearchStorageError, .ceilingReached(1))
         }
-        let stillOne = try storage.loadSnapshot()
+        let stillOne = try await storage.loadSnapshot()
         XCTAssertEqual(stillOne.records.count, 1)
 
         let bounded = ResearchStorage(directoryURL: directory)
-        _ = try bounded.append(second, retention: RetentionPolicy(enabled: true, maxRecords: 1))
-        let kept = try bounded.loadSnapshot()
+        _ = try await bounded.append(second, retention: RetentionPolicy(enabled: true, maxRecords: 1))
+        let kept = try await bounded.loadSnapshot()
         XCTAssertEqual(kept.records.map(\.archivedAtUTC), [20])
 
         let sessionClock: Int64 = 30
         let session = ResearchSession(storage: bounded, now: { sessionClock })
-        session.send(.setResearchEnabled(true))
-        session.send(.setExportArmed(true))
-        let exported = try session.export()
+        await session.send(.setResearchEnabled(true))
+        await session.send(.setExportArmed(true))
+        let exported = try await session.export()
         let exportedText = String(decoding: exported, as: UTF8.self)
         XCTAssertTrue(exportedText.contains("synthetic-1700000000"))
-        XCTAssertFalse(session.settings.exportArmed)
-        XCTAssertThrowsError(try session.export()) { error in
+        checkFalse(await session.settings.exportArmed)
+        do {
+            _ = try await session.export()
+            XCTFail("Expected export to be disarmed")
+        } catch {
             XCTAssertEqual(error as? ResearchGateError, .exportDisabled)
         }
 
-        session.send(.setDeleteArmed(true))
-        try session.deleteResearchData()
-        XCTAssertFalse(session.settings.deleteArmed)
-        let afterDelete = try bounded.loadSnapshot()
+        await session.send(.setDeleteArmed(true))
+        try await session.deleteResearchData()
+        checkFalse(await session.settings.deleteArmed)
+        let afterDelete = try await bounded.loadSnapshot()
         XCTAssertEqual(afterDelete.integrity, .empty)
         XCTAssertEqual(afterDelete.records.count, 0)
-        XCTAssertEqual(session.storedRecordCount, .known(0))
+        checkEqual(await session.storedRecordCount, .known(0))
 
         let corruptURL = directory.appendingPathComponent("aegis_observational_store.json")
         try Data("not-json".utf8).write(to: corruptURL)
-        let corruptSession = ResearchSession(storage: ResearchStorage(directoryURL: directory))
-        XCTAssertEqual(corruptSession.integrity, .corrupt)
-        XCTAssertEqual(corruptSession.storedRecordCount, .unknown)
-        XCTAssertEqual(corruptSession.operatingState, .storageFailure)
-        XCTAssertNotEqual(corruptSession.storedRecordCount, .known(0))
+        let corruptStorage = ResearchStorage(directoryURL: directory)
+        let corruptSession = ResearchSession(storage: corruptStorage)
+        checkEqual(await corruptSession.integrity, .notInspected)
+        checkEqual(await corruptSession.operatingState, .disabled)
+        checkEqual(await corruptStorage.contentReadCount, 0)
+        await corruptSession.send(.setResearchEnabled(true))
+        checkEqual(await corruptSession.integrity, .corrupt)
+        checkEqual(await corruptSession.storedRecordCount, .unknown)
+        checkEqual(await corruptSession.operatingState, .storageFailure)
+        checkNotEqual(await corruptSession.storedRecordCount, .known(0))
     }
 
-    func testResourceMonitorDoesNotInventBatteryAndCanSuspend() throws {
+    func testResourceMonitorDoesNotInventBatteryAndCanSuspend() async throws {
         let monitor = ResourceMonitor()
-        let sample = monitor.sample(nowUTC: 1)
+        let sample = await monitor.sample(nowUTC: 1)
+        #if os(Linux)
         XCTAssertEqual(sample.thermalState, .unknown)
         XCTAssertEqual(sample.batteryLevel, .unknown)
+        XCTAssertEqual(sample.batteryState, .unknown)
         XCTAssertEqual(sample.lowPowerMode, .unknown)
-        #if os(Linux)
+        XCTAssertEqual(sample.taskDurationSeconds, .unknown)
         guard case .known(let bytes) = sample.residentMemoryBytes else {
             return XCTFail("Linux resident memory should be measured")
         }
         XCTAssertGreaterThan(bytes, 0)
+        #else
+        if case .known(let thermal) = sample.thermalState {
+            XCTAssertTrue(["nominal", "fair", "serious", "critical"].contains(thermal))
+        }
         #endif
 
         let directory = try makeTempDir()
-        let pressured = ResourceMonitor()
-        pressured.residentMemoryOverride = 5_000
+        let pressured = ResourceMonitor(residentMemoryOverride: 5_000)
         let session = ResearchSession(
             storage: ResearchStorage(directoryURL: directory),
             monitor: pressured,
             memoryBudgetBytes: 1_000,
             now: { 50 }
         )
-        session.send(.setResearchEnabled(true))
-        XCTAssertThrowsError(try session.ingest(from: SyntheticObservationalProvider())) { error in
+        await session.send(.setResearchEnabled(true))
+        do {
+            _ = try await session.ingest(from: SyntheticObservationalProvider())
+            XCTFail("Expected resource suspension")
+        } catch {
             XCTAssertEqual(error as? ResearchGateError, .resourceSuspended)
         }
-        XCTAssertEqual(session.operatingState, .suspended)
-        XCTAssertEqual(try ResearchStorage(directoryURL: directory).loadSnapshot().records.count, 0)
+        checkEqual(await session.operatingState, .suspended)
+        checkEqual(try await ResearchStorage(directoryURL: directory).loadSnapshot().records.count, 0)
 
-        session.send(.setResearchEnabled(false))
-        XCTAssertEqual(session.operatingState, .disabled)
+        await session.send(.setResearchEnabled(false))
+        checkEqual(await session.operatingState, .disabled)
     }
 
     func testTreatmentPermittedModelIsRejected() {
@@ -226,20 +245,23 @@ final class SchemaStorageEvaluationTests: XCTestCase {
         }
     }
 
-    func testWriteFailureLeavesPriorArchiveUntouched() throws {
+    func testWriteFailureLeavesPriorArchiveUntouched() async throws {
         let directory = try makeTempDir()
         let storage = ResearchStorage(directoryURL: directory)
         let record = try SyntheticObservationalProvider().loadRecord(nowUTC: 5)
-        _ = try storage.append(record, retention: .disabled)
-        storage.simulateWriteFailure = true
+        _ = try await storage.append(record, retention: .disabled)
+        await storage.setSimulateWriteFailure(true)
         let session = ResearchSession(storage: storage, now: { 6 })
-        session.send(.setResearchEnabled(true))
-        XCTAssertThrowsError(try session.ingest(from: SyntheticObservationalProvider())) { error in
+        await session.send(.setResearchEnabled(true))
+        do {
+            _ = try await session.ingest(from: SyntheticObservationalProvider())
+            XCTFail("Expected a storage failure")
+        } catch {
             XCTAssertEqual(error as? ResearchGateError, .storageFailure)
         }
-        XCTAssertEqual(session.operatingState, .storageFailure)
-        storage.simulateWriteFailure = false
-        let snapshot = try ResearchStorage(directoryURL: directory).loadSnapshot()
+        checkEqual(await session.operatingState, .storageFailure)
+        await storage.setSimulateWriteFailure(false)
+        let snapshot = try await ResearchStorage(directoryURL: directory).loadSnapshot()
         XCTAssertEqual(snapshot.records.count, 1)
         XCTAssertEqual(snapshot.records[0].recordID, record.recordID)
     }

@@ -85,35 +85,25 @@ final class SettingsStateTests: XCTestCase {
         XCTAssertEqual(state.deleteArmed, false)
     }
 
-    func testSessionRefusesWorkUntilEnabledAndDisablesAgain() throws {
+    func testSessionRefusesWorkUntilEnabledAndDisablesAgain() async throws {
         let directory = try makeTempDir()
         let session = ResearchSession(storage: ResearchStorage(directoryURL: directory))
-        XCTAssertEqual(session.operatingState, .disabled)
-        XCTAssertThrowsError(try session.ingest(from: SyntheticObservationalProvider())) { error in
-            XCTAssertEqual(error as? ResearchGateError, .researchDisabled)
-        }
-        XCTAssertThrowsError(try session.export()) { error in
-            XCTAssertEqual(error as? ResearchGateError, .exportDisabled)
-        }
-        XCTAssertThrowsError(try session.deleteResearchData()) { error in
-            XCTAssertEqual(error as? ResearchGateError, .deleteDisabled)
-        }
+        checkEqual(await session.operatingState, .disabled)
+        await assertGate({ try await session.ingest(from: SyntheticObservationalProvider()) }, .researchDisabled)
+        await assertGate({ try await session.export() }, .exportDisabled)
+        await assertGate({ try await session.deleteResearchData() }, .deleteDisabled)
 
-        session.send(.setResearchEnabled(true))
-        XCTAssertEqual(session.operatingState, .observational)
-        XCTAssertThrowsError(
-            try session.evaluate(using: try makeEvaluator())
-        ) { error in
-            XCTAssertEqual(error as? ResearchGateError, .historicalResultsDisabled)
-        }
+        await session.send(.setResearchEnabled(true))
+        checkEqual(await session.operatingState, .observational)
+        await assertGate({ try await session.evaluate(using: try makeEvaluator()) }, .historicalResultsDisabled)
 
-        let withheld = try session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
+        let withheld = try await session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
         XCTAssertEqual(withheld.wearableContext, .withheld)
         XCTAssertNotEqual(withheld.wearableContext, .unknown)
 
-        session.send(.setContextualDataConsent(true))
-        XCTAssertTrue(session.contextualCollectionAuthorized)
-        let kept = try session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
+        await session.send(.setContextualDataConsent(true))
+        checkTrue(await session.contextualCollectionAuthorized)
+        let kept = try await session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
         guard case .known(let wearable) = kept.wearableContext else {
             return XCTFail("Expected known wearable context")
         }
@@ -123,16 +113,25 @@ final class SettingsStateTests: XCTestCase {
         XCTAssertEqual(wearable.activity, .unsupported)
         XCTAssertEqual(wearable.exercise, .unknown)
 
-        session.send(.setContextualDataConsent(false))
-        let withheldAgain = try session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
+        await session.send(.setContextualDataConsent(false))
+        let withheldAgain = try await session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
         XCTAssertEqual(withheldAgain.wearableContext, .withheld)
-        let stored = try ResearchStorage(directoryURL: directory).loadSnapshot()
+        let stored = try await ResearchStorage(directoryURL: directory).loadSnapshot()
         XCTAssertEqual(stored.records[1].wearableContext, kept.wearableContext)
 
-        session.send(.setResearchEnabled(false))
-        XCTAssertEqual(session.operatingState, .disabled)
-        XCTAssertFalse(session.settings.contextualDataConsent)
-        XCTAssertThrowsError(try session.ingest(from: SyntheticObservationalProvider()))
+        await session.send(.setResearchEnabled(false))
+        checkEqual(await session.operatingState, .disabled)
+        checkFalse(await session.settings.contextualDataConsent)
+        await assertGate({ try await session.ingest(from: SyntheticObservationalProvider()) }, .researchDisabled)
+    }
+
+    private func assertGate<T>(_ body: () async throws -> T, _ expected: ResearchGateError) async {
+        do {
+            _ = try await body()
+            XCTFail("Expected \(expected)")
+        } catch {
+            XCTAssertEqual(error as? ResearchGateError, expected)
+        }
     }
 
     private func makeTempDir() throws -> URL {

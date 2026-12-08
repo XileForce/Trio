@@ -172,8 +172,16 @@ public struct ResearchSettingsViewState: Equatable, Sendable {
     public let exposesLiveForecast: Bool
     public let exposesAlarm: Bool
     public let exposesDosingAdvice: Bool
+    public let exposesWidgets: Bool
+    public let exposesLiveActivities: Bool
     public let pumpAttached: Bool
     public let treatmentControlLinked: Bool
+    public let wearableContextSummary: String
+    public let privacySummary: String
+    public let historicalComparisonSummary: String
+    public let modelPerformanceSummary: String
+    public let fifthMainDashboardCurve: String
+    public let configuresMLHyperparameters: Bool
 }
 
 public enum ResearchSettingsPresenter {
@@ -240,8 +248,22 @@ public enum ResearchSettingsPresenter {
             exposesLiveForecast: false,
             exposesAlarm: false,
             exposesDosingAdvice: false,
+            exposesWidgets: false,
+            exposesLiveActivities: false,
             pumpAttached: false,
-            treatmentControlLinked: false
+            treatmentControlLinked: false,
+            wearableContextSummary: settings.researchEnabled && settings.contextualDataConsent
+                ? "Optional wearable context is consented. It is not a glucose source."
+                : "Optional wearable context is off.",
+            privacySummary: "Research records stay in the caller-supplied directory. This module does not upload them.",
+            historicalComparisonSummary: settings.researchEnabled && settings.historicalResultsVisible
+                ? "Historical comparisons use archived curves and matured outcomes. Live overlays are not shown."
+                : "Historical comparisons are off.",
+            modelPerformanceSummary: settings.researchEnabled && settings.historicalResultsVisible
+                ? "Model performance is a retrospective table. No hyperparameters are edited here."
+                : "Model performance is off.",
+            fifthMainDashboardCurve: DeferredFifthCurve.status,
+            configuresMLHyperparameters: false
         )
     }
 }
