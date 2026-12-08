@@ -474,6 +474,9 @@ def evaluate_frozen_future_export(
         rep_path.write_text(
             "# Phase 1.4 Prospective Evaluation Report\n\n"
             f"- **Status:** `{out['status']}`\n"
+            "- One model at one horizon cannot mark evidence sufficient.\n"
+            "- Historical holdout scores are not prospective predictions.\n"
+            f"- **Criteria:** `{out['evidence_criteria']}`\n"
             f"- **Earliest Eligible Cutoff:** "
             f"`{out['earliest_prospective_cutoff_utc']}`\n"
             "- **Eligible Scheduled Opportunities Found:** 0\n",
