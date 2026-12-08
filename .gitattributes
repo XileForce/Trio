@@ -1,0 +1,12 @@
+# Fixture digests are part of the cross-language contract. Keep the
+# published LF payloads on disk even when core.autocrlf is true.
+# synthetic_archive_v1.json is intentionally absent: its git blob is CRLF
+# and that byte sequence is the published SHA-256.
+aegis-research/tests/fixtures/lightweight_golden_fixtures_v1.json text eol=lf
+aegis-research/tests/fixtures/lightweight_malformed_fixtures_v1.json text eol=lf
+aegis-research/tests/fixtures/lightweight_fixtures_manifest_v1.json text eol=lf
+aegis-research/tests/fixtures/archive_timing_parity_fixtures_v1.json text eol=lf
+aegis-observational/Tests/Fixtures/lightweight_golden_fixtures_v1.json text eol=lf
+aegis-observational/Tests/Fixtures/lightweight_malformed_fixtures_v1.json text eol=lf
+aegis-observational/Tests/Fixtures/lightweight_fixtures_manifest_v1.json text eol=lf
+aegis-observational/Tests/Fixtures/archive_timing_parity_fixtures_v1.json text eol=lf
