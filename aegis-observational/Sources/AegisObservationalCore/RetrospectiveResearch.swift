@@ -120,14 +120,18 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
     public let widgetsAuthorized: Bool
     public let liveActivitiesAuthorized: Bool
     public let dosingAdviceAuthorized: Bool
+    /// Exact `shadow_prediction_meaning` carried by the archive. Empty when the archive omitted it.
+    public let observationalFraming: String
+    public let offlineReadOnly: Bool
 
     public static func build(archive: AegisArchiveV1, exploration: ComparisonExploration) -> ForecastComparisonChartModel {
         let record = archive.records.first { candidate in
             guard let origin = exploration.originTimestampUTC else { return true }
             return candidate.originTimestampUTC == origin
         }
+        let framing = archive.shadowPredictionMeaning ?? ""
         guard let record else {
-            return empty(exploration: exploration, recordID: nil)
+            return empty(exploration: exploration, recordID: nil, framing: framing)
         }
         var curves: [ComparisonCurve] = []
         var hidden: [String] = []
@@ -168,9 +172,9 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         }
         curves.append(maturedCurve(ArchiveChronology.completedOutcomes(archive).filter { $0.recordID == record.recordID }))
 
-        let points = curves.first { $0.kind == "aegis_point" }?.points ?? []
-        let lower = curves.first { $0.kind == "aegis_lower" }?.points ?? []
-        let upper = curves.first { $0.kind == "aegis_upper" }?.points ?? []
+        let points = singleAvailableCurve(curves, kind: "aegis_point")
+        let lower = singleAvailableCurve(curves, kind: "aegis_lower")
+        let upper = singleAvailableCurve(curves, kind: "aegis_upper")
         let outcomes = curves.first { $0.kind == "matured" }?.points ?? []
         let error = errorSummary(predicted: points, observed: outcomes)
         let coverage = coverageSummary(lower: lower, upper: upper, observed: outcomes)
@@ -186,11 +190,25 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             alertsAuthorized: DeferredFifthCurve.alertsAuthorized,
             widgetsAuthorized: DeferredFifthCurve.widgetsAuthorized,
             liveActivitiesAuthorized: DeferredFifthCurve.liveActivitiesAuthorized,
-            dosingAdviceAuthorized: DeferredFifthCurve.dosingAdviceAuthorized
+            dosingAdviceAuthorized: DeferredFifthCurve.dosingAdviceAuthorized,
+            observationalFraming: framing,
+            offlineReadOnly: true
         )
     }
 
-    private static func empty(exploration: ComparisonExploration, recordID: String?) -> ForecastComparisonChartModel {
+    /// Several co-stored model versions each have an available point curve.
+    /// Error and coverage stay empty until exploration selects one version.
+    private static func singleAvailableCurve(_ curves: [ComparisonCurve], kind: String) -> [ChartPoint] {
+        let matches = curves.filter { $0.kind == kind && $0.availability == .available }
+        guard matches.count == 1 else { return [] }
+        return matches[0].points
+    }
+
+    private static func empty(
+        exploration: ComparisonExploration,
+        recordID: String?,
+        framing: String
+    ) -> ForecastComparisonChartModel {
         ForecastComparisonChartModel(
             selectedRecordID: recordID,
             curves: [],
@@ -203,7 +221,9 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             alertsAuthorized: false,
             widgetsAuthorized: false,
             liveActivitiesAuthorized: false,
-            dosingAdviceAuthorized: false
+            dosingAdviceAuthorized: false,
+            observationalFraming: framing,
+            offlineReadOnly: true
         )
     }
 
@@ -328,6 +348,19 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         }
     }
 
+    private static func experimentalCurveID(_ forecast: ArchiveExperimentalForecast, suffix: String) -> String {
+        let key = ModelVersionKey.from(forecast)
+        return [
+            "aegis",
+            key.modelID,
+            key.artifactVersionOrHash,
+            key.featureContractVersion,
+            key.calibrationVersion,
+            key.evaluationProtocol,
+            suffix,
+        ].joined(separator: "|")
+    }
+
     private static func experimentalCurves(_ forecast: ArchiveExperimentalForecast, horizon: Int?) -> [ComparisonCurve] {
         if let timing = forecast.trajectoryTiming {
             return timedExperimentalCurves(forecast, timing: timing, horizon: horizon)
@@ -335,7 +368,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         if forecast.eligible == false {
             return [
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-abstained",
+                    id: experimentalCurveID(forecast, suffix: "abstained"),
                     kind: "aegis_point",
                     scenario: nil,
                     availability: .abstained,
@@ -349,7 +382,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         guard let step = forecast.stepMinutes else {
             return [
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-step",
+                    id: experimentalCurveID(forecast, suffix: "step"),
                     kind: "aegis_point",
                     scenario: nil,
                     availability: .unavailable,
@@ -368,7 +401,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         }
         var curves = [
             ComparisonCurve(
-                id: "aegis-\(forecast.modelID)-point",
+                id: experimentalCurveID(forecast, suffix: "point"),
                 kind: "aegis_point",
                 scenario: nil,
                 availability: .available,
@@ -391,7 +424,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             }
             curves.append(
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-lower",
+                    id: experimentalCurveID(forecast, suffix: "lower"),
                     kind: "aegis_lower",
                     scenario: nil,
                     availability: .available,
@@ -403,7 +436,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             )
             curves.append(
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-upper",
+                    id: experimentalCurveID(forecast, suffix: "upper"),
                     kind: "aegis_upper",
                     scenario: nil,
                     availability: .available,
@@ -416,7 +449,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         } else {
             curves.append(
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-uncertainty",
+                    id: experimentalCurveID(forecast, suffix: "uncertainty"),
                     kind: "aegis_uncertainty",
                     scenario: nil,
                     availability: .unavailable,
@@ -438,7 +471,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         if forecast.eligible == false {
             return [
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-abstained",
+                    id: experimentalCurveID(forecast, suffix: "abstained"),
                     kind: "aegis_point",
                     scenario: nil,
                     availability: .abstained,
@@ -453,7 +486,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         case .unavailable:
             return [
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-timing",
+                    id: experimentalCurveID(forecast, suffix: "timing"),
                     kind: "aegis_point",
                     scenario: nil,
                     availability: .unavailable,
@@ -474,7 +507,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             pointValues = Array(pointValues.prefix(ResearchResourceLimits.maxChartPoints))
             var curves = [
                 ComparisonCurve(
-                    id: "aegis-\(forecast.modelID)-point",
+                    id: experimentalCurveID(forecast, suffix: "point"),
                     kind: "aegis_point",
                     scenario: nil,
                     availability: .available,
@@ -499,7 +532,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
                 }
                 curves.append(
                     ComparisonCurve(
-                        id: "aegis-\(forecast.modelID)-lower",
+                        id: experimentalCurveID(forecast, suffix: "lower"),
                         kind: "aegis_lower",
                         scenario: nil,
                         availability: .available,
@@ -511,7 +544,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
                 )
                 curves.append(
                     ComparisonCurve(
-                        id: "aegis-\(forecast.modelID)-upper",
+                        id: experimentalCurveID(forecast, suffix: "upper"),
                         kind: "aegis_upper",
                         scenario: nil,
                         availability: .available,
@@ -524,7 +557,7 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             } else {
                 curves.append(
                     ComparisonCurve(
-                        id: "aegis-\(forecast.modelID)-uncertainty",
+                        id: experimentalCurveID(forecast, suffix: "uncertainty"),
                         kind: "aegis_uncertainty",
                         scenario: nil,
                         availability: .unavailable,
@@ -714,6 +747,8 @@ public struct HistoricalPerformanceDashboard: Equatable, Sendable {
     public let configuresMLHyperparameters: Bool
     public let deferredFifthCurve: String
     public let dosingAdviceAuthorized: Bool
+    public let observationalFraming: String
+    public let offlineReadOnly: Bool
 
     public static func build(archive: AegisArchiveV1) -> HistoricalPerformanceDashboard {
         var findings: [String] = ["No wearable context is present on aegis.archive.v1 records."]
@@ -822,7 +857,9 @@ public struct HistoricalPerformanceDashboard: Equatable, Sendable {
             contextFindings: findings,
             configuresMLHyperparameters: false,
             deferredFifthCurve: DeferredFifthCurve.status,
-            dosingAdviceAuthorized: false
+            dosingAdviceAuthorized: false,
+            observationalFraming: archive.shadowPredictionMeaning ?? "",
+            offlineReadOnly: true
         )
     }
 
