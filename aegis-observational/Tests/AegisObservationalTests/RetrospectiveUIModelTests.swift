@@ -70,7 +70,9 @@ final class RetrospectiveUIModelTests: XCTestCase {
 
         let enough = try sufficientArchive().sealed()
         let full = HistoricalPerformanceDashboard.build(archive: enough)
-        XCTAssertEqual(full.evidenceSufficiency, .sufficient)
+        XCTAssertEqual(full.evidenceSufficiency, .insufficient)
+        XCTAssertEqual(full.rows.first?.maturedOutcomeCount, 1)
+        XCTAssertEqual(full.rows.first?.distinctCalendarDayCount, 1)
         XCTAssertEqual(full.rows.first?.horizons.first?.maeMgDl, 1)
         XCTAssertEqual(full.rows.first?.horizons.first?.rmseMgDl, 1)
         XCTAssertEqual(full.rows.map(\.modelID), ["exact", "offset"])
@@ -205,7 +207,7 @@ final class RetrospectiveUIModelTests: XCTestCase {
                         MaturedObservation(timestampUTC: "2024-01-01T00:00:00Z", valueMgDl: 100, status: "ok"),
                         MaturedObservation(timestampUTC: "2024-01-01T00:30:00Z", valueMgDl: 110, status: "ok"),
                     ],
-                    maturityStatus: "mature"
+                    maturityStatus: "matured"
                 ),
             ]
         )
@@ -254,7 +256,7 @@ final class RetrospectiveUIModelTests: XCTestCase {
                     recordID: "many",
                     linkedAtUTC: "2024-01-02T00:00:00Z",
                     observations: observations,
-                    maturityStatus: "mature"
+                    maturityStatus: "matured"
                 ),
             ]
         )

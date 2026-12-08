@@ -15,4 +15,7 @@ public enum ConcurrencyOwnership {
     public static let retrospectiveEvaluation = "sendable-value"
     public static let modelInitialization = "session-actor-explicit"
     public static let swiftUI = "main-actor"
+    /// Actor isolation serializes this module's research state inside one process.
+    /// It does not establish process-level noninterference.
+    public static let actorIsolationEstablishesProcessNoninterference = false
 }

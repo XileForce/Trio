@@ -51,6 +51,25 @@ public enum ResearchStorageError: Error, Equatable, Sendable {
     case notPermitted
 }
 
+public enum StorageFaultPoint: String, Sendable {
+    case beforeProvenanceWrite
+    case beforeRecordWrite
+    case beforeManifestRename
+    case afterManifestCommit
+    case beforeEvictionCleanup
+    case beforeLegacyRemoval
+}
+
+public struct StorageFootprint: Equatable, Sendable {
+    public var logicalPayloadBytes: Int
+    public var physicalBytes: Int
+    public var manifestBytes: Int
+    public var recordBytes: Int
+    public var provenanceBytes: Int
+    public var migrationBytes: Int
+    public var temporaryBytes: Int
+}
+
 public enum ResearchFileProtection {
     public static let policyName = "completeUntilFirstUserAuthentication"
     public static var appliedOnThisPlatform: Bool {
@@ -125,10 +144,39 @@ public actor ResearchStorage {
     public private(set) var bodyReadCount = 0
     public private(set) var fileProtectionApplied = false
     public private(set) var logicalByteCount = 0
+    public private(set) var writerGeneration: UInt64 = 0
 
     private let directoryURL: URL
     private var manifest: StoreManifest?
+    private var faultPoint: StorageFaultPoint?
+    private var deleteBeforeManifestCommit = false
     private let legacyName = "aegis_observational_store.json"
+
+    public func setFaultPoint(_ point: StorageFaultPoint?) {
+        faultPoint = point
+    }
+
+    public func setDeleteBeforeManifestCommit(_ enabled: Bool) {
+        deleteBeforeManifestCommit = enabled
+    }
+
+    public func footprint() -> StorageFootprint {
+        var result = StorageFootprint(
+            logicalPayloadBytes: logicalByteCount,
+            physicalBytes: 0,
+            manifestBytes: byteCount(manifestURL()),
+            recordBytes: directoryByteCount(directoryURL.appendingPathComponent("records"), temporary: false),
+            provenanceBytes: directoryByteCount(directoryURL.appendingPathComponent("provenance"), temporary: false),
+            migrationBytes: byteCount(directoryURL.appendingPathComponent(legacyName))
+                + byteCount(directoryURL.appendingPathComponent(legacyName + ".migrated")),
+            temporaryBytes: directoryByteCount(directoryURL, temporary: true)
+                + directoryByteCount(directoryURL.appendingPathComponent("records"), temporary: true)
+                + directoryByteCount(directoryURL.appendingPathComponent("provenance"), temporary: true)
+        )
+        result.physicalBytes = result.manifestBytes + result.recordBytes + result.provenanceBytes
+            + result.migrationBytes + result.temporaryBytes
+        return result
+    }
 
     public init(
         directoryURL: URL,
@@ -282,33 +330,22 @@ public actor ResearchStorage {
         if simulateWriteFailure {
             throw ResearchStorageError.writeFailure("simulated")
         }
-        let names = [
-            "manifest.json",
-            legacyName,
-            legacyName + ".migrated",
-        ]
-        for name in names {
-            let url = directoryURL.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: url.path) {
-                do {
-                    try FileManager.default.removeItem(at: url)
-                } catch {
-                    throw ResearchStorageError.writeFailure("delete_failed")
-                }
-            }
+        writerGeneration &+= 1
+        manifest = nil
+        logicalByteCount = 0
+        if FileManager.default.fileExists(atPath: directoryURL.path) == false {
+            manifest = .empty
+            return
         }
-        for folder in ["records", "provenance"] {
-            let url = directoryURL.appendingPathComponent(folder)
-            if FileManager.default.fileExists(atPath: url.path) {
-                do {
-                    try FileManager.default.removeItem(at: url)
-                } catch {
-                    throw ResearchStorageError.writeFailure("delete_failed")
-                }
+        let names = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)
+        for url in names {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                throw ResearchStorageError.writeFailure("delete_failed")
             }
         }
         manifest = .empty
-        logicalByteCount = 0
     }
 
     private struct PreparedRecord {
@@ -350,14 +387,21 @@ public actor ResearchStorage {
 
     private func loadManifest() throws -> StoreManifest {
         if let manifest {
+            try reconcileOrphans(manifest)
             return manifest
         }
         try migrateLegacyIfNeeded()
         let url = manifestURL()
         guard FileManager.default.fileExists(atPath: url.path) else {
+            try reconcileOrphans(.empty)
             manifest = .empty
             logicalByteCount = 0
+            try removeLegacyAfterVerification()
             return .empty
+        }
+        let manifestBytes = byteCount(url)
+        if manifestBytes > hardByteCeiling {
+            throw ResearchStorageError.byteCeilingReached(hardByteCeiling)
         }
         let data: Data
         do {
@@ -375,9 +419,17 @@ public actor ResearchStorage {
         guard decoded.schemaVersion == StoreManifest.currentSchemaVersion else {
             throw ResearchStorageError.corrupt("unsupported_store_schema")
         }
+        if decoded.entries.count > hardRecordCeiling {
+            throw ResearchStorageError.ceilingReached(hardRecordCeiling)
+        }
+        if decoded.logicalBytes > hardByteCeiling {
+            throw ResearchStorageError.byteCeilingReached(hardByteCeiling)
+        }
         for entry in decoded.entries {
             _ = try readRecord(entry)
         }
+        try reconcileOrphans(decoded)
+        try removeLegacyAfterVerification()
         manifest = decoded
         logicalByteCount = decoded.logicalBytes
         return decoded
@@ -385,15 +437,13 @@ public actor ResearchStorage {
 
     private func migrateLegacyIfNeeded() throws {
         let legacy = directoryURL.appendingPathComponent(legacyName)
-        let migrated = directoryURL.appendingPathComponent(legacyName + ".migrated")
         if FileManager.default.fileExists(atPath: manifestURL().path) {
-            if FileManager.default.fileExists(atPath: legacy.path) {
-                try? FileManager.default.removeItem(at: migrated)
-                try? FileManager.default.moveItem(at: legacy, to: migrated)
-            }
             return
         }
         guard FileManager.default.fileExists(atPath: legacy.path) else { return }
+        if byteCount(legacy) > hardByteCeiling {
+            throw ResearchStorageError.byteCeilingReached(hardByteCeiling)
+        }
         let data: Data
         do {
             data = try Data(contentsOf: legacy)
@@ -453,14 +503,14 @@ public actor ResearchStorage {
         }
         try ensureDirectory()
         for item in pending {
+            try trip(.beforeProvenanceWrite)
             try writeProvenanceIfNeeded(hash: item.2, data: item.3)
+            try trip(.beforeRecordWrite)
             try writeAtomic(item.1, to: recordURL(item.0))
         }
+        try trip(.beforeManifestRename)
         try writeAtomic(try CanonicalJSON.encode(committed), to: manifestURL())
-        manifest = committed
-        logicalByteCount = committed.logicalBytes
-        try? FileManager.default.removeItem(at: migrated)
-        try FileManager.default.moveItem(at: legacy, to: migrated)
+        try trip(.afterManifestCommit)
     }
 
     private func commit(
@@ -473,16 +523,31 @@ public actor ResearchStorage {
         permit: ActivityGate?,
         permitToken: UInt64?
     ) throws {
-        let holdsPermit = try takePermit(permit, permitToken)
-        defer { if holdsPermit { permit?.leave() } }
+        let generation = writerGeneration
+        if let permit, let permitToken, permit.isCurrent(permitToken) == false {
+            throw ResearchStorageError.notPermitted
+        }
         if simulateWriteFailure {
             throw ResearchStorageError.writeFailure("simulated")
         }
         let previousProvenances = manifest?.provenances ?? []
         do {
             try ensureDirectory()
+            try trip(.beforeProvenanceWrite)
             try writeProvenanceIfNeeded(hash: provenanceHash, data: provenanceData)
+            try trip(.beforeRecordWrite)
             try writeAtomic(payload, to: recordURL(sequence))
+            if deleteBeforeManifestCommit {
+                deleteBeforeManifestCommit = false
+                try deleteAll()
+            }
+            try trip(.beforeManifestRename)
+            guard writerGeneration == generation else {
+                throw ResearchStorageError.notPermitted
+            }
+            if let permit, let permitToken, permit.isCurrent(permitToken) == false {
+                throw ResearchStorageError.notPermitted
+            }
             try writeAtomic(try CanonicalJSON.encode(committed), to: manifestURL())
         } catch let error as ResearchStorageError {
             throw error
@@ -491,23 +556,43 @@ public actor ResearchStorage {
         }
         manifest = committed
         logicalByteCount = committed.logicalBytes
+        try trip(.afterManifestCommit)
+        try trip(.beforeEvictionCleanup)
         for entry in removing where !committed.entries.contains(where: { $0.sequence == entry.sequence }) {
-            try? FileManager.default.removeItem(at: recordURL(entry.sequence))
+            do {
+                if FileManager.default.fileExists(atPath: recordURL(entry.sequence).path) {
+                    try FileManager.default.removeItem(at: recordURL(entry.sequence))
+                }
+            } catch {
+                throw ResearchStorageError.writeFailure("eviction_cleanup_failed")
+            }
         }
         let liveHashes = Set(committed.provenances.map(\.hash))
         for provenance in previousProvenances where !liveHashes.contains(provenance.hash) {
-            try? FileManager.default.removeItem(at: provenanceURL(provenance.hash))
+            do {
+                let url = provenanceURL(provenance.hash)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.removeItem(at: url)
+                }
+            } catch {
+                throw ResearchStorageError.writeFailure("eviction_cleanup_failed")
+            }
         }
     }
 
-    private func takePermit(_ permit: ActivityGate?, _ token: UInt64?) throws -> Bool {
-        guard let permit, let token else { return false }
-        guard permit.enter(token) else { throw ResearchStorageError.notPermitted }
-        return true
+    private func trip(_ point: StorageFaultPoint) throws {
+        if faultPoint == point {
+            faultPoint = nil
+            throw ResearchStorageError.writeFailure("fault_\(point.rawValue)")
+        }
     }
 
     private func readRecord(_ entry: StoreEntry) throws -> ObservationalResearchRecord {
         let url = recordURL(entry.sequence)
+        let size = byteCount(url)
+        if size > hardByteCeiling {
+            throw ResearchStorageError.byteCeilingReached(hardByteCeiling)
+        }
         let data: Data
         do {
             data = try Data(contentsOf: url)
@@ -526,6 +611,9 @@ public actor ResearchStorage {
         }
         guard disk.schemaVersion == ResearchSchema.currentVersion else {
             throw ResearchStorageError.corrupt("unsupported_record_schema")
+        }
+        guard disk.recordID == entry.recordID, disk.archivedAtUTC == entry.archivedAtUTC else {
+            throw ResearchStorageError.corrupt("identity_mismatch")
         }
         guard disk.provenanceHash == entry.provenanceHash else {
             throw ResearchStorageError.corrupt("provenance_mismatch")
@@ -625,5 +713,60 @@ public actor ResearchStorage {
 
     private func provenanceURL(_ hash: String) -> URL {
         directoryURL.appendingPathComponent("provenance").appendingPathComponent(hash + ".json")
+    }
+
+    private func reconcileOrphans(_ committed: StoreManifest) throws {
+        let expectedRecords = Set(committed.entries.map { "\($0.sequence).json" })
+        try removeUnexpected(
+            in: directoryURL.appendingPathComponent("records"),
+            keeping: expectedRecords
+        )
+        let expectedProvenance = Set(committed.provenances.map { $0.hash + ".json" })
+        try removeUnexpected(
+            in: directoryURL.appendingPathComponent("provenance"),
+            keeping: expectedProvenance
+        )
+    }
+
+    private func removeUnexpected(in directory: URL, keeping expected: Set<String>) throws {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        for name in names where expected.contains(name) == false {
+            do {
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            } catch {
+                throw ResearchStorageError.writeFailure("orphan_cleanup_failed")
+            }
+        }
+    }
+
+    private func removeLegacyAfterVerification() throws {
+        try trip(.beforeLegacyRemoval)
+        for name in [legacyName, legacyName + ".migrated"] {
+            let url = directoryURL.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                throw ResearchStorageError.writeFailure("legacy_cleanup_failed")
+            }
+        }
+    }
+
+    private func byteCount(_ url: URL) -> Int {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+        if values?.isDirectory == true { return 0 }
+        return values?.fileSize ?? 0
+    }
+
+    private func directoryByteCount(_ directory: URL, temporary: Bool) -> Int {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        var total = 0
+        for name in names {
+            let isTemporary = name.hasSuffix(".tmp")
+            guard isTemporary == temporary else { continue }
+            total += byteCount(directory.appendingPathComponent(name))
+        }
+        return total
     }
 }

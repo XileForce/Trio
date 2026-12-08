@@ -102,6 +102,27 @@ public enum UTCTimestamp {
         return formatted
     }
 
+    public static func unixSeconds(_ value: String) -> Int64? {
+        guard let parts = parse(value) else { return nil }
+        let days = daysFromCivil(year: parts.year, month: parts.month, day: parts.day)
+        return Int64(days) * 86_400 + Int64(parts.hour) * 3_600 + Int64(parts.minute) * 60 + Int64(parts.second)
+    }
+
+    public static func addSeconds(_ value: String, seconds: Int) -> String? {
+        guard let base = unixSeconds(value) else { return nil }
+        return fromUnixSeconds(base + Int64(seconds))
+    }
+
+    public static func minutesBetween(_ start: String, _ end: String) -> Int? {
+        guard let earlier = unixSeconds(start), let later = unixSeconds(end), later >= earlier else { return nil }
+        return Int((later - earlier) / 60)
+    }
+
+    public static func calendarDay(_ value: String) -> (Int, Int, Int)? {
+        guard let parts = parse(value) else { return nil }
+        return (parts.year, parts.month, parts.day)
+    }
+
     public static func addMinutes(_ value: String, minutes: Int) -> String? {
         guard var parts = parse(value) else { return nil }
         var total = parts.hour * 60 + parts.minute + minutes
@@ -221,6 +242,7 @@ public struct ArchiveNativeForecast: Codable, Equatable, Sendable {
     public var valuesMgDl: [Double]
     public var available: Bool
     public var metadata: [String: String]
+    public var trajectoryTiming: TrajectoryTiming?
 
     public init(
         forecastID: String,
@@ -229,7 +251,8 @@ public struct ArchiveNativeForecast: Codable, Equatable, Sendable {
         stepMinutes: Int?,
         valuesMgDl: [Double],
         available: Bool,
-        metadata: [String: String] = [:]
+        metadata: [String: String] = [:],
+        trajectoryTiming: TrajectoryTiming? = nil
     ) {
         self.forecastID = forecastID
         self.scenario = scenario
@@ -238,6 +261,7 @@ public struct ArchiveNativeForecast: Codable, Equatable, Sendable {
         self.valuesMgDl = valuesMgDl
         self.available = available
         self.metadata = metadata
+        self.trajectoryTiming = trajectoryTiming
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -248,6 +272,7 @@ public struct ArchiveNativeForecast: Codable, Equatable, Sendable {
         case valuesMgDl = "values_mg_dl"
         case available
         case metadata
+        case trajectoryTiming = "trajectory_timing"
     }
 }
 
@@ -263,6 +288,9 @@ public struct ArchiveExperimentalForecast: Codable, Equatable, Sendable {
     public var eligible: Bool
     public var abstentionReason: String?
     public var resourceMetrics: [String: String]
+    public var trajectoryTiming: TrajectoryTiming?
+    public var evaluationMode: String?
+    public var calibrationVersion: String?
 
     public init(
         modelID: String,
@@ -275,7 +303,10 @@ public struct ArchiveExperimentalForecast: Codable, Equatable, Sendable {
         quantiles: [String: [Double]] = [:],
         eligible: Bool,
         abstentionReason: String? = nil,
-        resourceMetrics: [String: String] = [:]
+        resourceMetrics: [String: String] = [:],
+        trajectoryTiming: TrajectoryTiming? = nil,
+        evaluationMode: String? = nil,
+        calibrationVersion: String? = nil
     ) {
         self.modelID = modelID
         self.artifactVersion = artifactVersion
@@ -288,6 +319,9 @@ public struct ArchiveExperimentalForecast: Codable, Equatable, Sendable {
         self.eligible = eligible
         self.abstentionReason = abstentionReason
         self.resourceMetrics = resourceMetrics
+        self.trajectoryTiming = trajectoryTiming
+        self.evaluationMode = evaluationMode
+        self.calibrationVersion = calibrationVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -302,6 +336,9 @@ public struct ArchiveExperimentalForecast: Codable, Equatable, Sendable {
         case eligible
         case abstentionReason = "abstention_reason"
         case resourceMetrics = "resource_metrics"
+        case trajectoryTiming = "trajectory_timing"
+        case evaluationMode = "evaluation_mode"
+        case calibrationVersion = "calibration_version"
     }
 }
 
@@ -366,6 +403,9 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
     public var treatmentRegimeProvenance: [String: String]
     /// Present when the export stored the regime as a single label rather than a field map.
     public var treatmentRegimeLabel: String?
+    public var revisionNumber: Int
+    public var recordedAtUTC: String?
+    public var retracted: Bool
 
     public init(
         outcomeID: String,
@@ -374,7 +414,10 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         observations: [MaturedObservation],
         maturityStatus: String,
         treatmentRegimeProvenance: [String: String] = [:],
-        treatmentRegimeLabel: String? = nil
+        treatmentRegimeLabel: String? = nil,
+        revisionNumber: Int = 0,
+        recordedAtUTC: String? = nil,
+        retracted: Bool = false
     ) {
         self.outcomeID = outcomeID
         self.recordID = recordID
@@ -383,6 +426,9 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         self.maturityStatus = maturityStatus
         self.treatmentRegimeProvenance = treatmentRegimeProvenance
         self.treatmentRegimeLabel = treatmentRegimeLabel
+        self.revisionNumber = revisionNumber
+        self.recordedAtUTC = recordedAtUTC
+        self.retracted = retracted
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -392,6 +438,9 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         case observations
         case maturityStatus = "maturity_status"
         case treatmentRegimeProvenance = "treatment_regime_provenance"
+        case revisionNumber = "revision_number"
+        case recordedAtUTC = "recorded_at_utc"
+        case retracted
     }
 
     public init(from decoder: Decoder) throws {
@@ -401,6 +450,9 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         linkedAtUTC = try container.decode(String.self, forKey: .linkedAtUTC)
         observations = try container.decode([MaturedObservation].self, forKey: .observations)
         maturityStatus = try container.decode(String.self, forKey: .maturityStatus)
+        revisionNumber = try container.decodeIfPresent(Int.self, forKey: .revisionNumber) ?? 0
+        recordedAtUTC = try container.decodeIfPresent(String.self, forKey: .recordedAtUTC)
+        retracted = try container.decodeIfPresent(Bool.self, forKey: .retracted) ?? false
         if let label = try? container.decode(String.self, forKey: .treatmentRegimeProvenance) {
             treatmentRegimeLabel = label
             treatmentRegimeProvenance = [:]
@@ -417,6 +469,15 @@ public struct MaturedOutcome: Codable, Equatable, Sendable {
         try container.encode(linkedAtUTC, forKey: .linkedAtUTC)
         try container.encode(observations, forKey: .observations)
         try container.encode(maturityStatus, forKey: .maturityStatus)
+        if revisionNumber != 0 {
+            try container.encode(revisionNumber, forKey: .revisionNumber)
+        }
+        if let recordedAtUTC {
+            try container.encode(recordedAtUTC, forKey: .recordedAtUTC)
+        }
+        if retracted {
+            try container.encode(retracted, forKey: .retracted)
+        }
         if let treatmentRegimeLabel, treatmentRegimeProvenance.isEmpty {
             try container.encode(treatmentRegimeLabel, forKey: .treatmentRegimeProvenance)
         } else {
@@ -496,7 +557,12 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
         }
     }
 
+    public static let byteIntegrityCaveat = ArchiveChronology.byteIntegrityCaveat
+
     public static func decodeValidated(from data: Data) throws -> AegisArchiveV1 {
+        if data.count > ResearchResourceLimits.maxArchiveBytes {
+            throw ArchiveContractError.malformed("archive_bytes")
+        }
         try rejectBannedKeys(in: data)
         let digest = try integrityDigest(ofJSON: data)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],

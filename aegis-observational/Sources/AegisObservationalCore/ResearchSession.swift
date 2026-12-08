@@ -41,6 +41,7 @@ public actor ResearchSession {
     public private(set) var lastError: String?
     public private(set) var recordsEvictedByRetention: Int
     public private(set) var lastEvaluation: [RetrospectiveEvaluation]?
+    public private(set) var evaluationAggregate = StreamingEvaluationAggregate()
     public private(set) var modelLoadCount = 0
     public private(set) var modelInitAttemptCount = 0
     public private(set) var modelInitFailureCount = 0
@@ -63,6 +64,8 @@ public actor ResearchSession {
     private var diagnosticRing: DiagnosticRing<String>
     private var beforeStoreHook: (@Sendable () async -> Void)?
     private var beforeEvaluationHook: (@Sendable (Int) async -> Void)?
+    private var beforeExportHook: (@Sendable () async -> Void)?
+    private var beforeResourceCommitHook: (@Sendable () async -> Void)?
 
     public init(
         storage: ResearchStorage,
@@ -102,6 +105,23 @@ public actor ResearchSession {
         beforeEvaluationHook = hook
     }
 
+    public func setBeforeExportHook(_ hook: (@Sendable () async -> Void)?) {
+        beforeExportHook = hook
+    }
+
+    public func setBeforeResourceCommitHook(_ hook: (@Sendable () async -> Void)?) {
+        beforeResourceCommitHook = hook
+    }
+
+    public func resetSession() {
+        gate.invalidate()
+        lastEvaluation = nil
+        evaluationAggregate = StreamingEvaluationAggregate()
+        suspendedForResources = false
+        note("session_reset")
+        refreshOperatingState()
+    }
+
     public func currentEpoch() -> UInt64 {
         gate.currentEpoch()
     }
@@ -114,7 +134,7 @@ public actor ResearchSession {
             writeFailed = false
             note("research_disabled")
         }
-        gate.setEnabled(settings.researchEnabled)
+        syncGate()
         if settings.researchEnabled && !wasEnabled {
             await inspectStorage()
         }
@@ -129,7 +149,7 @@ public actor ResearchSession {
             writeFailed = false
             note("research_disabled")
         }
-        gate.setEnabled(settings.researchEnabled)
+        syncGate()
         if settings.researchEnabled && !wasEnabled {
             await inspectStorage()
         }
@@ -140,7 +160,17 @@ public actor ResearchSession {
         guard settings.researchEnabled else {
             throw ResearchGateError.researchDisabled
         }
+        let token = gate.currentEpoch()
+        guard gate.isCurrent(token) else { throw ResearchGateError.cancelled }
         let sample = await monitor.sample(nowUTC: now())
+        let hook = beforeResourceCommitHook
+        beforeResourceCommitHook = nil
+        if let hook {
+            await hook()
+        }
+        guard gate.isCurrent(token), settings.researchEnabled else {
+            throw ResearchGateError.cancelled
+        }
         resourceRing.append(sample)
         return sample
     }
@@ -254,6 +284,7 @@ public actor ResearchSession {
         let evaluationHook = beforeEvaluationHook
         beforeEvaluationHook = nil
         var evaluations: [RetrospectiveEvaluation] = []
+        var aggregate = StreamingEvaluationAggregate()
         for (index, locator) in locators.enumerated() {
             try Task.checkCancellation()
             guard gate.isCurrent(token), settings.researchEnabled else {
@@ -262,7 +293,7 @@ public actor ResearchSession {
             if let evaluationHook {
                 await evaluationHook(index)
             }
-            guard gate.isCurrent(token), settings.researchEnabled else {
+            guard gate.isCurrent(token), settings.researchEnabled, settings.historicalResultsVisible else {
                 throw ResearchGateError.cancelled
             }
             let record: ObservationalResearchRecord
@@ -275,12 +306,23 @@ public actor ResearchSession {
                 refreshOperatingState()
                 throw ResearchGateError.storageFailure
             }
-            evaluations.append(model.evaluate(record: record))
+            let evaluation = model.evaluate(record: record)
+            let retained = evaluations.count < ResearchResourceLimits.maxRetainedEvaluations
+            if retained {
+                evaluations.append(evaluation)
+            }
+            aggregate.absorb(evaluation, retained: retained)
+            if (index + 1) % ResearchResourceLimits.maxRecordsPerEvaluationBatch == 0 {
+                guard gate.isCurrent(token), settings.researchEnabled, settings.historicalResultsVisible else {
+                    throw ResearchGateError.cancelled
+                }
+            }
         }
-        guard gate.isCurrent(token), settings.researchEnabled else {
+        guard gate.isCurrent(token), settings.researchEnabled, settings.historicalResultsVisible else {
             throw ResearchGateError.cancelled
         }
         lastEvaluation = evaluations
+        evaluationAggregate = aggregate
         return evaluations
     }
 
@@ -288,7 +330,7 @@ public actor ResearchSession {
     /// A stale callback returns false and leaves the session disabled if research is off.
     @discardableResult
     public func publishIfCurrent(epoch: UInt64, evaluation: [RetrospectiveEvaluation]) -> Bool {
-        guard gate.isCurrent(epoch), settings.researchEnabled else {
+        guard gate.isCurrent(epoch), settings.researchEnabled, settings.historicalResultsVisible else {
             note("stale_callback_dropped")
             return false
         }
@@ -303,6 +345,7 @@ public actor ResearchSession {
         modelInitAttemptCount += 1
         do {
             let model = try LightweightResearchModel(artifactData: data)
+            gate.invalidate()
             modelLoadCount += 1
             note("model_loaded")
             return model
@@ -320,12 +363,21 @@ public actor ResearchSession {
         }
         let token = gate.currentEpoch()
         guard gate.isCurrent(token) else { throw ResearchGateError.cancelled }
+        let exportHook = beforeExportHook
+        beforeExportHook = nil
+        if let exportHook {
+            await exportHook()
+        }
+        guard gate.isCurrent(token), settings.researchEnabled, settings.exportArmed else {
+            throw ResearchGateError.cancelled
+        }
         do {
             let data = try await storage.exportJSON()
-            guard gate.isCurrent(token), settings.researchEnabled else {
+            guard gate.isCurrent(token), settings.researchEnabled, settings.exportArmed else {
                 throw ResearchGateError.cancelled
             }
             settings = ResearchSettingsReducer.reduce(settings, .exportConsumed)
+            syncGate()
             return data
         } catch let error as ResearchGateError {
             throw error
@@ -372,10 +424,12 @@ public actor ResearchSession {
     }
 
     private func deleteStoredResearchData(consumeArm: Bool) async throws {
+        gate.invalidate()
         do {
             try await storage.deleteAll()
             recordsEvictedByRetention = 0
             lastEvaluation = nil
+            evaluationAggregate = StreamingEvaluationAggregate()
             writeFailed = false
             lastError = nil
             integrity = .empty
@@ -459,6 +513,15 @@ public actor ResearchSession {
         } else {
             operatingState = .observational
         }
+    }
+
+    private func syncGate() {
+        gate.setEnabled(settings.researchEnabled)
+        gate.notePermissions(
+            consent: settings.researchEnabled && settings.contextualDataConsent,
+            historical: settings.researchEnabled && settings.historicalResultsVisible,
+            exportArmed: settings.researchEnabled && settings.exportArmed
+        )
     }
 
     private func note(_ message: String) {

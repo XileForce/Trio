@@ -1,14 +1,17 @@
 import Foundation
 
-/// Shared permit checked by in-flight storage writes.
-/// Disabling the session increments the epoch under the same lock that guards
-/// a write, so a stale operation cannot commit after cancellation has won the lock
-/// and cannot publish once its epoch is stale.
+/// Generation token for in-flight research work.
+///
+/// The lock covers only the epoch and permission words. It is never held across
+/// filesystem reads or writes. Callers re-check `isCurrent` after every await
+/// and immediately before a manifest rename.
 final class ActivityGate: @unchecked Sendable {
     private let lock = NSLock()
     private var epoch: UInt64 = 0
     private var enabled = false
-    private var entered = false
+    private var consent = false
+    private var historical = false
+    private var exportArmed = false
 
     func setEnabled(_ enabled: Bool) {
         lock.lock()
@@ -17,6 +20,26 @@ final class ActivityGate: @unchecked Sendable {
             epoch &+= 1
         }
         self.enabled = enabled
+    }
+
+    /// Bumps the epoch when a previously granted permission is revoked.
+    /// Turning a permission on does not restore an old token.
+    func notePermissions(consent: Bool, historical: Bool, exportArmed: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        let revoked = (self.consent && !consent) || (self.historical && !historical) || (self.exportArmed && !exportArmed)
+        if revoked {
+            epoch &+= 1
+        }
+        self.consent = consent
+        self.historical = historical
+        self.exportArmed = exportArmed
+    }
+
+    func invalidate() {
+        lock.lock()
+        defer { lock.unlock() }
+        epoch &+= 1
     }
 
     func currentEpoch() -> UInt64 {
@@ -29,22 +52,5 @@ final class ActivityGate: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return enabled && epoch == token
-    }
-
-    /// Returns false when the operation's epoch is stale or research is off.
-    /// Caller must `leave()` exactly once after a true result, including on throw.
-    func enter(_ token: UInt64) -> Bool {
-        lock.lock()
-        if entered || !enabled || epoch != token {
-            lock.unlock()
-            return false
-        }
-        entered = true
-        return true
-    }
-
-    func leave() {
-        entered = false
-        lock.unlock()
     }
 }

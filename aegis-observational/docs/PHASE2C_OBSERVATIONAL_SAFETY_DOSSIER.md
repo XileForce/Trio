@@ -163,8 +163,8 @@ Linux test run, America/Los_Angeles:
 
 - Command: `swift test --package-path /agent/repos/Trio/aegis-observational`
 - Toolchain: Swift 6.2.3 (`swift-6.2.3-RELEASE`), target `x86_64-unknown-linux-gnu`
-- Finished: 11:14 AM Pacific on Dec 8, 2026 (`2026-12-08 19:14:35Z`)
-- Result: 49 tests, 0 failures, exit 0
+- Finished: 11:43 AM Pacific on Dec 8, 2026 (`2026-12-08 19:43:23Z`)
+- Result: 56 tests, 0 failures, exit 0
 - Compiler diagnostics: no `warning:` or `error:` lines in the log
 
 SwiftUI view bodies are not compiled on Linux. The chart and dashboard view models, and a source scan of the settings view, are.
@@ -177,7 +177,7 @@ The settings surface, default off, exposes: enable, status, historical compariso
 
 `ForecastComparisonChartModel` plots observed CGM, archived native `IOB`, `COB`, `UAM`, and `ZT` curves, the Aegis trajectory with its uncertainty interval, and matured glucose outcomes. Explicit `timestamps_utc` metadata is used verbatim. A curve without that metadata is derived from origin plus index times step and labeled `derivedFromOriginAndStep`. Unavailable scenario slots are labeled unavailable. Expired and unavailable curves keep original timestamps and contribute no points. Ineligible experimental forecasts contribute no points. Error and coverage use exact timestamp matches, not nearest-neighbor shifts.
 
-`HistoricalPerformanceDashboard` reports MAE and RMSE by horizon, calibration, coverage, context findings, model version, and evaluation period. Evidence is sufficient only at 30 or more compared pairs. An empty comparison is insufficient, not a zero error.
+`HistoricalPerformanceDashboard` reports MAE and RMSE by horizon, calibration, coverage, context findings, and evaluation period. Rows are grouped by `ModelVersionKey` (`modelId`, artifact version or hash, feature-contract version, calibration version, evaluation protocol). Two trained generations of one model id stay on separate rows. Interval coverage uses the explicit `0.05`/`0.95` pair when both are present, and the only pair when a forecast has exactly two quantile levels. Evidence is sufficient only when one version has at least 14 distinct forecast origins, 14 calendar days, a 14-day span, 30 matured outcomes, and a non-abstention rate of at least 0.8. Overlapping points on one day do not make a row sufficient. An empty comparison is insufficient, not a zero error.
 
 SwiftUI charts and the settings view are in the harness behind `canImport(SwiftUI)`.
 
@@ -205,7 +205,7 @@ If a later change embeds it in the Trio process, these risks remain and are not 
 
 | Category | Items |
 |---|---|
-| Allowed now | Isolated package on synthetic and prerecorded fixtures. Linux `swift test` of the logic above. Explicit deletion while disabled. Local bounded storage, export, and checksum inspection. Retrospective view models. Evaluation of a validated `aegis.lightweight_model.v1` artifact inside the session after research is enabled. Python-to-Swift parity on generator v2 `lightweight_golden_fixtures_v1.json`, including abstention context and the 200-by-31-leaf 48-step trajectory, plus rejection of `lightweight_malformed_fixtures_v1.json`. `synthetic_archive_v1.json` still round-trips. |
+| Allowed now | Isolated package on synthetic and prerecorded fixtures. Linux `swift test` of the logic above. Explicit deletion while disabled. Local bounded storage, export, and checksum inspection. Retrospective view models. Evaluation of a validated `aegis.lightweight_model.v1` artifact inside the session after research is enabled. Python-to-Swift parity on generator v2 `lightweight_golden_fixtures_v1.json`, including abstention context and the 200-by-31-leaf 48-step trajectory, plus rejection of `lightweight_malformed_fixtures_v1.json`. `synthetic_archive_v1.json` still round-trips. `aegis.trajectory_timing.v1` resolution shared by chart, horizon, error, and calibration. |
 | Deferred | Embedding in the Trio process. HealthKit supplementary context on a device. The fifth main-dashboard curve. Live overlays, alerts, widgets, and Live Activities. ONNX Runtime and Core ML export (spec 15.2 and 15.3). Any on-device or continuous training. |
 | Native validation required | iOS/macOS compilation of Darwin, UIKit, file protection, and SwiftUI. `xcodebuild` and `xtool` were not available on this host. Apple resource readings and file protection are not claimed to work until that build is run. |
 | Prohibited | Pump drivers and treatment-control dependencies. Writable therapy settings. Opening Trio's database. Live experimental forecasts used for treatment. Automatic model promotion. Edits under `Trio/`, `LoopKit/`, `aegis-research/`, `aegis-telemetry/`, `.github/`, or `main`. Production signing, CI, TestFlight, or installation on a phone. |
@@ -215,3 +215,33 @@ If a later change embeds it in the Trio process, these risks remain and are not 
 ## Verification limits
 
 Linux `swift test` is the executed gate for this change. It does not prove the Apple `#if` branches compile or that file protection is applied on iOS. Those stay `NATIVE_VALIDATION_REQUIRED`.
+
+## 17. Cancellation, storage, timing, and chronology
+
+`ActivityGate` keeps its lock on the epoch and permission words only. The lock is not held across filesystem reads or writes. The epoch advances when research is turned off, when contextual consent, historical results, or export authorization is revoked, when research data is deleted, when a lightweight model loads successfully, and when the session is reset. An in-flight ingest, evaluation, export, or resource sample captures the epoch and checks it again after every await and immediately before the manifest rename. A stale token cannot publish, export, or append. Consent that was never granted still stores a withheld wearable context. Revoking consent that was already granted cancels the in-flight write. `HardeningTests.testEightCancellationRaces` covers deletion against ingestion, evaluation, and export; permission revocation during a suspended sample; disable followed immediately by enable; a stale completion callback; concurrent deletions; and cancellation during resource sampling.
+
+Storage distinguishes logical payload bytes (record payloads plus unique provenance) from physical bytes (manifest, records, provenance, legacy migration files, and temporary files). A failed eviction or legacy cleanup throws `eviction_cleanup_failed` or `legacy_cleanup_failed` instead of being ignored. After a verified migration, both the legacy snapshot and any `.migrated` receipt are removed. An existing manifest over the hard record or byte ceiling is rejected on load. Record files larger than the byte ceiling are rejected from their size before `Data` is allocated. Manifest `recordID` and `archivedAtUTC` are checked against the decoded record after the checksum, so an identity edit is `identity_mismatch`. Orphan record, provenance, and temporary files that are absent from the committed manifest are removed on the next load, including after a crash injected at `beforeProvenanceWrite`, `beforeRecordWrite`, `beforeManifestRename`, `afterManifestCommit`, `beforeEvictionCleanup`, or `beforeLegacyRemoval`. `deleteAll` bumps a writer generation first and removes every entry in the research directory. A commit that observes a newer generation before the manifest rename throws `notPermitted` and does not republish deleted rows.
+
+Retrospective evaluation keeps at most 256 result values and folds the rest into `StreamingEvaluationAggregate` (counts, absolute-error sum, squared-error sum, truncation). The same byte ceiling used for artifacts (16 MiB) bounds archive decoding. Chart construction keeps at most 512 points per curve. Archive, chart, dashboard, and export paths share those ceilings.
+
+`aegis.trajectory_timing.v1` is resolved by one function, `TrajectoryTimingResolver.resolve`. `origin_inclusive` places step 0 on the forecast origin. `future_only` places a 48-step 5-minute trajectory on `+5m` through `+240m`. `explicit_timestamps` uses the supplied ordered array for both native and experimental curves. `unknown` synthesizes no timestamps and contributes no horizon-matched error. Archives that omit `trajectory_timing` keep the previous origin-plus-index derivation so existing chart fixtures stay on their original timestamps. The authoritative fixture is `Tests/Fixtures/archive_timing_parity_fixtures_v1.json`, SHA-256 `cf6f2654c0dc2bfe52a7e2a83e7bb488bc12257ff6ea2022519a6447a840f265` (10,382 bytes). Its seven cases are `origin_inclusive`, `future_only`, `irregular_native_timestamps`, `unknown_timing`, `partial_native_trajectories`, `missing_outcomes`, and `explicit_timestamp_arrays`.
+
+`ArchiveChronology` records causal findings without changing `sealed()`. Completed evidence keeps non-retracted outcomes whose `maturity_status` is exactly `matured`, selects one revision by `(revision_number, recorded_at_utc, outcome_id)`, and keeps one observation per timestamp. A prospective live-shadow pair requires `generated_at_utc` strictly before the outcome timestamp. Historical replay can still score a pair whose inputs were available for a replay. SHA-256 proves byte integrity of the archive payload only. It does not prove causal input availability or that a forecast was generated prospectively. That sentence is `ArchiveChronology.byteIntegrityCaveat` and is always attached to the dashboard findings.
+
+### Compiled-model profile
+
+`CompiledLightweightModel` on `synthetic-direct-200x31-h240` (200 trees, 31 leaves, 3 heads, 36,600 nodes). The predicted point, q05, and q95 for the first realistic row stayed `0.26171875`, `-0.26171875`, and `0.26171875`. Semantic drift against that row is 0. Actor isolation does not establish process-level noninterference (`ResearchResourceLimits.actorIsolationEstablishesProcessNoninterference` is false). `VmHWM` is the lifetime peak of the whole process.
+
+Isolated `HardeningTests` process, measured at 11:42 AM Pacific on Dec 8, 2026, before the other fixture tests had populated the address space:
+
+| Measurement | Value |
+|---|---|
+| Cold initialization | 1,601,889 µs |
+| Warm evaluation | 1,344 µs |
+| RSS before | 44,012 KiB |
+| RSS after | 69,140 KiB |
+| Process peak RSS (`VmHWM`) | 69,140 KiB |
+| Cancellation latency | 101 µs |
+| Four concurrent read-only evaluations | 5,986 µs |
+
+The same test inside the full 56-test process, finished 11:43 AM Pacific, reported cold initialization 1,545,483 µs, warm evaluation 1,365 µs, RSS 85,328 KiB to 99,252 KiB, cancellation 77 µs, and concurrent evaluation 7,681 µs. That process `VmHWM` was 174,084 KiB because the golden-fixture tests had already decoded the large JSON in the same process. The isolated peak is the model measurement.

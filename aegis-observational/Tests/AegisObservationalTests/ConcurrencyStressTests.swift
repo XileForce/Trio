@@ -42,10 +42,15 @@ final class ConcurrencyStressTests: XCTestCase {
         await session.setBeforeStoreHook {
             await session.send(.setContextualDataConsent(false))
         }
-        let record = try await session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
-        XCTAssertEqual(record.wearableContext, .withheld)
+        do {
+            _ = try await session.ingest(from: SyntheticObservationalProvider(includeWearable: true))
+            XCTFail("Expected cancellation when consent is revoked before commit")
+        } catch {
+            XCTAssertEqual(error as? ResearchGateError, .cancelled)
+        }
         checkTrue(await session.settings.researchEnabled)
         checkFalse(await session.settings.contextualDataConsent)
+        checkEqual(await session.acceptedIngestCount, 0)
     }
 
     func testInterruptedEvaluationDoesNotPublish() async throws {

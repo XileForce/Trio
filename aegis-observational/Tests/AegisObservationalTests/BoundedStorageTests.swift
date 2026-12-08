@@ -113,7 +113,7 @@ final class BoundedStorageTests: XCTestCase {
         let loaded = try await storage.loadSnapshot()
         XCTAssertEqual(loaded.records.map(\.recordID), ["legacy"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.path + ".migrated"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path + ".migrated"))
 
         let broken = try makeTempDir()
         let manifest = """

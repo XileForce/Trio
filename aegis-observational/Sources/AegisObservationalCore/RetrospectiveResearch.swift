@@ -20,13 +20,17 @@ public struct ComparisonExploration: Equatable, Sendable {
         originTimestampUTC: String? = nil,
         horizonMinutes: Int? = nil,
         modelID: String? = nil,
+        artifactVersion: String? = nil,
         enabledScenarios: Set<String> = ["IOB", "COB", "UAM", "ZT"]
     ) {
         self.originTimestampUTC = originTimestampUTC
         self.horizonMinutes = horizonMinutes
         self.modelID = modelID
+        self.artifactVersion = artifactVersion
         self.enabledScenarios = enabledScenarios
     }
+
+    public var artifactVersion: String?
 }
 
 public enum CurveAvailability: String, Equatable, Sendable {
@@ -40,6 +44,7 @@ public enum CurveAvailability: String, Equatable, Sendable {
 public enum TimestampSource: String, Equatable, Sendable {
     case original
     case derivedFromOriginAndStep
+    case trajectoryTiming
     case none
 }
 
@@ -154,13 +159,14 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         }
 
         let forecasts = record.experimentalForecasts.filter { forecast in
-            guard let modelID = exploration.modelID else { return true }
-            return forecast.modelID == modelID
+            if let modelID = exploration.modelID, forecast.modelID != modelID { return false }
+            if let artifactVersion = exploration.artifactVersion, forecast.artifactVersion != artifactVersion { return false }
+            return true
         }
         for forecast in forecasts {
             curves.append(contentsOf: experimentalCurves(forecast, horizon: exploration.horizonMinutes))
         }
-        curves.append(maturedCurve(archive.maturedOutcomes.filter { $0.recordID == record.recordID }))
+        curves.append(maturedCurve(ArchiveChronology.completedOutcomes(archive).filter { $0.recordID == record.recordID }))
 
         let points = curves.first { $0.kind == "aegis_point" }?.points ?? []
         let lower = curves.first { $0.kind == "aegis_lower" }?.points ?? []
@@ -219,6 +225,9 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
     }
 
     private static func nativeCurve(_ forecast: ArchiveNativeForecast, horizon: Int?) -> ComparisonCurve {
+        if let timing = forecast.trajectoryTiming {
+            return timedNativeCurve(forecast, timing: timing, horizon: horizon)
+        }
         let explicit = forecast.metadata["timestamps_utc"]?.split(separator: "|").map(String.init) ?? []
         let expired = forecast.metadata["availability"] == "expired" || forecast.metadata["expired"] == "true"
         let original = explicit.isEmpty ? derived(origin: forecast.originTimestampUTC, step: forecast.stepMinutes, count: forecast.valuesMgDl.count) : explicit
@@ -265,7 +274,64 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         )
     }
 
+    private static func timedNativeCurve(
+        _ forecast: ArchiveNativeForecast,
+        timing: TrajectoryTiming,
+        horizon: Int?
+    ) -> ComparisonCurve {
+        let expired = forecast.metadata["availability"] == "expired" || forecast.metadata["expired"] == "true"
+        switch TrajectoryTimingResolver.resolve(timing) {
+        case .unavailable:
+            return ComparisonCurve(
+                id: "native-\(forecast.forecastID)",
+                kind: "native",
+                scenario: forecast.scenario,
+                availability: .unavailable,
+                availabilityLabel: timing.convention == "unknown" ? "timing_unknown" : "timing_invalid",
+                timestampSource: .none,
+                originalTimestamps: [],
+                points: []
+            )
+        case .timestamps(let stamps, let source):
+            if forecast.available == false || expired {
+                return ComparisonCurve(
+                    id: "native-\(forecast.forecastID)",
+                    kind: "native",
+                    scenario: forecast.scenario,
+                    availability: expired ? .expired : .unavailable,
+                    availabilityLabel: expired ? "expired" : "unavailable",
+                    timestampSource: source,
+                    originalTimestamps: stamps,
+                    points: []
+                )
+            }
+            var points: [ChartPoint] = []
+            for (index, value) in forecast.valuesMgDl.enumerated() where index < stamps.count {
+                if let horizon, let minutes = UTCTimestamp.minutesBetween(forecast.originTimestampUTC, stamps[index]), minutes > horizon {
+                    continue
+                }
+                points.append(ChartPoint(timestampUTC: stamps[index], valueMgDl: value))
+            }
+            if points.count > ResearchResourceLimits.maxChartPoints {
+                points = Array(points.prefix(ResearchResourceLimits.maxChartPoints))
+            }
+            return ComparisonCurve(
+                id: "native-\(forecast.forecastID)",
+                kind: "native",
+                scenario: forecast.scenario,
+                availability: .available,
+                availabilityLabel: "available",
+                timestampSource: source,
+                originalTimestamps: stamps,
+                points: points
+            )
+        }
+    }
+
     private static func experimentalCurves(_ forecast: ArchiveExperimentalForecast, horizon: Int?) -> [ComparisonCurve] {
+        if let timing = forecast.trajectoryTiming {
+            return timedExperimentalCurves(forecast, timing: timing, horizon: horizon)
+        }
         if forecast.eligible == false {
             return [
                 ComparisonCurve(
@@ -364,6 +430,128 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
         return curves
     }
 
+    private static func timedExperimentalCurves(
+        _ forecast: ArchiveExperimentalForecast,
+        timing: TrajectoryTiming,
+        horizon: Int?
+    ) -> [ComparisonCurve] {
+        if forecast.eligible == false {
+            return [
+                ComparisonCurve(
+                    id: "aegis-\(forecast.modelID)-abstained",
+                    kind: "aegis_point",
+                    scenario: nil,
+                    availability: .abstained,
+                    availabilityLabel: forecast.abstentionReason ?? "abstained",
+                    timestampSource: .none,
+                    originalTimestamps: [],
+                    points: []
+                ),
+            ]
+        }
+        switch TrajectoryTimingResolver.resolve(timing) {
+        case .unavailable:
+            return [
+                ComparisonCurve(
+                    id: "aegis-\(forecast.modelID)-timing",
+                    kind: "aegis_point",
+                    scenario: nil,
+                    availability: .unavailable,
+                    availabilityLabel: timing.convention == "unknown" ? "timing_unknown" : "timing_invalid",
+                    timestampSource: .none,
+                    originalTimestamps: [],
+                    points: []
+                ),
+            ]
+        case .timestamps(let stamps, let source):
+            var pointValues: [ChartPoint] = []
+            for (index, value) in forecast.pointMgDl.enumerated() where index < stamps.count {
+                if let horizon, let minutes = UTCTimestamp.minutesBetween(forecast.originTimestampUTC, stamps[index]), minutes > horizon {
+                    continue
+                }
+                pointValues.append(ChartPoint(timestampUTC: stamps[index], valueMgDl: value))
+            }
+            pointValues = Array(pointValues.prefix(ResearchResourceLimits.maxChartPoints))
+            var curves = [
+                ComparisonCurve(
+                    id: "aegis-\(forecast.modelID)-point",
+                    kind: "aegis_point",
+                    scenario: nil,
+                    availability: .available,
+                    availabilityLabel: "available",
+                    timestampSource: source,
+                    originalTimestamps: stamps,
+                    points: pointValues
+                ),
+            ]
+            if let pair = selectedQuantilePair(Array(forecast.quantiles.keys)) {
+                var lowerPoints: [ChartPoint] = []
+                var upperPoints: [ChartPoint] = []
+                for (index, stamp) in stamps.enumerated() {
+                    if let horizon, let minutes = UTCTimestamp.minutesBetween(forecast.originTimestampUTC, stamp), minutes > horizon {
+                        continue
+                    }
+                    guard let low = forecast.quantiles[pair.0]?[safe: index],
+                          let high = forecast.quantiles[pair.1]?[safe: index]
+                    else { continue }
+                    lowerPoints.append(ChartPoint(timestampUTC: stamp, valueMgDl: low))
+                    upperPoints.append(ChartPoint(timestampUTC: stamp, valueMgDl: high))
+                }
+                curves.append(
+                    ComparisonCurve(
+                        id: "aegis-\(forecast.modelID)-lower",
+                        kind: "aegis_lower",
+                        scenario: nil,
+                        availability: .available,
+                        availabilityLabel: "available",
+                        timestampSource: source,
+                        originalTimestamps: stamps,
+                        points: Array(lowerPoints.prefix(ResearchResourceLimits.maxChartPoints))
+                    )
+                )
+                curves.append(
+                    ComparisonCurve(
+                        id: "aegis-\(forecast.modelID)-upper",
+                        kind: "aegis_upper",
+                        scenario: nil,
+                        availability: .available,
+                        availabilityLabel: "available",
+                        timestampSource: source,
+                        originalTimestamps: stamps,
+                        points: Array(upperPoints.prefix(ResearchResourceLimits.maxChartPoints))
+                    )
+                )
+            } else {
+                curves.append(
+                    ComparisonCurve(
+                        id: "aegis-\(forecast.modelID)-uncertainty",
+                        kind: "aegis_uncertainty",
+                        scenario: nil,
+                        availability: .unavailable,
+                        availabilityLabel: "uncertainty_unavailable",
+                        timestampSource: .none,
+                        originalTimestamps: [],
+                        points: []
+                    )
+                )
+            }
+            return curves
+        }
+    }
+
+    fileprivate static func selectedQuantilePair(_ keys: [String]) -> (String, String)? {
+        let present = Set(keys)
+        if present.contains("0.05"), present.contains("0.95") {
+            return ("0.05", "0.95")
+        }
+        let numeric = keys.compactMap { key -> (String, Double)? in
+            guard let value = Double(key), value.isFinite, value > 0, value < 1 else { return nil }
+            return (key, value)
+        }.sorted { $0.1 < $1.1 }
+        guard numeric.count == 2 else { return nil }
+        return (numeric[0].0, numeric[1].0)
+    }
+
     private static func maturedCurve(_ outcomes: [MaturedOutcome]) -> ComparisonCurve {
         var points: [ChartPoint] = []
         var original: [String] = []
@@ -440,6 +628,10 @@ public enum EvidenceSufficiency: String, Equatable, Sendable {
     case insufficient
     case sufficient
     public static let minimumComparedPairs = 30
+    public static let minimumMaturedOutcomes = 30
+    public static let minimumDistinctOrigins = 14
+    public static let minimumCalendarDays = 14
+    public static let minimumSpanDays = 14
 }
 
 public struct HorizonMetric: Equatable, Sendable {
@@ -460,17 +652,62 @@ public struct EvaluationPeriod: Equatable, Sendable {
     public let endUTC: String?
 }
 
+public struct ModelVersionKey: Hashable, Equatable, Sendable {
+    public let modelID: String
+    public let artifactVersionOrHash: String
+    public let featureContractVersion: String
+    public let calibrationVersion: String
+    public let evaluationProtocol: String
+
+    public init(
+        modelID: String,
+        artifactVersionOrHash: String,
+        featureContractVersion: String,
+        calibrationVersion: String,
+        evaluationProtocol: String
+    ) {
+        self.modelID = modelID
+        self.artifactVersionOrHash = artifactVersionOrHash
+        self.featureContractVersion = featureContractVersion
+        self.calibrationVersion = calibrationVersion
+        self.evaluationProtocol = evaluationProtocol
+    }
+
+    public static func from(_ forecast: ArchiveExperimentalForecast) -> ModelVersionKey {
+        ModelVersionKey(
+            modelID: forecast.modelID,
+            artifactVersionOrHash: forecast.artifactVersion,
+            featureContractVersion: forecast.featureContractVersion,
+            calibrationVersion: forecast.calibrationVersion ?? "unspecified",
+            evaluationProtocol: forecast.evaluationMode ?? "historical_replay"
+        )
+    }
+}
+
 public struct ModelPerformanceRow: Equatable, Sendable {
     public let modelID: String
     public let artifactVersion: String
+    public let versionKey: ModelVersionKey
     public let horizons: [HorizonMetric]
     public let coverage: Double?
     public let calibration: [CalibrationPoint]
+    public let evidenceSufficiency: EvidenceSufficiency
+    public let maturedOutcomeCount: Int
+    public let distinctOriginCount: Int
+    public let distinctCalendarDayCount: Int
+    public let observationSpanDays: Int
+    public let nonAbstentionRate: Double
+}
+
+public struct ModelPerformanceSummary: Equatable, Sendable {
+    public let modelID: String
+    public let versionCount: Int
     public let evidenceSufficiency: EvidenceSufficiency
 }
 
 public struct HistoricalPerformanceDashboard: Equatable, Sendable {
     public let rows: [ModelPerformanceRow]
+    public let modelSummaries: [ModelPerformanceSummary]
     public let evaluationPeriod: EvaluationPeriod
     public let evidenceSufficiency: EvidenceSufficiency
     public let contextFindings: [String]
@@ -489,71 +726,99 @@ public struct HistoricalPerformanceDashboard: Equatable, Sendable {
         if anyAbstained {
             findings.append("One or more experimental forecasts abstained and were excluded from error metrics.")
         }
-        let outcomesByRecord = Dictionary(grouping: archive.maturedOutcomes, by: \.recordID)
-        var grouped: [String: (version: String, samples: [Sample])] = [:]
+        findings.append(contentsOf: ArchiveChronology.assess(archive).findings.map { "\($0.code): \($0.detail)" })
+        let completed = ArchiveChronology.completedOutcomes(archive)
+        let outcomesByRecord = Dictionary(grouping: completed, by: \.recordID)
+        var grouped: [ModelVersionKey: VersionBucket] = [:]
         var origins: [String] = []
         var stepUnknown = false
         for record in archive.records {
             origins.append(record.originTimestampUTC)
-            let observations = (outcomesByRecord[record.recordID] ?? []).flatMap(\.observations)
+            let observations = Dictionary(
+                uniqueKeysWithValues: (outcomesByRecord[record.recordID] ?? [])
+                    .flatMap(\.observations)
+                    .filter { $0.status == "ok" && $0.valueMgDl != nil }
+                    .map { ($0.timestampUTC, $0) }
+            )
+            let outcomeIDs = Set((outcomesByRecord[record.recordID] ?? []).map(\.outcomeID))
             for forecast in record.experimentalForecasts {
-                guard forecast.eligible, let step = forecast.stepMinutes, step > 0 else {
-                    if forecast.eligible && forecast.stepMinutes == nil { stepUnknown = true }
+                let key = ModelVersionKey.from(forecast)
+                var bucket = grouped[key] ?? VersionBucket(key: key)
+                bucket.forecastCount += 1
+                if forecast.eligible {
+                    bucket.eligibleCount += 1
+                }
+                bucket.origins.insert(forecast.originTimestampUTC)
+                if let day = UTCTimestamp.calendarDay(forecast.originTimestampUTC) {
+                    bucket.days.insert("\(day.0)-\(day.1)-\(day.2)")
+                }
+                bucket.outcomeIDs.formUnion(outcomeIDs)
+                grouped[key] = bucket
+                guard forecast.eligible else { continue }
+                let resolved = resolvedForecastStamps(forecast)
+                if resolved.unknownStep {
+                    stepUnknown = true
                     continue
                 }
-                for (index, point) in forecast.pointMgDl.enumerated() {
-                    guard let stamp = UTCTimestamp.addMinutes(forecast.originTimestampUTC, minutes: index * step) else { continue }
-                    guard let observed = observations.first(where: { $0.timestampUTC == stamp && $0.status == "ok" }),
-                          let actual = observed.valueMgDl
-                    else { continue }
-                    var quantiles: [String: Double] = [:]
-                    for (key, values) in forecast.quantiles where index < values.count {
-                        quantiles[key] = values[index]
+                guard let stamps = resolved.stamps else { continue }
+                let pair = ForecastComparisonChartModel.selectedQuantilePair(Array(forecast.quantiles.keys))
+                for (index, point) in forecast.pointMgDl.enumerated() where index < stamps.count {
+                    let stamp = stamps[index]
+                    if ArchiveChronology.prospectivePairAllowed(forecast: forecast, observationTimestamp: stamp) == false {
+                        continue
                     }
-                    let sample = Sample(
-                        horizon: index * step,
+                    guard let observed = observations[stamp], let actual = observed.valueMgDl else { continue }
+                    var quantiles: [String: Double] = [:]
+                    for (name, values) in forecast.quantiles where index < values.count {
+                        quantiles[name] = values[index]
+                    }
+                    let horizon = UTCTimestamp.minutesBetween(forecast.originTimestampUTC, stamp) ?? (index * (forecast.stepMinutes ?? 0))
+                    var current = grouped[key] ?? bucket
+                    current.absorb(
+                        horizon: horizon,
                         error: point - actual,
                         actual: actual,
-                        quantiles: quantiles
+                        quantiles: quantiles,
+                        pair: pair
                     )
-                    var bucket = grouped[forecast.modelID] ?? (forecast.artifactVersion, [])
-                    bucket.samples.append(sample)
-                    bucket.version = forecast.artifactVersion
-                    grouped[forecast.modelID] = bucket
+                    grouped[key] = current
                 }
             }
         }
         if stepUnknown {
             findings.append("A forecast with an unknown step was excluded rather than assumed to be five minutes.")
         }
-        let rows = grouped.keys.sorted().map { modelID -> ModelPerformanceRow in
-            let bucket = grouped[modelID]!
-            let byHorizon = Dictionary(grouping: bucket.samples, by: \.horizon)
-            let horizons = byHorizon.keys.sorted().map { horizon in
-                let samples = byHorizon[horizon] ?? []
-                let errors = samples.map { abs($0.error) }
-                let mae = errors.reduce(0, +) / Double(errors.count)
-                let rmse = (samples.map { $0.error * $0.error }.reduce(0, +) / Double(samples.count)).squareRoot()
-                return HorizonMetric(horizonMinutes: horizon, maeMgDl: mae, rmseMgDl: rmse, comparedPairs: samples.count)
+        let rows = grouped.keys.sorted { lhs, rhs in
+            if lhs.modelID != rhs.modelID { return lhs.modelID < rhs.modelID }
+            if lhs.artifactVersionOrHash != rhs.artifactVersionOrHash {
+                return lhs.artifactVersionOrHash < rhs.artifactVersionOrHash
             }
-            let coverage = coverageFraction(bucket.samples)
-            let calibration = calibrationPoints(bucket.samples)
-            let pairs = bucket.samples.count
-            return ModelPerformanceRow(
+            if lhs.featureContractVersion != rhs.featureContractVersion {
+                return lhs.featureContractVersion < rhs.featureContractVersion
+            }
+            if lhs.calibrationVersion != rhs.calibrationVersion {
+                return lhs.calibrationVersion < rhs.calibrationVersion
+            }
+            return lhs.evaluationProtocol < rhs.evaluationProtocol
+        }.map { key in
+            grouped[key]!.row()
+        }
+        let summaries = Dictionary(grouping: rows, by: \.modelID).keys.sorted().map { modelID in
+            let versions = rows.filter { $0.modelID == modelID }
+            let sufficient = versions.contains { $0.evidenceSufficiency == .sufficient }
+            return ModelPerformanceSummary(
                 modelID: modelID,
-                artifactVersion: bucket.version,
-                horizons: horizons,
-                coverage: coverage,
-                calibration: calibration,
-                evidenceSufficiency: pairs >= EvidenceSufficiency.minimumComparedPairs ? .sufficient : .insufficient
+                versionCount: versions.count,
+                evidenceSufficiency: sufficient ? .sufficient : .insufficient
             )
         }
-        let total = rows.reduce(0) { $0 + $1.horizons.reduce(0) { $0 + $1.comparedPairs } }
         let period = period(from: origins)
+        let anySufficient = rows.contains { $0.evidenceSufficiency == .sufficient }
         return HistoricalPerformanceDashboard(
             rows: rows,
+            modelSummaries: summaries,
             evaluationPeriod: period,
-            evidenceSufficiency: total >= EvidenceSufficiency.minimumComparedPairs ? .sufficient : .insufficient,
+            evidenceSufficiency: anySufficient ? .sufficient : .insufficient,
             contextFindings: findings,
             configuresMLHyperparameters: false,
             deferredFifthCurve: DeferredFifthCurve.status,
@@ -561,40 +826,135 @@ public struct HistoricalPerformanceDashboard: Equatable, Sendable {
         )
     }
 
-    private struct Sample {
-        var horizon: Int
-        var error: Double
-        var actual: Double
-        var quantiles: [String: Double]
+    private struct HorizonAccumulator {
+        var count = 0
+        var absoluteSum = 0.0
+        var squaredSum = 0.0
+        var below: [String: Int] = [:]
+        var paired: [String: Int] = [:]
     }
 
-    private static func coverageFraction(_ samples: [Sample]) -> Double? {
-        var matched = 0
-        var covered = 0
-        for sample in samples where sample.quantiles.count >= 2 {
-            guard let low = sample.quantiles.values.min(), let high = sample.quantiles.values.max() else { continue }
-            matched += 1
-            if sample.actual >= low && sample.actual <= high { covered += 1 }
-        }
-        guard matched > 0 else { return nil }
-        return Double(covered) / Double(matched)
-    }
+    private struct VersionBucket {
+        var key: ModelVersionKey
+        var horizons: [Int: HorizonAccumulator] = [:]
+        var coverageMatched = 0
+        var coverageCovered = 0
+        var origins: Set<String> = []
+        var days: Set<String> = []
+        var outcomeIDs: Set<String> = []
+        var forecastCount = 0
+        var eligibleCount = 0
 
-    private static func calibrationPoints(_ samples: [Sample]) -> [CalibrationPoint] {
-        let keys = Set(samples.flatMap { $0.quantiles.keys }).sorted()
-        return keys.compactMap { key in
-            let paired = samples.compactMap { sample -> (Double, Double)? in
-                guard let predicted = sample.quantiles[key] else { return nil }
-                return (predicted, sample.actual)
+        mutating func absorb(
+            horizon: Int,
+            error: Double,
+            actual: Double,
+            quantiles: [String: Double],
+            pair: (String, String)?
+        ) {
+            var accumulator = horizons[horizon] ?? HorizonAccumulator()
+            accumulator.count += 1
+            accumulator.absoluteSum += abs(error)
+            accumulator.squaredSum += error * error
+            for (name, predicted) in quantiles {
+                accumulator.paired[name, default: 0] += 1
+                if actual <= predicted {
+                    accumulator.below[name, default: 0] += 1
+                }
             }
-            guard paired.isEmpty == false else { return nil }
-            let below = paired.filter { $0.1 <= $0.0 }.count
-            return CalibrationPoint(
-                quantile: key,
-                empiricalFractionAtOrBelow: Double(below) / Double(paired.count),
-                comparedPairs: paired.count
+            horizons[horizon] = accumulator
+            if let pair, let low = quantiles[pair.0], let high = quantiles[pair.1] {
+                coverageMatched += 1
+                if actual >= low && actual <= high {
+                    coverageCovered += 1
+                }
+            }
+        }
+
+        func row() -> ModelPerformanceRow {
+            let metrics = horizons.keys.sorted().map { horizon in
+                let accumulator = horizons[horizon]!
+                let mae = accumulator.absoluteSum / Double(accumulator.count)
+                let rmse = (accumulator.squaredSum / Double(accumulator.count)).squareRoot()
+                return HorizonMetric(
+                    horizonMinutes: horizon,
+                    maeMgDl: mae,
+                    rmseMgDl: rmse,
+                    comparedPairs: accumulator.count
+                )
+            }
+            var calibrationKeys: Set<String> = []
+            for accumulator in horizons.values {
+                calibrationKeys.formUnion(accumulator.paired.keys)
+            }
+            let calibration = calibrationKeys.sorted().map { name in
+                var below = 0
+                var paired = 0
+                for accumulator in horizons.values {
+                    below += accumulator.below[name] ?? 0
+                    paired += accumulator.paired[name] ?? 0
+                }
+                return CalibrationPoint(
+                    quantile: name,
+                    empiricalFractionAtOrBelow: paired == 0 ? 0 : Double(below) / Double(paired),
+                    comparedPairs: paired
+                )
+            }
+            let coverage = coverageMatched == 0 ? nil : Double(coverageCovered) / Double(coverageMatched)
+            let rate = forecastCount == 0 ? 0 : Double(eligibleCount) / Double(forecastCount)
+            return ModelPerformanceRow(
+                modelID: key.modelID,
+                artifactVersion: key.artifactVersionOrHash,
+                versionKey: key,
+                horizons: metrics,
+                coverage: coverage,
+                calibration: calibration,
+                evidenceSufficiency: evidence(nonAbstentionRate: rate),
+                maturedOutcomeCount: outcomeIDs.count,
+                distinctOriginCount: origins.count,
+                distinctCalendarDayCount: days.count,
+                observationSpanDays: spanDays(),
+                nonAbstentionRate: rate
             )
         }
+
+        private func evidence(nonAbstentionRate: Double) -> EvidenceSufficiency {
+            guard origins.count >= 14,
+                  days.count >= 14,
+                  outcomeIDs.count >= EvidenceSufficiency.minimumMaturedOutcomes,
+                  nonAbstentionRate >= 0.8,
+                  spanDays() >= 14
+            else { return .insufficient }
+            return .sufficient
+        }
+
+        private func spanDays() -> Int {
+            let ordered = origins.sorted { UTCTimestamp.compare($0, $1) == .orderedAscending }
+            guard let first = ordered.first, let last = ordered.last,
+                  let minutes = UTCTimestamp.minutesBetween(first, last)
+            else { return 0 }
+            return minutes / (60 * 24)
+        }
+    }
+
+    private static func resolvedForecastStamps(
+        _ forecast: ArchiveExperimentalForecast
+    ) -> (stamps: [String]?, unknownStep: Bool) {
+        if let timing = forecast.trajectoryTiming {
+            switch TrajectoryTimingResolver.resolve(timing) {
+            case .unavailable:
+                return (nil, false)
+            case .timestamps(let stamps, _):
+                return (stamps, false)
+            }
+        }
+        guard let step = forecast.stepMinutes, step > 0 else {
+            return (nil, forecast.eligible)
+        }
+        let stamps = (0..<forecast.pointMgDl.count).compactMap {
+            UTCTimestamp.addMinutes(forecast.originTimestampUTC, minutes: $0 * step)
+        }
+        return (stamps, false)
     }
 
     private static func period(from origins: [String]) -> EvaluationPeriod {
