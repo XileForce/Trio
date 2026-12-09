@@ -156,8 +156,9 @@ The screened families stay out of the portable contract until a later wave adopt
 
 The resumed evaluation that wrote this table took 26.5 seconds.
 The sealed training pass, including its first holdout score, took
-1464 seconds. Building the contemporaneous feature series took 75
-seconds before that. Cumulative wall clock is 1566 seconds.
+1464 seconds. Correcting the parent-blend weight rows took 41 seconds.
+Building the contemporaneous feature series took 75 seconds before
+that. Cumulative wall clock is 1607 seconds.
 Peak RSS in the resumed evaluation process: 13810 MiB.
 Peak VRAM in that same process is 44.5 MiB, which is the 32-origin
 latency probe. The training pass itself was not remeasured after the
