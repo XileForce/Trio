@@ -2,7 +2,8 @@
 
 Wave 1: protocol identity, content-addressed caches, causal sequences,
 and complete LightGBM trajectories. Wave 2A: Chronos-2 personalization
-screens. Prior freeze epochs stay read-only.
+screens. Wave 2B: typed multivariate LSTM and PatchTST training.
+Prior freeze epochs stay read-only.
 """
 
 from ml_research.phase17.protocol import (
