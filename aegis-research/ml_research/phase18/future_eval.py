@@ -98,7 +98,7 @@ def classify_archive(
 def _pending(boundary: dict[str, Any], detail: str) -> dict[str, Any]:
     del boundary
     return {
-        "mode": "genuine_prospective",
+        "mode": "not_supplied",
         "n_origins": 0,
         "n_post_freeze_cutoffs": 0,
         "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",

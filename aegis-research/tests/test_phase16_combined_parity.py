@@ -39,7 +39,7 @@ SHARED_BLOBS = {
         "9ca80d22347e29232baff1bd7d5e83fe4fc5861560dc7248a686946f7e3cee29"
     ),
     "lightweight_fixtures_manifest_v1.json": (
-        "aa1363a6e7e0942a30c2572d5c932b67f9eb75b84a09a112bc7a5c543d60e68a"
+        "1fb9871bb221bf80d65ef3ccdb070ef58760dabdaa0c4b6338e4c48937deda43"
     ),
     "synthetic_archive_v1.json": (
         "2e04260e2d0fcbee16df3220d9f3233d72ef4602fcedb64a581d24c7c68ae8a4"

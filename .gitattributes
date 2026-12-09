@@ -12,3 +12,5 @@ aegis-observational/Tests/Fixtures/lightweight_fixtures_manifest_v1.json text eo
 aegis-observational/Tests/Fixtures/archive_timing_parity_fixtures_v1.json text eol=lf
 aegis-research/tests/fixtures/phase17_raw_trajectory_parity_v1.json text eol=lf
 aegis-observational/Tests/Fixtures/phase17_raw_trajectory_parity_v1.json text eol=lf
+aegis-research/tests/fixtures/representative_trajectory_ensemble_v1.json text eol=lf
+aegis-observational/Tests/Fixtures/representative_trajectory_ensemble_v1.json text eol=lf
