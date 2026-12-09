@@ -29,6 +29,7 @@ from ml_research.phase19.portability import (
     refuse_ported_names,
 )
 from ml_research.phase19.restoration import synthetic_fixture_restoration
+from ml_research.phase110.archive_contract import GENERATION_DELAY_POLICY
 
 ROOT = Path(__file__).resolve().parents[1]
 BOUNDARY = 1_700_000_000
@@ -45,9 +46,26 @@ def _record(
         "origin_utc": origin,
         "stored_forecast": {"point": point},
         "outcome": outcome,
+        "outcome_matured": True,
     }
     body.update(extra)
     return body
+
+
+def _prospective(origin: int, point: list[float], outcome: list[float]) -> dict:
+    generated = FREEZE + 10
+    return _record(
+        origin,
+        point,
+        outcome,
+        forecast_generated_utc=generated,
+        recording_utc=generated + 1,
+        input_cutoff_utc=min(origin, generated),
+        target_utc=[origin + 300],
+        artifact_sha256="synthetic-artifact",
+        generation_delay_policy=GENERATION_DELAY_POLICY,
+        outcome_matured_utc=generated + 300,
+    )
 
 
 def test_record_classification_is_per_record() -> None:
@@ -81,7 +99,7 @@ def test_record_classification_is_per_record() -> None:
         "previously_inspected_historical_replay"
     )
     assert classify_record(replay, **kwargs) == "post_freeze_replay"
-    assert classify_record(genuine, **kwargs) == "genuine_prospective"
+    assert classify_record(genuine, **kwargs) == "unverifiable"
     assert classify_record(early, **kwargs) == "post_freeze_replay"
     assert classify_record(synthetic, **kwargs) == "synthetic_engineering"
     with pytest.raises(FutureEvalError):
@@ -99,13 +117,12 @@ def test_duplicate_origins_do_not_inflate_the_error_sum() -> None:
         last_inspected_origin_utc=BOUNDARY,
         freeze_utc=FREEZE,
     )
-    report = result["reports_by_class"][
-        "previously_inspected_historical_replay"
-    ]
-    assert result["n_duplicates_excluded"] == 1
+    assert result["n_duplicates_excluded"] == 0
     assert result["n_conflicting_duplicates"] == 1
-    assert report["n_records"] == 1
-    assert report["absolute_error_sum"] == 10.0
+    assert result["n_quarantined_records"] == 2
+    assert "previously_inspected_historical_replay" not in (
+        result["reports_by_class"]
+    )
     assert result["status"] == PENDING
 
 
@@ -141,15 +158,16 @@ def test_scoring_uses_the_stored_forecast_only() -> None:
 def test_mixed_archive_keeps_separate_reports() -> None:
     synthetic = _record(1, [1.0], [0.0], synthetic=True)
     historical = _record(BOUNDARY - 300, [5.0], [0.0])
-    genuine = _record(
-        BOUNDARY + 900,
-        [8.0],
+    genuine = _prospective(BOUNDARY + 900, [8.0], [0.0])
+    incomplete = _record(
+        BOUNDARY + 1200,
+        [4.0],
         [0.0],
         forecast_generated_utc=FREEZE + 5,
         outcome_matured_utc=FREEZE + 50,
     )
     result = evaluate_archive(
-        {"records": [synthetic, historical, genuine]},
+        {"records": [synthetic, historical, genuine, incomplete]},
         last_inspected_origin_utc=BOUNDARY,
         freeze_utc=FREEZE,
     )
@@ -158,7 +176,9 @@ def test_mixed_archive_keeps_separate_reports() -> None:
         "synthetic_engineering",
         "previously_inspected_historical_replay",
         "genuine_prospective",
+        "unverifiable",
     }
+    assert reports["unverifiable"]["scored_outcomes"] is False
     assert reports["synthetic_engineering"]["trajectory"]["mae"] == 1.0
     assert (
         reports["previously_inspected_historical_replay"]["trajectory"]["mae"]
@@ -195,7 +215,11 @@ def test_time_aware_interval_needs_enough_blocks() -> None:
         "previously_inspected_historical_replay"
     ]
     assert report["time_aware_ci"]["status"] == "SCORED"
-    assert report["independent_duration"]["n_independent_blocks"] == 24
+    duration = report["evidence_duration"]
+    assert duration["n_origins"] == 24
+    assert duration["six_hour_segments_are_independent_samples"] is False
+    assert duration["effective_sample_size"] is None
+    assert "n_independent_blocks" not in duration
     assert report["horizons"]["min_30"]["status"] == "NOT_PROVIDED"
 
 

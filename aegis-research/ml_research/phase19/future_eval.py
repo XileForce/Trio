@@ -2,8 +2,10 @@
 
 Each record is classified on its own. A mixed archive keeps a separate
 report per class. The stored forecast is the only forecast that is
-scored. This module does not fit a model, does not replace a stored
-forecast, and does not collect a phone export.
+scored. Generation before maturity is not prospective by itself.
+Finite glucose is not a maturity proof. This module does not fit a
+model, does not replace a stored forecast, and does not collect a
+phone export.
 """
 
 from __future__ import annotations
@@ -22,22 +24,42 @@ from ml_research.phase18.paired import (
     row_path_mae,
     time_block_ci,
 )
-from ml_research.uncertainty import winkler_interval_score
+from ml_research.phase110.archive_contract import (
+    GENERATION_DELAY_POLICY,
+    SCHEMA_VERSION,
+)
+from ml_research.phase110.duration import (
+    evidence_duration,
+    prospective_analysis_protocol,
+)
+from ml_research.phase110.intervals import (
+    MalformedInterval,
+    interval_report,
+    reject_malformed_bounds,
+)
+from ml_research.phase110.paired_match import matched_paired_comparison
 
 RECORD_CLASSES = (
     "synthetic_engineering",
     "previously_inspected_historical_replay",
     "post_freeze_replay",
     "genuine_prospective",
+    "unverifiable",
+    "pending",
 )
 PENDING = "PROSPECTIVE_VALIDATION_PENDING"
-REVIEW = "PENDING_REVIEW"
+_UNSCORED = frozenset({"unverifiable", "pending"})
 _SIX_HOURS = 6 * 3600
-_ALPHA = 0.10
 
 
 class FutureEvalError(ValueError):
     """The archive cannot be scored under the future-eval contract."""
+
+
+def _as_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
 
 
 def _parse_freeze_utc(text: str) -> int:
@@ -52,17 +74,25 @@ def classify_record(
     *,
     last_inspected_origin_utc: int,
     freeze_utc: int,
+    generation_delay_policy: str | None = None,
 ) -> str:
     """Classify one record. An explicit class must match the fields."""
     if record.get("synthetic") is True:
         inferred = "synthetic_engineering"
     else:
-        origin = int(record["origin_utc"])
+        origin = _as_int(record.get("origin_utc"))
+        if origin is None:
+            raise FutureEvalError("Origin time is missing.")
         boundary = int(last_inspected_origin_utc)
         if origin <= boundary:
             inferred = "previously_inspected_historical_replay"
         else:
-            inferred = _future_class(record, origin, freeze_utc)
+            inferred = _future_class(
+                record,
+                origin,
+                freeze_utc,
+                _policy(record, generation_delay_policy),
+            )
     stated = record.get("record_class")
     if stated is not None and str(stated) != inferred:
         raise FutureEvalError(
@@ -73,17 +103,97 @@ def classify_record(
     return inferred
 
 
+def _policy(record: dict[str, Any], supplied: str | None) -> str | None:
+    local = record.get("generation_delay_policy", supplied)
+    if local is None:
+        return None
+    if supplied is not None and record.get("generation_delay_policy") not in (
+        None,
+        supplied,
+    ):
+        return None
+    return str(local)
+
+
 def _future_class(
-    record: dict[str, Any], origin: int, freeze_utc: int
+    record: dict[str, Any],
+    origin: int,
+    freeze_utc: int,
+    policy: str | None,
 ) -> str:
-    del origin
-    generated = record.get("forecast_generated_utc")
-    if generated is None or int(generated) < int(freeze_utc):
+    """Return the class. Generation before maturity is not sufficient."""
+    generated = _as_int(record.get("forecast_generated_utc"))
+    if generated is None or generated < int(freeze_utc):
         return "post_freeze_replay"
-    outcome = record.get("outcome_matured_utc")
-    if outcome is not None and int(outcome) <= int(generated):
+    instant = _maturity_instant(record)
+    if instant is not None and instant <= generated:
         return "post_freeze_replay"
-    return "genuine_prospective"
+    if _proof_complete(record, origin, generated, policy, instant):
+        return "genuine_prospective"
+    if _identity_ready(record, origin, generated, policy) and instant is None:
+        return "pending"
+    return "unverifiable"
+
+
+def _maturity_instant(record: dict[str, Any]) -> int | None:
+    available = _as_int(record.get("outcome_available_utc"))
+    matured = _as_int(record.get("outcome_matured_utc"))
+    if available is not None and matured is not None and available != matured:
+        return None
+    if available is not None:
+        return available
+    return matured
+
+
+def _artifact(record: dict[str, Any]) -> str | None:
+    value = record.get("artifact_sha256", record.get("artifact_id"))
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _targets_ok(record: dict[str, Any], origin: int) -> bool:
+    targets = record.get("target_utc")
+    if not isinstance(targets, list) or not targets:
+        return False
+    previous = int(origin)
+    for item in targets:
+        stamp = _as_int(item)
+        if stamp is None or stamp <= previous:
+            return False
+        previous = stamp
+    return True
+
+
+def _identity_ready(
+    record: dict[str, Any],
+    origin: int,
+    generated: int,
+    policy: str | None,
+) -> bool:
+    recording = _as_int(record.get("recording_utc"))
+    cutoff = _as_int(record.get("input_cutoff_utc"))
+    if recording is None or cutoff is None:
+        return False
+    if recording < generated or cutoff > origin or cutoff > generated:
+        return False
+    if not _targets_ok(record, origin):
+        return False
+    if _artifact(record) is None:
+        return False
+    return policy == GENERATION_DELAY_POLICY
+
+
+def _proof_complete(
+    record: dict[str, Any],
+    origin: int,
+    generated: int,
+    policy: str | None,
+    instant: int | None,
+) -> bool:
+    if instant is None or instant <= generated:
+        return False
+    return _identity_ready(record, origin, generated, policy)
 
 
 def _pending(detail: str) -> dict[str, Any]:
@@ -98,8 +208,11 @@ def _pending(detail: str) -> dict[str, Any]:
         "scored": False,
         "n_records": 0,
         "n_duplicates_excluded": 0,
+        "n_conflicting_duplicates": 0,
+        "n_quarantined_records": 0,
         "n_eligible_future_observations": 0,
         "reports_by_class": {},
+        "analysis_protocol": prospective_analysis_protocol(),
         "detail": detail,
     }
 
@@ -115,6 +228,12 @@ def evaluate_archive(
         raise FutureEvalError("Refusing to collect from a phone.")
     if archive is not None and archive.get("replace_stored_forecast") is True:
         raise FutureEvalError("Refusing to replace a stored forecast.")
+    if archive is not None and archive.get("live_observer_connected") is True:
+        raise FutureEvalError("Refusing a live observer.")
+    if archive is not None and archive.get("schema_version") == SCHEMA_VERSION:
+        raise FutureEvalError(
+            "A versioned archive is scored by the evidence contract."
+        )
     if archive is None:
         return _pending("no archive was supplied")
     records = archive.get("records")
@@ -124,49 +243,73 @@ def evaluate_archive(
     grouped: dict[str, list[dict[str, Any]]] = {
         name: [] for name in RECORD_CLASSES
     }
-    duplicates = 0
-    conflicts = 0
-    seen: dict[tuple[str, int], list[float]] = {}
+    policy = archive.get("generation_delay_policy")
+    supplied = str(policy) if isinstance(policy, str) else None
+    buckets: dict[tuple[str, object], list[dict[str, Any]]] = {}
+    order: list[tuple[str, object]] = []
     for record in snapshot:
         label = classify_record(
             record,
             last_inspected_origin_utc=last_inspected_origin_utc,
             freeze_utc=freeze_utc,
+            generation_delay_policy=supplied,
         )
-        origin = int(record["origin_utc"])
-        key = (label, origin)
-        point = _stored_point(record)
-        if key in seen:
-            duplicates += 1
-            if seen[key] != point:
-                conflicts += 1
+        key = _duplicate_key(record, label)
+        if key not in buckets:
+            order.append(key)
+            buckets[key] = []
+        buckets[key].append(record)
+    duplicates = 0
+    conflicts = 0
+    quarantined = 0
+    for key in order:
+        rows = buckets[key]
+        label = key[0]
+        if len(rows) == 1:
+            grouped[label].append(rows[0])
             continue
-        seen[key] = point
-        grouped[label].append(record)
+        points = [_stored_point(row) for row in rows]
+        same = all(point == points[0] for point in points)
+        if same:
+            duplicates += len(rows) - 1
+            grouped[label].append(rows[0])
+            continue
+        conflicts += 1
+        quarantined += len(rows)
     reports = {
-        name: _score_class(rows)
+        name: _score_class(rows, score_outcomes=name not in _UNSCORED)
         for name, rows in grouped.items()
         if rows
     }
     eligible = _eligible_count(reports.get("genuine_prospective"))
-    status = PENDING if eligible == 0 else REVIEW
+    status = PENDING if eligible == 0 else "PENDING_REVIEW"
     return {
         "status": status,
-        "prospective_evidence": PENDING if eligible == 0 else REVIEW,
+        "prospective_evidence": PENDING if eligible == 0 else "PENDING_REVIEW",
         "gate_1c": PENDING,
         "gate_1c_pass": False,
         "phone_export": "NOT_PERFORMED",
         "refit": False,
         "replaced_stored_forecast": False,
         "ignored_recomputed_forecast": True,
+        "calibration_refit": False,
         "scored": True,
         "n_records": int(sum(len(rows) for rows in grouped.values())),
         "n_duplicates_excluded": duplicates,
         "n_conflicting_duplicates": conflicts,
+        "n_quarantined_records": quarantined,
         "n_eligible_future_observations": eligible,
         "reports_by_class": reports,
+        "analysis_protocol": prospective_analysis_protocol(),
         "detail": "stored forecasts scored without refitting",
     }
+
+
+def _duplicate_key(record: dict[str, Any], label: str) -> tuple[str, object]:
+    canonical = record.get("canonical_id")
+    if isinstance(canonical, str) and canonical:
+        return label, canonical
+    return label, int(record["origin_utc"])
 
 
 def _eligible_count(report: dict[str, Any] | None) -> int:
@@ -175,22 +318,56 @@ def _eligible_count(report: dict[str, Any] | None) -> int:
     return int(report.get("n_matured_outcomes") or 0)
 
 
-def _score_class(records: list[dict[str, Any]]) -> dict[str, Any]:
+def _score_class(
+    records: list[dict[str, Any]], *, score_outcomes: bool
+) -> dict[str, Any]:
+    if not score_outcomes:
+        return {
+            "n_records": len(records),
+            "scored_outcomes": False,
+            "n_matured_outcomes": 0,
+            "reason": "Maturity was not verified for this class.",
+            "replaced_stored_forecast": False,
+        }
     width = 0
     for record in records:
         point = _stored_point(record)
         width = max(width, len(point))
+    primary = [
+        record
+        for record in records
+        if record.get("missing_context") is not True
+    ]
+    hidden = [
+        record for record in records if record.get("missing_context") is True
+    ]
+    report = _score_rows(primary, width)
+    report["n_records"] = len(records)
+    report["n_missing_context_records"] = len(hidden)
+    report["missing_context"] = (
+        _score_rows(hidden, width) if hidden else {"n_records": 0}
+    )
+    report["replaced_stored_forecast"] = False
+    report["calibration_refit"] = False
+    return report
+
+
+def _score_rows(records: list[dict[str, Any]], width: int) -> dict[str, Any]:
     n = len(records)
+    if n == 0 or width == 0:
+        return {"n_records": 0, "n_matured_outcomes": 0}
     point = np.full((n, width), np.nan, dtype=np.float64)
     low = np.full((n, width), np.nan, dtype=np.float64)
     high = np.full((n, width), np.nan, dtype=np.float64)
     outcome = np.full((n, width), np.nan, dtype=np.float64)
     reference = np.full((n, width), np.nan, dtype=np.float64)
+    calibrated = np.full((n, width), np.nan, dtype=np.float64)
     origins = np.empty(n, dtype=np.int64)
     abstain = np.zeros((n, width), dtype=bool)
     missing = 0
     has_interval = False
     has_reference = False
+    has_calibrated = False
     for row, record in enumerate(records):
         origins[row] = int(record["origin_utc"])
         stored = _stored_point(record)
@@ -213,33 +390,57 @@ def _score_class(records: list[dict[str, Any]]) -> dict[str, Any]:
             reference[row, : len(other)] = [
                 _finite_or_nan(item) for item in other
             ]
-    point = point.copy()
-    point[abstain] = np.nan
-    trajectory = error_summary(outcome, point)
-    path = row_path_mae(outcome, point)
-    absolute = _absolute_sum(outcome, point)
+        adjusted = record["stored_forecast"].get("calibrated_point")
+        if isinstance(adjusted, list):
+            has_calibrated = True
+            calibrated[row, : len(adjusted)] = [
+                _finite_or_nan(item) for item in adjusted
+            ]
+    scored_point = point.copy()
+    scored_point[abstain] = np.nan
+    trajectory = error_summary(outcome, scored_point)
+    path = row_path_mae(outcome, scored_point)
+    absolute = _absolute_sum(outcome, scored_point)
     matured_rows = int(np.sum(np.any(np.isfinite(outcome), axis=1)))
+    matured_cells = int(np.sum(np.isfinite(outcome)))
+    eligible_rows = int(
+        np.sum(np.any(np.isfinite(outcome) & np.isfinite(scored_point), axis=1))
+    )
     report: dict[str, Any] = {
         "n_records": n,
+        "scored_outcomes": True,
         "n_missing_outcomes": missing,
         "n_matured_outcomes": matured_rows,
         "outcome_coverage": _ratio(matured_rows, n),
+        "eligibility_coverage": _ratio(eligible_rows, matured_rows),
         "n_abstained_cells": int(np.sum(abstain)),
         "abstention_rate": _ratio(int(np.sum(abstain)), n * width),
         "trajectory": trajectory,
         "trajectory_error": _mean(path),
         "absolute_error_sum": absolute,
-        "horizons": _horizons(outcome, point, low, high, has_interval),
-        "independent_duration": _duration(origins),
+        "horizons": _horizons(
+            outcome, scored_point, low, high, abstain, has_interval
+        ),
+        "evidence_duration": evidence_duration(
+            origins,
+            matured_targets=matured_cells,
+            eligible_origins=eligible_rows,
+        ),
         "time_aware_ci": _time_ci(path, origins),
-        "paired_comparison": _paired(outcome, point, reference, origins)
+        "paired_comparison": _paired(
+            outcome, scored_point, reference, origins, abstain
+        )
         if has_reference
         else {"status": "NOT_PROVIDED"},
-        "interval": _interval_block(outcome, low, high)
+        "interval": _interval_block(outcome, scored_point, low, high, abstain)
         if has_interval
         else {"status": "NOT_PROVIDED"},
-        "replaced_stored_forecast": False,
+        "calibration_refit": False,
     }
+    if has_calibrated:
+        calibrated[abstain] = np.nan
+        report["calibrated_trajectory"] = error_summary(outcome, calibrated)
+        report["raw_trajectory"] = trajectory
     return report
 
 
@@ -258,8 +459,8 @@ def _abstain_flags(record: dict[str, Any], width: int) -> list[bool]:
     flags = stored.get("abstain")
     if flags is None:
         return [False] * width
-    if not isinstance(flags, list):
-        raise FutureEvalError("Abstain flags must be a list.")
+    if not isinstance(flags, list) or len(flags) != width:
+        raise FutureEvalError("Abstain flags do not match the forecast.")
     return [bool(item) for item in flags]
 
 
@@ -275,24 +476,53 @@ def _stored_interval(
         raise FutureEvalError("Stored interval edges must be lists.")
     if len(low) != len(high):
         raise FutureEvalError("Stored interval edges differ in length.")
-    return (
+    parsed = (
         [_finite_or_nan(item) for item in low],
         [_finite_or_nan(item) for item in high],
     )
+    try:
+        reject_malformed_bounds(
+            np.asarray(parsed[0], dtype=np.float64),
+            np.asarray(parsed[1], dtype=np.float64),
+        )
+    except MalformedInterval as exc:
+        raise FutureEvalError(str(exc)) from exc
+    return parsed
 
 
 def _matured_outcome(
     record: dict[str, Any], width: int
 ) -> list[float] | None:
+    """Return attested cells. Finite glucose by itself is not maturity."""
     outcome = record.get("outcome")
-    if outcome is None:
-        return None
     if not isinstance(outcome, list) or not outcome:
         return None
+    if not _maturity_attested(record):
+        return None
     values = [_finite_or_nan(item) for item in outcome[:width]]
+    if record.get("outcome_status") == "partial":
+        seen_gap = False
+        for index, value in enumerate(values):
+            if not np.isfinite(value):
+                seen_gap = True
+            elif seen_gap:
+                values[index] = float("nan")
     if not any(np.isfinite(item) for item in values):
         return None
     return values
+
+
+def _maturity_attested(record: dict[str, Any]) -> bool:
+    generated = _as_int(record.get("forecast_generated_utc"))
+    instant = _maturity_instant(record)
+    if generated is not None:
+        return instant is not None and instant > generated
+    status = record.get("outcome_status")
+    if status in ("mature", "partial"):
+        return True
+    if record.get("outcome_matured") is True:
+        return True
+    return instant is not None
 
 
 def _finite_or_nan(value: Any) -> float:
@@ -330,6 +560,7 @@ def _horizons(
     point: np.ndarray,
     low: np.ndarray,
     high: np.ndarray,
+    abstain: np.ndarray,
     has_interval: bool,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {}
@@ -344,55 +575,50 @@ def _horizons(
         summary["status"] = "SCORED" if summary["n"] else "NOT_PROVIDED"
         if has_interval:
             summary["interval"] = _one_interval(
-                outcome[:, step], low[:, step], high[:, step]
+                outcome[:, step],
+                point[:, step],
+                low[:, step],
+                high[:, step],
+                abstain[:, step],
             )
         out[key] = summary
     return out
 
 
 def _one_interval(
-    outcome: np.ndarray, low: np.ndarray, high: np.ndarray
+    outcome: np.ndarray,
+    point: np.ndarray,
+    low: np.ndarray,
+    high: np.ndarray,
+    abstain: np.ndarray,
 ) -> dict[str, Any]:
-    ok = np.isfinite(outcome) & np.isfinite(low) & np.isfinite(high)
-    n = int(np.sum(ok))
-    if n == 0:
-        return {"status": "NOT_PROVIDED", "n": 0}
-    covered = (outcome[ok] >= low[ok]) & (outcome[ok] <= high[ok])
-    width = high[ok] - low[ok]
-    score = winkler_interval_score(outcome[ok], low[ok], high[ok], _ALPHA)
-    return {
-        "status": "SCORED",
-        "n": n,
-        "coverage": round(float(np.mean(covered)), 6),
-        "mean_width": round(float(np.mean(width)), 6),
-        "interval_score": round(float(score), 6),
-    }
+    try:
+        return interval_report(
+            outcome.reshape(-1, 1),
+            point.reshape(-1, 1),
+            low.reshape(-1, 1),
+            high.reshape(-1, 1),
+            abstain.reshape(-1, 1),
+        )
+    except MalformedInterval as exc:
+        raise FutureEvalError(str(exc)) from exc
 
 
 def _interval_block(
-    outcome: np.ndarray, low: np.ndarray, high: np.ndarray
+    outcome: np.ndarray,
+    point: np.ndarray,
+    low: np.ndarray,
+    high: np.ndarray,
+    abstain: np.ndarray,
 ) -> dict[str, Any]:
-    return _one_interval(outcome.ravel(), low.ravel(), high.ravel())
-
-
-def _duration(origins: np.ndarray) -> dict[str, Any]:
-    times = np.unique(np.asarray(origins, dtype=np.int64))
-    times.sort()
-    if times.size == 0:
-        return {"span_seconds": 0, "n_independent_blocks": 0}
-    gaps = np.diff(times)
-    blocks = 1 + int(np.sum(gaps > _SIX_HOURS))
-    return {
-        "span_seconds": int(times[-1] - times[0]),
-        "n_independent_blocks": blocks,
-        "gap_seconds": _SIX_HOURS,
-    }
+    try:
+        return interval_report(outcome, point, low, high, abstain)
+    except MalformedInterval as exc:
+        raise FutureEvalError(str(exc)) from exc
 
 
 def _time_ci(path: np.ndarray, origins: np.ndarray) -> dict[str, Any]:
-    return time_block_ci(
-        path, origins, _SIX_HOURS, n_boot=400, seed=42
-    )
+    return time_block_ci(path, origins, _SIX_HOURS, n_boot=400, seed=42)
 
 
 def _paired(
@@ -400,24 +626,19 @@ def _paired(
     point: np.ndarray,
     reference: np.ndarray,
     origins: np.ndarray,
+    abstain: np.ndarray,
 ) -> dict[str, Any]:
-    left = row_path_mae(outcome, reference)
-    right = row_path_mae(outcome, point)
-    delta = left - right
-    summary = error_summary(outcome, point)
-    reference_summary = error_summary(outcome, reference)
-    stored_mae = summary["mae"]
-    reference_mae = reference_summary["mae"]
-    improvement = None
-    if stored_mae is not None and reference_mae is not None:
-        improvement = round(float(reference_mae) - float(stored_mae), 6)
-    return {
-        "status": "SCORED",
-        "reference_mae": reference_mae,
-        "stored_mae": stored_mae,
-        "paired_improvement": improvement,
-        "time_aware_ci": _time_ci(delta, origins),
-    }
+    compared = matched_paired_comparison(
+        outcome,
+        point,
+        reference,
+        origins,
+        eligible_model=~abstain,
+        n_boot=400,
+        seed=42,
+    )
+    compared["full_path_compared"] = False
+    return compared
 
 
 def evaluate_frozen(
