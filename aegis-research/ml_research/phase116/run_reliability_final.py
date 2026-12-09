@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from ml_research.ingest import load_processed_tables
 from ml_research.phase18.calibration48 import selection_calibration_split
 from ml_research.phase18.wave2 import prepare
 from ml_research.phase19.graph import predict_blend
@@ -23,6 +24,7 @@ from ml_research.phase115.reliability_estimator import (
     DisagreementReliabilityArtifact,
     dependence_aware_disagreement,
     diagnose_covariate_shift,
+    extract_causal_origin_context,
     fit_and_evaluate_reliability_experiment,
 )
 
@@ -73,9 +75,12 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
     prep = prepare(root)
     cohort = prep.cohort
     origins_all = np.asarray(prep.origins, dtype=np.int64)
-    cgm_all = np.asarray(prep.cgm, dtype=np.float64).reshape(-1)
     targets_all = np.asarray(prep.targets, dtype=np.float64)
-    vol60, slope15 = _compute_causal_vol_slope(origins_all, cgm_all)
+    ctx_hist = extract_causal_origin_context(prep.tables["cgm"], origins_all)
+    cgm_all = ctx_hist["origin_cgm"]
+    vol60 = ctx_hist["volatility_60m"]
+    slope15 = ctx_hist["slope_15m"]
+    local_hrs = ctx_hist["local_hours"]
 
     n_all = origins_all.size
     if isinstance(prep.contextual, dict) and prep.contextual:
@@ -98,7 +103,6 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
         )
     else:
         ctx_frac = np.ones(n_all, dtype=np.float64)
-    local_hrs = ((origins_all // 3600) % 24).astype(np.float64)
 
     cal_rows = cohort.calibration_rows
     hold_rows = cohort.holdout_rows
@@ -108,9 +112,7 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
     broad_cal = np.load(c19 / "broad_lgbm_cal.npy")
     recent_cal = np.load(c19 / "recent_lgbm_cal.npy")
     parent_cal = predict_blend(broad_cal, recent_cal, w)
-    lstm_cal = np.load(
-        c18 / "lstm_calibration_wearables_hidden.npy"
-    )[:, :, 1]
+    lstm_cal = np.load(c18 / "lstm_calibration_wearables_hidden.npy")[:, :, 1]
     ens_cal = 0.5 * (parent_cal + lstm_cal)
 
     lgbm_hold = np.load(c18 / "phase17_lightgbm_holdout.npy")
@@ -161,8 +163,8 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
     prep_560 = np.load(ev_dir / "artifacts/causal_prep.npz")
     feat_560 = np.load(ev_dir / "artifacts/features_sequences.npz")
     o_560 = prep_560["origins"].astype(np.int64)
-    c0_560 = feat_560["features"][:, 0].astype(np.float64)
-    vol_560, sl_560 = _compute_causal_vol_slope(o_560, c0_560)
+    tbl_v2 = load_processed_tables(root / "data_local/processed_v2")
+    ctx_560 = extract_causal_origin_context(tbl_v2["cgm"], o_560)
     recent_560 = {
         "origins_utc": o_560,
         "y_true": prep_560["targets"].astype(np.float64),
@@ -184,13 +186,13 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
             / ref["cache_keys"]["lstm"]
             / "median.npy"
         ).astype(np.float64),
-        "volatility_60m": vol_560,
-        "slope_15m": sl_560,
-        "origin_cgm": c0_560,
+        "volatility_60m": ctx_560["volatility_60m"],
+        "slope_15m": ctx_560["slope_15m"],
+        "origin_cgm": ctx_560["origin_cgm"],
         "context_avail_frac": np.mean(
             np.isfinite(feat_560["features"]), axis=1
         ),
-        "local_hours": ((o_560 // 3600) % 24).astype(np.float64),
+        "local_hours": ctx_560["local_hours"],
         "evidence_class": "previously_inspected_recent_trio",
     }
 
@@ -217,16 +219,17 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
         matched_point_mode=True,
     )
 
-    # Save Method C matched-point artifact locally & verify cross-process parity
-    art_dir = root / "data_local/models/reliability_method_c_v1"
+    # Save Method C matched-point v2 artifact & verify full array/mask parity
+    art_dir = root / "data_local/models/reliability_method_c_v2"
     art: DisagreementReliabilityArtifact = res_mp["method_c_artifact"]
     art.save(art_dir)
-    in_proc = art.predict_uncertainty(
+    in_out = art.predict_uncertainty(
         recent_560["lgbm_pred"][:16], recent_560["lstm_pred"][:16]
-    )["half_width"]
+    )
     pc_dir = ev_dir / "prediction_cache"
     lg_p = pc_dir / ref["cache_keys"]["parent"] / "median.npy"
     ls_p = pc_dir / ref["cache_keys"]["lstm"] / "median.npy"
+    parity_npz = art_dir / "_parity_tmp.npz"
     check_code = (
         "import sys, numpy as np; from pathlib import Path; "
         f"sys.path.insert(0, {str(root)!r}); "
@@ -235,20 +238,25 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
         f"a = DisagreementReliabilityArtifact.load(Path({str(art_dir)!r})); "
         f"lg = np.load({str(lg_p)!r})[:16]; "
         f"ls = np.load({str(ls_p)!r})[:16]; "
-        "hw = a.predict_uncertainty(lg, ls)['half_width']; "
-        "print(float(np.nanmean(hw)), float(np.nanmax(hw)))"
+        "out = a.predict_uncertainty(lg, ls); "
+        f"np.savez({str(parity_npz)!r}, hw=out['half_width'], "
+        "eh=out['err_hat'], vm=out['valid_mask'])"
     )
-    proc = subprocess.run(
+    subprocess.run(
         [sys.executable, "-c", check_code],
         capture_output=True,
         text=True,
         check=True,
     )
-    sub_mean, sub_max = [float(x) for x in proc.stdout.strip().split()]
-    cross_proc_diff = max(
-        abs(sub_mean - float(np.nanmean(in_proc))),
-        abs(sub_max - float(np.nanmax(in_proc))),
-    )
+    with np.load(parity_npz) as sub_npz:
+        cross_proc_diff = float(
+            max(
+                np.nanmax(np.abs(sub_npz["hw"] - in_out["half_width"])),
+                np.nanmax(np.abs(sub_npz["eh"] - in_out["err_hat"])),
+            )
+        )
+        assert np.array_equal(sub_npz["vm"], in_out["valid_mask"])
+    parity_npz.unlink(missing_ok=True)
 
     shift_diag = diagnose_covariate_shift(fit_data, recent_560)
     dep_hold = dependence_aware_disagreement(
@@ -281,7 +289,9 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
         "method_d_covariate_shift_vs_fit": shift_diag,
         "dependence_120m_holdout": dep_hold["horizons"]["120m"],
     }
-    out_p = root / "data_local/reports/phase116_reliability_final_private.json"
+    out_p = (
+        root / "data_local/reports/phase117_reliability_corrected_private.json"
+    )
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary

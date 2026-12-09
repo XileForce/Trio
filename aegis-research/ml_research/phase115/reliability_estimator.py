@@ -11,9 +11,11 @@ import json
 import math
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -36,7 +38,101 @@ COMPACT_FEATURE_NAMES: tuple[str, ...] = (
     "local_hour_sin",
     "local_hour_cos",
 )
-RELIABILITY_IMPL_VERSION = "phase116.disagreement_reliability.v1"
+RELIABILITY_IMPL_VERSION = "phase117.disagreement_reliability.v2"
+
+
+def extract_causal_origin_context(
+    cgm_table: dict[str, Any],
+    origins_utc: np.ndarray,
+    *,
+    fallback_tz: str = "America/Los_Angeles",
+    max_stale_sec: int = 900,
+) -> dict[str, np.ndarray]:
+    """Extract causal origin CGM, 60m volatility, 15m slope, and local hour.
+
+    Strictly enforces both ``event_utc <= origin_utc`` and
+    ``available_utc <= origin_utc`` using canonical CGM records.
+    """
+    origins = np.asarray(origins_utc, dtype=np.int64)
+    n_o = origins.size
+    origin_cgm = np.full(n_o, np.nan, dtype=np.float64)
+    vol60 = np.full(n_o, np.nan, dtype=np.float64)
+    slope15 = np.full(n_o, np.nan, dtype=np.float64)
+    local_hours = np.full(n_o, np.nan, dtype=np.float64)
+
+    ev = np.asarray(cgm_table["event_utc"], dtype=np.int64)
+    av = np.asarray(cgm_table.get("available_utc", ev), dtype=np.int64)
+    val = np.asarray(cgm_table["glucose_mgdl"], dtype=np.float64)
+    ok = np.isfinite(val) & (ev > 0)
+    ev, av, val = ev[ok], av[ok], val[ok]
+
+    if "utc_offset_min" in cgm_table:
+        off_min = np.asarray(cgm_table["utc_offset_min"], dtype=np.float64)[ok]
+    else:
+        off_min = np.full(ev.size, np.nan, dtype=np.float64)
+
+    order = np.argsort(ev, kind="mergesort")
+    ev, av, val, off_min = ev[order], av[order], val[order], off_min[order]
+    tz = ZoneInfo(fallback_tz)
+
+    # Sort origins for a fast causal sweep (maintaining original output order)
+    o_order = np.argsort(origins, kind="mergesort")
+    n_ev = ev.size
+    hi = 0
+    for oi in o_order:
+        t = int(origins[oi])
+        while hi < n_ev and ev[hi] <= t:
+            hi += 1
+        # Scan backward within 1h window (typically <= 15 rows)
+        lo = hi - 1
+        vals_60: list[float] = []
+        t_now: int | None = None
+        g_now: float | None = None
+        off_now: float = float("nan")
+        t_15: int | None = None
+        g_15: float | None = None
+        best_15_dist = 10_000
+        while lo >= 0 and (t - ev[lo]) <= 3600:
+            if av[lo] <= t:
+                v_cur = float(val[lo])
+                dt = t - int(ev[lo])
+                vals_60.append(v_cur)
+                if t_now is None and dt <= max_stale_sec:
+                    t_now = int(ev[lo])
+                    g_now = v_cur
+                    off_now = float(off_min[lo])
+                if 600 <= dt <= 1200:
+                    d15 = abs(dt - 900)
+                    if d15 < best_15_dist:
+                        best_15_dist = d15
+                        t_15 = int(ev[lo])
+                        g_15 = v_cur
+            lo -= 1
+        if g_now is not None:
+            origin_cgm[oi] = g_now
+        if len(vals_60) >= 3:
+            vol60[oi] = float(np.std(vals_60))
+        if (
+            t_now is not None
+            and g_now is not None
+            and t_15 is not None
+            and g_15 is not None
+            and t_now > t_15
+        ):
+            slope15[oi] = float((g_now - g_15) / ((t_now - t_15) / 60.0))
+        if np.isfinite(off_now):
+            local_sec = t + int(round(off_now * 60.0))
+            local_hours[oi] = float((local_sec // 3600) % 24)
+        else:
+            dt_loc = datetime.fromtimestamp(t, tz=timezone.utc).astimezone(tz)
+            local_hours[oi] = float(dt_loc.hour + dt_loc.minute / 60.0)
+
+    return {
+        "origin_cgm": origin_cgm,
+        "volatility_60m": vol60,
+        "slope_15m": slope15,
+        "local_hours": local_hours,
+    }
 
 
 def _average_ranks(x: np.ndarray) -> np.ndarray:
@@ -230,6 +326,8 @@ class DisagreementReliabilityArtifact:
     fit_population_id: str
     cal_population_id: str
     training_data_fingerprint: str
+    calibration_id: str = "equal_weight_baseline"
+    dependency_versions: dict[str, str] = field(default_factory=dict)
     implementation_version: str = RELIABILITY_IMPL_VERSION
     research_only: bool = True
     prohibited_for_treatment: bool = True
@@ -245,6 +343,8 @@ class DisagreementReliabilityArtifact:
         forecast_component_ids: dict[str, str] | None = None,
         point_forecast_id: str = "phase19_equal_weight_ensemble",
         normalization_id: str = "sealed_epoch_sidecar",
+        calibration_id: str = "equal_weight_baseline",
+        dependency_versions: dict[str, str] | None = None,
         fit_population_id: str = "cal_fit",
         cal_population_id: str = "cal_cal",
     ) -> DisagreementReliabilityArtifact:
@@ -287,12 +387,39 @@ class DisagreementReliabilityArtifact:
             slopes.append(round(b, 6))
             mults.append(round(q_c, 6))
 
-        fp_h = hashlib.sha256()
-        fp_h.update(
-            np.asarray(fit_data["origins_utc"], dtype=np.int64).tobytes()
+        comp_ids = dict(
+            forecast_component_ids
+            or {"lgbm": "lgbm_parent", "lstm": "contextual_lstm"}
         )
+        dep_vers = dict(dependency_versions or {"numpy": np.__version__})
+        fp_h = hashlib.sha256()
+        for ds in (fit_data, cal_data):
+            for k in (
+                "origins_utc",
+                "y_true",
+                "y_pred",
+                "lgbm_pred",
+                "lstm_pred",
+            ):
+                fp_h.update(
+                    np.ascontiguousarray(
+                        np.asarray(ds[k], dtype=np.float64)
+                    ).tobytes()
+                )
         fp_h.update(
-            np.asarray(cal_data["origins_utc"], dtype=np.int64).tobytes()
+            json.dumps(
+                {
+                    "comp": comp_ids,
+                    "point": point_forecast_id,
+                    "norm": normalization_id,
+                    "cal_id": calibration_id,
+                    "deps": dep_vers,
+                    "horizon": int(horizon),
+                    "alpha": float(alpha),
+                    "impl": RELIABILITY_IMPL_VERSION,
+                },
+                sort_keys=True,
+            ).encode("utf-8")
         )
         return cls(
             intercepts=intercepts,
@@ -300,15 +427,14 @@ class DisagreementReliabilityArtifact:
             conformal_multipliers=mults,
             horizon=int(horizon),
             alpha=float(alpha),
-            forecast_component_ids=dict(
-                forecast_component_ids
-                or {"lgbm": "lgbm_parent", "lstm": "contextual_lstm"}
-            ),
+            forecast_component_ids=comp_ids,
             point_forecast_id=point_forecast_id,
             normalization_id=normalization_id,
             fit_population_id=fit_population_id,
             cal_population_id=cal_population_id,
             training_data_fingerprint=fp_h.hexdigest(),
+            calibration_id=calibration_id,
+            dependency_versions=dep_vers,
         )
 
     def predict_uncertainty(
@@ -372,6 +498,8 @@ class DisagreementReliabilityArtifact:
             "fit_population_id": self.fit_population_id,
             "cal_population_id": self.cal_population_id,
             "training_data_fingerprint": self.training_data_fingerprint,
+            "calibration_id": self.calibration_id,
+            "dependency_versions": self.dependency_versions,
             "implementation_version": self.implementation_version,
             "research_only": self.research_only,
             "prohibited_for_treatment": self.prohibited_for_treatment,
@@ -403,6 +531,19 @@ class DisagreementReliabilityArtifact:
             or data.get("prohibited_for_treatment") is not True
         ):
             raise ValueError("Reliability artifact must remain research-only.")
+        h = int(data["horizon"])
+        if h <= 0 or not (0.0 < float(data["alpha"]) < 1.0):
+            raise ValueError("Invalid reliability artifact horizon or alpha.")
+        for key, lo_bound in (
+            ("intercepts", 1.0),
+            ("disagreement_slopes", 0.0),
+            ("conformal_multipliers", 1e-6),
+        ):
+            arr = np.asarray(data[key], dtype=np.float64)
+            if arr.shape != (h,) or not np.all(np.isfinite(arr)):
+                raise ValueError(f"Invalid or nonfinite {key} in artifact.")
+            if np.any(arr < lo_bound):
+                raise ValueError(f"Out-of-range {key} in artifact.")
         return cls(**data)
 
 

@@ -1334,6 +1334,7 @@ def build_personalized_graph(
         invalidation=invalidation,
         allow_synthetic_epoch=allow_synthetic_epoch,
     )
+    hooks._ensure_epoch_verified()
     table_hashes = {
         p.name: sha256_file(p) for p in sorted(proc_p.glob("*.parquet"))
     }
