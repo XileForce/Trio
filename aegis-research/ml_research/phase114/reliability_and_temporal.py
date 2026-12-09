@@ -21,9 +21,46 @@ HORIZON_STEPS: tuple[tuple[str, int], ...] = (
 
 
 def _safe_corr(x: np.ndarray, y: np.ndarray) -> float | None:
-    if x.size < 3 or np.std(x) < 1e-9 or np.std(y) < 1e-9:
+    ok = np.isfinite(x) & np.isfinite(y)
+    xv, yv = x[ok], y[ok]
+    if xv.size < 3 or np.std(xv) < 1e-9 or np.std(yv) < 1e-9:
         return None
-    return round(float(np.corrcoef(x, y)[0, 1]), 4)
+    val = float(np.corrcoef(xv, yv)[0, 1])
+    return round(val, 4) if np.isfinite(val) else None
+
+
+def _block_bootstrap_corr_ci(
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    block_len: int = 72,
+    n_boot: int = 200,
+    seed: int = 17,
+) -> list[float] | None:
+    """Dependence-aware moving-block bootstrap 95% CI for correlation."""
+    ok = np.isfinite(x) & np.isfinite(y)
+    xv, yv = x[ok], y[ok]
+    n = xv.size
+    if n < max(20, block_len):
+        return None
+    rng = np.random.default_rng(seed)
+    n_blocks = max(1, (n + block_len - 1) // block_len)
+    max_start = max(1, n - block_len + 1)
+    vals: list[float] = []
+    for _ in range(n_boot):
+        starts = rng.integers(0, max_start, size=n_blocks)
+        idx = np.concatenate(
+            [np.arange(s, min(n, s + block_len)) for s in starts]
+        )[:n]
+        c = _safe_corr(xv[idx], yv[idx])
+        if c is not None:
+            vals.append(c)
+    if len(vals) < 20:
+        return None
+    return [
+        round(float(np.quantile(vals, 0.025)), 4),
+        round(float(np.quantile(vals, 0.975)), 4),
+    ]
 
 
 def _partial_corr_over_two(
@@ -97,12 +134,11 @@ def horizon_reliability_analysis(
             "n": n,
             "baseline_mae": round(float(np.mean(abs_err)), 4),
             "disagreement_corr": _safe_corr(dis, abs_err),
-            "volatility_corr": _safe_corr(
-                v_sub[np.isfinite(v_sub)], abs_err[np.isfinite(v_sub)]
+            "disagreement_corr_block_ci95": _block_bootstrap_corr_ci(
+                dis, abs_err
             ),
-            "trend_corr": _safe_corr(
-                t_sub[np.isfinite(t_sub)], abs_err[np.isfinite(t_sub)]
-            ),
+            "volatility_corr": _safe_corr(v_sub, abs_err),
+            "trend_corr": _safe_corr(t_sub, abs_err),
             "disagreement_partial_corr_over_vol_trend": _partial_corr_over_two(
                 abs_err, dis, v_sub, t_sub
             ),
@@ -133,9 +169,31 @@ def calibration_quality_analysis(
     )
     c0 = np.asarray(origin_cgm, dtype=np.float64).reshape(-1, 1)
 
-    valid = (
+    finite_cells = (
         np.isfinite(yt) & np.isfinite(yp) & np.isfinite(lo) & np.isfinite(hi)
     )
+    crossed = finite_cells & (hi < lo)
+    valid = finite_cells & ~crossed
+    n_valid = int(np.sum(valid))
+    n_crossed = int(np.sum(crossed))
+    if n_valid == 0:
+        return {
+            "status": "EMPTY_EVALUATION",
+            "n_valid_cells": 0,
+            "n_crossed_intervals": n_crossed,
+            "marginal_coverage": None,
+            "marginal_mean_width": None,
+            "marginal_interval_score": None,
+            "complete_trajectory_coverage": None,
+            "n_complete_trajectories": 0,
+            "observed_cell_trajectory_coverage": None,
+            "n_incomplete_trajectories": 0,
+            "n_trajectories": 0,
+            "high_disagreement_coverage": None,
+            "large_movement_ge50_coverage": None,
+            "by_horizon": {},
+        }
+
     inside = valid & (yt >= lo) & (yt <= hi)
     width = hi - lo
     winkler = (
@@ -160,19 +218,44 @@ def calibration_quality_analysis(
         }
 
     row_has_valid = np.any(valid, axis=1)
-    traj_covered = np.all(np.where(valid, inside, True), axis=1)[row_has_valid]
-    dis_thresh = float(np.quantile(dis[valid], 0.75)) if np.any(valid) else 0.0
-    high_dis = valid & (dis >= dis_thresh)
+    complete_rows = np.all(valid, axis=1)
+    incomplete_rows = row_has_valid & ~complete_rows
+    obs_traj_covered = np.all(np.where(valid, inside, True), axis=1)[
+        row_has_valid
+    ]
+    comp_traj_covered = np.all(inside[complete_rows], axis=1)
+
+    dis_valid = valid & np.isfinite(dis)
+    if np.any(dis_valid):
+        dis_thresh = float(np.quantile(dis[dis_valid], 0.75))
+        high_dis = dis_valid & (dis >= dis_thresh)
+    else:
+        high_dis = np.zeros_like(valid, dtype=bool)
     large_move = valid & np.isfinite(c0) & (np.abs(yt - c0) >= 50.0)
 
     return {
+        "status": "OK",
+        "n_valid_cells": n_valid,
+        "n_crossed_intervals": n_crossed,
         "marginal_coverage": round(float(np.mean(inside[valid])), 4),
         "marginal_mean_width": round(float(np.mean(width[valid])), 4),
         "marginal_interval_score": round(float(np.mean(winkler[valid])), 4),
-        "simultaneous_trajectory_coverage": round(
-            float(np.mean(traj_covered)), 4
+        "complete_trajectory_coverage": (
+            round(float(np.mean(comp_traj_covered)), 4)
+            if np.any(complete_rows)
+            else None
         ),
+        "n_complete_trajectories": int(np.sum(complete_rows)),
+        "observed_cell_trajectory_coverage": round(
+            float(np.mean(obs_traj_covered)), 4
+        ),
+        "n_incomplete_trajectories": int(np.sum(incomplete_rows)),
         "n_trajectories": int(np.sum(row_has_valid)),
+        "simultaneous_trajectory_coverage": (
+            round(float(np.mean(comp_traj_covered)), 4)
+            if np.any(complete_rows)
+            else None
+        ),
         "high_disagreement_coverage": (
             round(float(np.mean(inside[high_dis])), 4)
             if np.any(high_dis)
@@ -233,67 +316,124 @@ def event_clustered_turning_points(
     slope_thresh: float = 0.5,
     reversal_mgdl: float = 10.0,
     min_cluster_gap_sec: int = 3600,
+    max_obs_gap_sec: int = 900,
 ) -> dict[str, Any]:
-    """Event-clustered offline 60m trajectory reversal evaluation."""
+    """Direction-consistent, contiguous-consolidated 60m reversal evaluation."""
     yt = np.asarray(y_true, dtype=np.float64)
     yp = np.asarray(y_pred, dtype=np.float64)
     if yt.shape[1] < 12 or yp.shape[1] < 12:
-        raise ValueError(
-            "Turning-point evaluation requires >= 12 steps (60m)."
-        )
+        raise ValueError("Turning-point evaluation requires >= 12 steps (60m).")
     origins = np.asarray(origins_utc, dtype=np.int64)
     sl = np.asarray(slope_15m, dtype=np.float64)
     c0 = np.asarray(origin_cgm, dtype=np.float64)
     step_60 = 11
 
-    true_rev = np.zeros(origins.size, dtype=bool)
-    pred_rev = np.zeros(origins.size, dtype=bool)
+    order = np.argsort(origins, kind="mergesort")
+    origins = origins[order]
+    yt = yt[order]
+    yp = yp[order]
+    sl = sl[order]
+    c0 = c0[order]
+
+    true_up = np.zeros(origins.size, dtype=bool)
+    true_dn = np.zeros(origins.size, dtype=bool)
+    pred_up = np.zeros(origins.size, dtype=bool)
+    pred_dn = np.zeros(origins.size, dtype=bool)
+    true_obs_valid = np.zeros(origins.size, dtype=bool)
+    pred_obs_valid = np.zeros(origins.size, dtype=bool)
+
     for i in range(origins.size):
         if not (
             np.isfinite(sl[i])
             and np.isfinite(c0[i])
             and np.isfinite(yt[i, step_60])
-            and np.isfinite(yp[i, step_60])
         ):
             continue
+        true_obs_valid[i] = True
         dy_true = yt[i, step_60] - c0[i]
-        dy_pred = yp[i, step_60] - c0[i]
         if sl[i] >= slope_thresh:
-            true_rev[i] = dy_true <= -reversal_mgdl
-            pred_rev[i] = dy_pred <= -reversal_mgdl
+            true_dn[i] = dy_true <= -reversal_mgdl
         elif sl[i] <= -slope_thresh:
-            true_rev[i] = dy_true >= reversal_mgdl
-            pred_rev[i] = dy_pred >= reversal_mgdl
+            true_up[i] = dy_true >= reversal_mgdl
 
-    def _cluster(mask: np.ndarray) -> list[int]:
-        events: list[int] = []
-        last_t: int | None = None
-        for idx in np.flatnonzero(mask):
+        if np.isfinite(yp[i, step_60]):
+            pred_obs_valid[i] = True
+            dy_pred = yp[i, step_60] - c0[i]
+            if sl[i] >= slope_thresh:
+                pred_dn[i] = dy_pred <= -reversal_mgdl
+            elif sl[i] <= -slope_thresh:
+                pred_up[i] = dy_pred >= reversal_mgdl
+
+    def _cluster(
+        pos_mask: np.ndarray, valid_mask: np.ndarray, direction: str
+    ) -> list[tuple[int, str]]:
+        events: list[tuple[int, str]] = []
+        last_pos_t: int | None = None
+        last_valid_t: int | None = None
+        for idx in range(origins.size):
+            if not valid_mask[idx]:
+                continue
             t_cur = int(origins[idx])
-            if last_t is None or (t_cur - last_t) >= min_cluster_gap_sec:
-                events.append(t_cur)
-                last_t = t_cur
+            obs_gap = (
+                last_valid_t is not None
+                and (t_cur - last_valid_t) > max_obs_gap_sec
+            )
+            last_valid_t = t_cur
+            if not pos_mask[idx]:
+                continue
+            if (
+                last_pos_t is None
+                or obs_gap
+                or (t_cur - last_pos_t) >= min_cluster_gap_sec
+            ):
+                events.append((t_cur, direction))
+            last_pos_t = t_cur
         return events
 
-    true_events = _cluster(true_rev)
-    pred_events = _cluster(pred_rev)
-    matched_true: set[int] = set()
-    matched_pred = 0
-    for pt in pred_events:
-        for idx, tt in enumerate(true_events):
-            if idx not in matched_true and abs(pt - tt) <= min_cluster_gap_sec:
-                matched_true.add(idx)
-                matched_pred += 1
-                break
+    true_events = sorted(
+        _cluster(true_up, true_obs_valid, "up")
+        + _cluster(true_dn, true_obs_valid, "down")
+    )
+    pred_events = sorted(
+        _cluster(pred_up, pred_obs_valid, "up")
+        + _cluster(pred_dn, pred_obs_valid, "down")
+    )
 
-    tp = matched_pred
+    matched_true: set[int] = set()
+    signed_diffs: list[int] = []
+    abs_errs: list[int] = []
+    for pt, pdir in pred_events:
+        best_idx: int | None = None
+        best_abs = min_cluster_gap_sec + 1
+        for idx, (tt, tdir) in enumerate(true_events):
+            if idx in matched_true or tdir != pdir:
+                continue
+            dt = abs(pt - tt)
+            if dt <= min_cluster_gap_sec and dt < best_abs:
+                best_abs = dt
+                best_idx = idx
+        if best_idx is not None:
+            matched_true.add(best_idx)
+            tt, _ = true_events[best_idx]
+            signed_diffs.append(pt - tt)
+            abs_errs.append(abs(pt - tt))
+
+    tp = len(matched_true)
     fp = len(pred_events) - tp
     fn = len(true_events) - tp
     return {
         "outcome_defined_retrospective": True,
+        "direction_consistent": True,
         "cluster_gap_sec": min_cluster_gap_sec,
+        "max_obs_gap_sec": max_obs_gap_sec,
         "true_reversal_events": len(true_events),
+        "true_upward_events": sum(1 for _, d in true_events if d == "up"),
+        "true_downward_events": sum(1 for _, d in true_events if d == "down"),
         "predicted_reversal_events": len(pred_events),
+        "predicted_upward_events": sum(1 for _, d in pred_events if d == "up"),
+        "predicted_downward_events": sum(
+            1 for _, d in pred_events if d == "down"
+        ),
         "matched_events": tp,
         "false_positive_events": fp,
         "missed_events": fn,
@@ -303,6 +443,12 @@ def event_clustered_turning_points(
         "event_precision": round(tp / len(pred_events), 4)
         if pred_events
         else None,
+        "mean_abs_timing_error_sec": (
+            round(float(np.mean(abs_errs)), 2) if abs_errs else None
+        ),
+        "mean_signed_timing_diff_sec": (
+            round(float(np.mean(signed_diffs)), 2) if signed_diffs else None
+        ),
     }
 
 
@@ -360,13 +506,9 @@ def directional_reference_comparison(
             else None
         )
         return {
-            "moved_acc": round(acc_moved, 4)
-            if acc_moved is not None
-            else None,
+            "moved_acc": round(acc_moved, 4) if acc_moved is not None else None,
             "rising_acc": round(acc_rise, 4) if acc_rise is not None else None,
-            "falling_acc": round(acc_fall, 4)
-            if acc_fall is not None
-            else None,
+            "falling_acc": round(acc_fall, 4) if acc_fall is not None else None,
             "stable_within_10_acc": (
                 round(acc_stable, 4) if acc_stable is not None else None
             ),

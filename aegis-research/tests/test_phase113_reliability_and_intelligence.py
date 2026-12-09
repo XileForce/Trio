@@ -194,11 +194,21 @@ def test_complementarity_digest_and_mixed_class_refusal() -> None:
         == NOT_MEASURED_STATUS
     )
 
+    from ml_research.phase111.trio_complementarity import (
+        _expected_review_receipt_sha256,
+    )
+
+    arch_sha = compute_archive_sha256([r1, r2])
     good_auth = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
         "independent_review_signoff": "verified",
-        "archive_sha256": compute_archive_sha256([r1, r2]),
+        "reviewer_id": "ind_rev_1",
+        "review_timestamp_utc": 1700000100,
+        "independent_review_receipt_sha256": _expected_review_receipt_sha256(
+            "obs_1", arch_sha, "ind_rev_1", 1700000100
+        ),
+        "archive_sha256": arch_sha,
     }
     mixed = evaluate_complementarity(
         [r1, r2],
@@ -217,11 +227,17 @@ def test_complementarity_digest_and_mixed_class_refusal() -> None:
             "outcome_available_utc": (t0 + 305, t0 + 650),
         }
     )
+    arch_single = compute_archive_sha256([r1_partial])
     auth_single = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
         "independent_review_signoff": "verified",
-        "archive_sha256": compute_archive_sha256([r1_partial]),
+        "reviewer_id": "ind_rev_1",
+        "review_timestamp_utc": 1700000100,
+        "independent_review_receipt_sha256": _expected_review_receipt_sha256(
+            "obs_1", arch_single, "ind_rev_1", 1700000100
+        ),
+        "archive_sha256": arch_single,
     }
     single = evaluate_complementarity(
         [r1_partial],

@@ -81,11 +81,21 @@ def test_hardened_complementarity_rejects_unverified_auth_and_bad_records() -> (
 
     # Conflicting duplicates quarantined
     conflict = _comp_rec(observed_outcome=(199.0, 199.0))
+    from ml_research.phase111.trio_complementarity import (
+        _expected_review_receipt_sha256,
+    )
+
+    arch_sha = compute_archive_sha256([rec, conflict])
     auth = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
         "independent_review_signoff": "verified",
-        "archive_sha256": compute_archive_sha256([rec, conflict]),
+        "reviewer_id": "ind_rev_1",
+        "review_timestamp_utc": 1700000100,
+        "independent_review_receipt_sha256": _expected_review_receipt_sha256(
+            "obs_1", arch_sha, "ind_rev_1", 1700000100
+        ),
+        "archive_sha256": arch_sha,
     }
     res = evaluate_complementarity(
         [rec, conflict],

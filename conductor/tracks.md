@@ -35,3 +35,7 @@
 ---
 - [x] **Track: Phase 1.14 & 2K — Forecast Reliability, Temporal Intelligence and Research Consolidation**
   *Link: [./tracks/phase1_14_2k_reliability_20261209/index.md](./tracks/phase1_14_2k_reliability_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.15 & 2L — Adaptive Uncertainty and Reliability Intelligence**
+  *Link: [./tracks/phase1_15_2l_uncertainty_20261209/index.md](./tracks/phase1_15_2l_uncertainty_20261209/index.md)*

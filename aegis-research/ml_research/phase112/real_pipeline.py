@@ -67,6 +67,9 @@ from ml_research.phase112.incremental_ingest import (
 
 _PREPROCESS = "phase18_masked_feature_matrix_v1"
 _HORIZON = 48
+TRUSTED_EPOCH_MANIFEST_SHA256 = (
+    "938bf13e802ed0c4b0cdea12f30369b4e004240c936ea033b0af81ff1d75fbd1"
+)
 _REQUIRED_EPOCH_FILES = (
     "portfolio_identity.json",
     "feature_schema.json",
@@ -121,7 +124,10 @@ def _write_npz(path: Path, **arrays: np.ndarray) -> dict[str, str]:
 
 
 def verify_sealed_epoch(
-    epoch_dir: Path, *, allow_synthetic: bool = False
+    epoch_dir: Path,
+    *,
+    allow_synthetic: bool = False,
+    trusted_manifest_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Fail-closed verification of sealed epoch manifest, contracts, tree."""
     root = Path(epoch_dir).resolve()
@@ -130,28 +136,41 @@ def verify_sealed_epoch(
         raise FileNotFoundError(
             f"Frozen epoch manifest missing: {manifest_path}"
         )
+    manifest_bytes = manifest_path.read_bytes()
+    actual_manifest_sha = _sha256_bytes(manifest_bytes)
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise EpochContractError(
-            "Frozen epoch manifest is malformed."
-        ) from exc
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise EpochContractError("Frozen epoch manifest is malformed.") from exc
 
     if manifest.get("epoch_id") != "phase19_baseline_epoch":
         raise EpochContractError("Unexpected frozen epoch_id.")
     if manifest.get("retained_portfolio") is not True:
-        raise EpochContractError(
-            "Epoch is not marked retained_portfolio=True."
-        )
+        raise EpochContractError("Epoch is not marked retained_portfolio=True.")
     if manifest.get("prohibited_for_treatment") is not True:
-        raise EpochContractError(
-            "Epoch missing prohibited_for_treatment=True."
-        )
+        raise EpochContractError("Epoch missing prohibited_for_treatment=True.")
 
     w_class = manifest.get("weight_class")
     if not allow_synthetic and w_class != "actual_personalized":
         raise EpochContractError(
             "Non-personalized weight_class requires explicit allow_synthetic."
+        )
+    if not allow_synthetic:
+        expected_manifest_sha = (
+            trusted_manifest_sha256 or TRUSTED_EPOCH_MANIFEST_SHA256
+        )
+        if actual_manifest_sha != expected_manifest_sha:
+            raise EpochContractError(
+                "Sealed epoch manifest digest does not match "
+                "independently trusted receipt."
+            )
+    elif (
+        trusted_manifest_sha256 is not None
+        and actual_manifest_sha != trusted_manifest_sha256
+    ):
+        raise EpochContractError(
+            "Sealed epoch manifest digest does not match "
+            "provided trusted receipt."
         )
 
     recorded = manifest.get("files")
@@ -385,9 +404,7 @@ class PersonalizedAegisHooks:
     previous_eval_dir: Path | None = None
     invalidation: dict[str, Any] | None = None
     allow_synthetic_epoch: bool = False
-    counters: PersonalizedCounters = field(
-        default_factory=PersonalizedCounters
-    )
+    counters: PersonalizedCounters = field(default_factory=PersonalizedCounters)
 
     def __post_init__(self) -> None:
         self.root = Path(self.root).resolve()
@@ -653,19 +670,28 @@ class PersonalizedAegisHooks:
     def _predict_with_incremental_reuse(
         self,
         comp_key: str,
+        ident: PredictionIdentity,
+        input_array_key: str,
+        row_inputs: np.ndarray,
         origins: np.ndarray,
         compute_subset_fn: Any,
     ) -> np.ndarray:
-        """Reuse prior origin predictions via previous_eval_dir."""
+        """Reuse prior predictions after identity & input checks."""
         if (
-            self.previous_eval_dir is not None
-            and self.invalidation is not None
-            and (
+            self.previous_eval_dir is None
+            or self.invalidation is None
+            or not (
                 self.previous_eval_dir
                 / "artifacts"
                 / "predictions_incumbent.json"
             ).is_file()
+            or not (
+                self.previous_eval_dir / "artifacts" / "features_sequences.npz"
+            ).is_file()
         ):
+            return compute_subset_fn(origins)
+
+        try:
             prev_ref = json.loads(
                 (
                     self.previous_eval_dir
@@ -674,34 +700,125 @@ class PersonalizedAegisHooks:
                 ).read_text(encoding="utf-8")
             )
             prev_key = (prev_ref.get("cache_keys") or {}).get(comp_key)
+            if not prev_key:
+                return compute_subset_fn(origins)
             prev_cache = PredictionCache(
                 self.previous_eval_dir / "prediction_cache"
             )
-            prev_prep = np.load(
-                self.previous_eval_dir / "artifacts" / "causal_prep.npz"
+            prev_manifest_path = prev_cache.root / prev_key / "manifest.json"
+            if not prev_manifest_path.is_file():
+                return compute_subset_fn(origins)
+            prev_manifest = json.loads(
+                prev_manifest_path.read_text(encoding="utf-8")
             )
-            prev_origins = prev_prep["origins"]
-            if (
-                prev_key
-                and (prev_cache.root / prev_key / "median.npy").is_file()
+            id_dict = dict(prev_manifest["identity"])
+            id_dict["ordered_contract"] = tuple(id_dict["ordered_contract"])
+            hqc = id_dict.pop("horizon_quantile_contract")
+            deps = tuple(
+                sorted(
+                    (str(k), str(v))
+                    for k, v in (
+                        id_dict.pop("dependency_versions") or {}
+                    ).items()
+                )
+            )
+            prev_ident = PredictionIdentity(
+                **id_dict,
+                dependency_versions=deps,
+                horizon=int(hqc["horizon"]),
+                quantiles=tuple(float(q) for q in hqc["quantiles"]),
+            )
+            prev_loaded = prev_cache.load(prev_ident)
+            if prev_loaded is None:
+                return compute_subset_fn(origins)
+
+            # Verify model, normalization, preprocessing, contract, deps
+            compat_fields = (
+                "model_identity",
+                "architecture",
+                "ordered_contract",
+                "preprocessing_id",
+                "normalization",
+                "precision",
+                "dependency_versions",
+                "horizon",
+                "quantiles",
+                "allow_missing",
+                "median_is_calibrated_point",
+                "uncertainty_kind",
+                "implementation_version",
+            )
+            if any(
+                getattr(prev_ident, f) != getattr(ident, f)
+                for f in compat_fields
             ):
-                prev_med = np.load(
-                    prev_cache.root / prev_key / "median.npy",
-                    allow_pickle=False,
+                return compute_subset_fn(origins)
+
+            prev_feat = np.load(
+                self.previous_eval_dir / "artifacts" / "features_sequences.npz",
+                allow_pickle=False,
+            )
+            prev_origins = prev_feat["origins"]
+            prev_inputs = prev_feat[input_array_key]
+        except (
+            OSError,
+            json.JSONDecodeError,
+            KeyError,
+            TypeError,
+            ValueError,
+            CorruptPredictionCache,
+            IncompletePredictionCache,
+        ):
+            return compute_subset_fn(origins)
+
+        if prev_origins.size != prev_loaded.median.shape[0]:
+            return compute_subset_fn(origins)
+        prev_origin_bytes = np.asarray(prev_origins, dtype=np.int64).tobytes()
+        if (
+            _sha256_bytes(prev_origin_bytes)
+            != prev_ident.ordered_origins_sha256
+        ):
+            return compute_subset_fn(origins)
+
+        prev_idx_map = {
+            int(o): idx for idx, o in enumerate(prev_origins.tolist())
+        }
+        inv_features = dict(
+            self.invalidation.get("input_feature_invalidation") or {}
+        )
+        for cur_idx, o in enumerate(origins.tolist()):
+            oi = int(o)
+            p_idx = prev_idx_map.get(oi)
+            if p_idx is None:
+                inv_features[f"missing_{oi}"] = {
+                    "min_origin_utc": oi,
+                    "max_origin_utc": oi,
+                }
+                continue
+            if row_inputs[cur_idx].shape != prev_inputs[p_idx].shape or not (
+                np.array_equal(
+                    row_inputs[cur_idx], prev_inputs[p_idx], equal_nan=True
                 )
-                out, counts = incremental_reuse_arrays(
-                    prev_origins,
-                    prev_med,
-                    origins,
-                    compute_subset_fn,
-                    self.invalidation,
-                )
-                self.counters.reused_origins += counts["reused_origins"]
-                self.counters.recomputed_origins += counts[
-                    "recomputed_origins"
-                ]
-                return out
-        return compute_subset_fn(origins)
+            ):
+                inv_features[f"row_mismatch_{oi}"] = {
+                    "min_origin_utc": oi,
+                    "max_origin_utc": oi,
+                }
+
+        eff_invalidation = {
+            **dict(self.invalidation),
+            "input_feature_invalidation": inv_features,
+        }
+        out, counts = incremental_reuse_arrays(
+            prev_origins,
+            prev_loaded.median,
+            origins,
+            compute_subset_fn,
+            eff_invalidation,
+        )
+        self.counters.reused_origins += counts["reused_origins"]
+        self.counters.recomputed_origins += counts["recomputed_origins"]
+        return out
 
     def _stage_predictions(
         self, actions: dict[str, str], config: dict[str, Any]
@@ -773,44 +890,59 @@ class PersonalizedAegisHooks:
             lstm_arr = self._try_load(ids["lstm"])
             ens_arr = self._try_load(ids["ensemble"])
 
+            if broad_arr is None:
+
+                def _run_broad(sub_o: np.ndarray) -> np.ndarray:
+                    self.counters.lgbm_broad_inferences += 1
+                    idx = np.asarray(
+                        [origin_to_idx[int(o)] for o in sub_o], dtype=np.int64
+                    )
+                    return predict_components(side["broad"], features[idx])[
+                        "ensemble"
+                    ]
+
+                broad_arr = self._predict_with_incremental_reuse(
+                    "broad",
+                    ids["broad"],
+                    "features",
+                    features,
+                    origins,
+                    _run_broad,
+                )
+                self._store_point_only(ids["broad"], broad_arr)
+                parent_arr = None
+                ens_arr = None
+
+            if recent_arr is None:
+
+                def _run_recent(sub_o: np.ndarray) -> np.ndarray:
+                    self.counters.lgbm_recent_inferences += 1
+                    idx = np.asarray(
+                        [origin_to_idx[int(o)] for o in sub_o], dtype=np.int64
+                    )
+                    return predict_components(side["recent"], features[idx])[
+                        "ensemble"
+                    ]
+
+                recent_arr = self._predict_with_incremental_reuse(
+                    "recent",
+                    ids["recent"],
+                    "features",
+                    features,
+                    origins,
+                    _run_recent,
+                )
+                self._store_point_only(ids["recent"], recent_arr)
+                parent_arr = None
+                ens_arr = None
+
             if parent_arr is None:
-                if broad_arr is None:
-
-                    def _run_broad(sub_o: np.ndarray) -> np.ndarray:
-                        self.counters.lgbm_broad_inferences += 1
-                        idx = np.asarray(
-                            [origin_to_idx[int(o)] for o in sub_o],
-                            dtype=np.int64,
-                        )
-                        return predict_components(
-                            side["broad"], features[idx]
-                        )["ensemble"]
-
-                    broad_arr = self._predict_with_incremental_reuse(
-                        "broad", origins, _run_broad
-                    )
-                    self._store_point_only(ids["broad"], broad_arr)
-                if recent_arr is None:
-
-                    def _run_recent(sub_o: np.ndarray) -> np.ndarray:
-                        self.counters.lgbm_recent_inferences += 1
-                        idx = np.asarray(
-                            [origin_to_idx[int(o)] for o in sub_o],
-                            dtype=np.int64,
-                        )
-                        return predict_components(
-                            side["recent"], features[idx]
-                        )["ensemble"]
-
-                    recent_arr = self._predict_with_incremental_reuse(
-                        "recent", origins, _run_recent
-                    )
-                    self._store_point_only(ids["recent"], recent_arr)
                 self.counters.lgbm_parent_blends += 1
                 parent_arr = predict_blend(
                     broad_arr, recent_arr, side["weights"]
                 )
                 self._store_point_only(ids["parent"], parent_arr)
+                ens_arr = None
 
             if lstm_arr is None:
 
@@ -827,9 +959,15 @@ class PersonalizedAegisHooks:
                     )
 
                 lstm_arr = self._predict_with_incremental_reuse(
-                    "lstm", origins, _run_lstm
+                    "lstm",
+                    ids["lstm"],
+                    "windows",
+                    windows,
+                    origins,
+                    _run_lstm,
                 )
                 self._store_point_only(ids["lstm"], lstm_arr)
+                ens_arr = None
 
             if ens_arr is None:
                 self.counters.ensemble_blends += 1
@@ -853,11 +991,16 @@ class PersonalizedAegisHooks:
                     if not art_p.is_file() or not man_p.is_file():
                         continue
                     b_hash = sh_hashes[f"{stem}.bundle.json"]
+                    m_hash = sh_hashes[f"{stem}.manifest_v2.json"]
+                    man_obj = json.loads(man_p.read_text(encoding="utf-8"))
+                    s_contract = tuple(
+                        man_obj.get("feature_names") or (skey,)
+                    ) + (f"target_step:{step_idx}",)
                     s_id = self._comp_identity(
                         skey,
-                        b_hash,
+                        f"{b_hash}:{m_hash}:step{step_idx}",
                         "lightgbm_short_v1",
-                        (skey,),
+                        s_contract,
                         data_fp,
                         origins,
                         horizon=1,

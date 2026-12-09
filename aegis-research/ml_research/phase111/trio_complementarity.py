@@ -127,17 +127,21 @@ def validate_record_provenance(
                 if not rec.synthetic:
                     return False, "missing_or_malformed_uncertainty"
             elif not (
-                rec.aegis_q05[idx]
-                <= rec.aegis_point[idx]
-                <= rec.aegis_q95[idx]
+                rec.aegis_q05[idx] <= rec.aegis_point[idx] <= rec.aegis_q95[idx]
             ):
                 return False, "inconsistent_interval_bounds"
         if rec.outcome_available_utc is not None:
             avail_i = rec.outcome_available_utc[idx]
             if avail_i is not None and avail_i < t_val:
                 return False, "outcome_available_before_target"
-    if not rec.synthetic and rec.forecast_generated_utc >= rec.target_utc[-1]:
+    if rec.forecast_generated_utc >= rec.target_utc[-1]:
         return False, "forecast_generated_after_targets"
+    if (
+        rec.native_forecast_generated_utc is not None
+        and rec.native_target_utc
+        and rec.native_forecast_generated_utc >= rec.native_target_utc[-1]
+    ):
+        return False, "native_forecast_generated_after_targets"
     if len(rec.native_point) != len(rec.native_target_utc) or len(
         rec.native_available
     ) != len(rec.native_target_utc):
@@ -158,6 +162,19 @@ def compute_archive_sha256(
     return hashlib.sha256(raw).hexdigest()
 
 
+def _expected_review_receipt_sha256(
+    study_id: str,
+    archive_sha256: str,
+    reviewer_id: str,
+    review_timestamp_utc: int,
+) -> str:
+    raw = (
+        f"{study_id}:{archive_sha256}:{reviewer_id}:"
+        f"{review_timestamp_utc}:independent_review"
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _authorization_valid(
     auth: dict[str, Any] | None, records: Sequence[ComparativeForecastRecord]
 ) -> bool:
@@ -169,9 +186,25 @@ def _authorization_valid(
         return False
     if auth.get("independent_review_signoff") != "verified":
         return False
+    reviewer_id = str(auth.get("reviewer_id") or "")
+    review_ts = auth.get("review_timestamp_utc")
+    receipt = str(auth.get("independent_review_receipt_sha256") or "")
+    if (
+        not reviewer_id
+        or reviewer_id == str(auth["study_id"])
+        or not isinstance(review_ts, int)
+        or not receipt
+    ):
+        return False
     if not records or any(r.synthetic for r in records):
         return False
-    if str(auth["archive_sha256"]) != compute_archive_sha256(records):
+    arch_sha = compute_archive_sha256(records)
+    if str(auth["archive_sha256"]) != arch_sha:
+        return False
+    expected = _expected_review_receipt_sha256(
+        str(auth["study_id"]), arch_sha, reviewer_id, review_ts
+    )
+    if receipt != expected:
         return False
     return True
 
@@ -195,9 +228,7 @@ def evaluate_complementarity(
             "reason": "authorization_manifest_missing_or_synthetic_present",
             "scenarios": {},
         }
-    if not is_real_authorized_archive and not any(
-        r.synthetic for r in records
-    ):
+    if not is_real_authorized_archive and not any(r.synthetic for r in records):
         return {
             "contract_version": CONTRACT_VERSION,
             "status": NOT_MEASURED_STATUS,
