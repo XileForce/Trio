@@ -78,6 +78,22 @@ class TrajectoryTrainConfig:
         }
 
 
+def wave1_bounded_config() -> TrajectoryTrainConfig:
+    """Training identity of the sealed Phase 1.7 Wave 1 cache."""
+    return TrajectoryTrainConfig(
+        n_estimators=40,
+        num_leaves=31,
+        residual_estimators=20,
+        min_train_rows=30,
+    )
+
+
+def trajectory_config_hash(config: TrajectoryTrainConfig) -> str:
+    """Digest stored in the Wave 1 prediction cache key."""
+    raw = json.dumps(config.as_dict(), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def assert_direct_trajectory(values: np.ndarray, kind: str) -> np.ndarray:
     """Accept a 48-step direct path and reject an interpolation claim."""
     rejected = kind in {"naive_interpolation", "recursive_rollout"}
@@ -618,9 +634,7 @@ def _cache_predictions(
     hashes: dict[str, str],
 ) -> None:
     versions = current_dependency_versions()
-    config_hash = hashlib.sha256(
-        json.dumps(config.as_dict(), sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    config_hash = trajectory_config_hash(config)
     for kind, values in family.items():
         record = ProvenanceRecord(
             source_data_fingerprint=source_fingerprint,

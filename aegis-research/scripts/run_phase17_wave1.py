@@ -18,9 +18,9 @@ from ml_research.config import Phase1Config  # noqa: E402
 from ml_research.ingest import load_processed_tables  # noqa: E402
 from ml_research.phase17.cache_audit import audit_phase16_caches  # noqa: E402
 from ml_research.phase17.lightgbm_trajectories import (  # noqa: E402
-    TrajectoryTrainConfig,
     run_bounded_development_comparison,
     select_bounded_origins,
+    wave1_bounded_config,
 )
 from ml_research.phase17.provenance_cache import ProvenanceCache  # noqa: E402
 from ml_research.phase17.sequence_contract import verify_cohorts  # noqa: E402
@@ -126,12 +126,7 @@ def main() -> int:
     compared = run_bounded_development_comparison(
         tables,
         Phase1Config(),
-        train_config=TrajectoryTrainConfig(
-            n_estimators=40,
-            num_leaves=31,
-            residual_estimators=20,
-            min_train_rows=30,
-        ),
+        train_config=wave1_bounded_config(),
         model_dir=ROOT / "models_local" / "phase17_wave1",
         cache=ProvenanceCache(ROOT / "data_local" / "cache" / "phase17_wave1"),
     )

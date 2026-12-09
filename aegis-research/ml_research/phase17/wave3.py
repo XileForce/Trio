@@ -18,6 +18,7 @@ import torch
 
 from ml_research.config import Phase1Config
 from ml_research.ingest import load_processed_tables
+from ml_research.manifest import sha256_file
 from ml_research.phase16.screen_data import (
     assert_no_personal_markers,
     candidate_origins,
@@ -93,6 +94,17 @@ from ml_research.phase17.sequence_contract import (
 )
 from ml_research.phase17.typed_channels import ModelSpec, build_model
 from ml_research.phase17.wave2b import WAVE_VERSION
+from ml_research.phase18.consumers import (
+    chronos_prediction_record,
+    incumbent_record,
+    load_chronos_median,
+    load_phase16_holdout,
+    load_wave1_ensemble,
+    promoted_chronos_identity,
+    seal_existing_array,
+    seal_existing_file,
+)
+from ml_research.provenance import compute_dataset_fingerprint
 from ml_research.regimes import classify_cutoffs_by_regime
 
 CONTEXT = 288
@@ -144,27 +156,46 @@ CHRONOS_REVISION = "ddec01313e50b6bc58ebaa92ede81bc24a3d9f9a"
 
 
 def _load_chronos_median(
-    cache_dir: Path, origins_vec: np.ndarray
-) -> np.ndarray | None:
-    """Median of the 14-day LoRA cache whose origins match exactly."""
-    digest = hash_ordered_origins(origins_vec)
-    for manifest_path in cache_dir.glob("*.manifest.json"):
-        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if doc.get("context_length") != 4032:
-            continue
-        if doc.get("checkpoint_revision") != CHRONOS_REVISION:
-            continue
-        if doc.get("ordered_origins_sha256") != digest:
-            continue
-        array = np.load(cache_dir / f"{doc['cache_key']}.npy")
-        return np.asarray(array[:, :, 1], dtype=np.float64)
-    return None
+    root: Path,
+    tables: dict[str, Any],
+    origins_vec: np.ndarray,
+    split: str,
+) -> np.ndarray:
+    """Median of the promoted 14-day cache for this exact origin vector."""
+    name, model_hash = promoted_chronos_identity(root)
+    record = chronos_prediction_record(
+        tables,
+        origins_vec,
+        name=name,
+        split=split,
+        model_hash=model_hash,
+        revision=CHRONOS_REVISION,
+        context_length=4032,
+    )
+    cache_dir = root / "data_local" / "cache" / "phase17_wave2a"
+    return load_chronos_median(cache_dir, record)
+
+
+def _bounded_chronos_record(
+    root: Path, tables: dict[str, Any], origins_vec: np.ndarray
+) -> Any:
+    name, model_hash = promoted_chronos_identity(root)
+    return chronos_prediction_record(
+        tables,
+        origins_vec,
+        name=name,
+        split="bounded",
+        model_hash=model_hash,
+        revision=CHRONOS_REVISION,
+        context_length=4032,
+        role="chronos2_14d_bounded_point",
+    )
 
 
 def _load_bounded_chronos(
-    root: Path, origin_hash: str, n_rows: int
+    root: Path, tables: dict[str, Any], origins_vec: np.ndarray
 ) -> np.ndarray | None:
-    """Reload an unmatched-lattice 14-day forecast saved by this wave."""
+    """Reload the bounded 14-day forecast only when its seal matches."""
     path = (
         root
         / "data_local"
@@ -172,16 +203,32 @@ def _load_bounded_chronos(
         / "phase17_wave3"
         / "chronos2_14d_bounded.npy"
     )
-    meta = path.with_suffix(".json")
-    if not path.is_file() or not meta.is_file():
+    if not path.is_file():
         return None
-    doc = json.loads(meta.read_text(encoding="utf-8"))
-    if doc.get("ordered_origins_sha256") != origin_hash:
-        return None
-    array = np.asarray(np.load(path), dtype=np.float64)
-    if array.shape[0] != n_rows:
-        return None
-    return array
+    record = _bounded_chronos_record(root, tables, origins_vec)
+    array = seal_existing_array(root, path, record, origins_vec)
+    return np.asarray(array, dtype=np.float64)
+
+
+def _store_bounded_chronos(
+    root: Path,
+    tables: dict[str, Any],
+    origins_vec: np.ndarray,
+    values: np.ndarray,
+) -> np.ndarray:
+    """Save a new bounded forecast and seal the full contract."""
+    path = (
+        root
+        / "data_local"
+        / "cache"
+        / "phase17_wave3"
+        / "chronos2_14d_bounded.npy"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.save(path, np.asarray(values, dtype=np.float32))
+    record = _bounded_chronos_record(root, tables, origins_vec)
+    sealed = seal_existing_array(root, path, record, origins_vec)
+    return np.asarray(sealed, dtype=np.float64)
 
 
 def _jsonable(value: Any) -> Any:
@@ -225,20 +272,64 @@ def _compact_cohorts(scored: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _sealed_wave2a_windows(
+    root: Path, tables: dict[str, Any]
+) -> dict[str, np.ndarray]:
+    """Reload the stride-6 window file only after its seal matches."""
+    path = (
+        root
+        / "data_local"
+        / "cache"
+        / "phase17_wave2a_windows"
+        / "cgm_stride6_ctx288.npz"
+    )
+    with np.load(path) as stored:
+        origins = np.asarray(stored["dev_origins"], dtype=np.int64)
+        payload = {
+            "dev_origins": origins,
+            "dev_labels": np.asarray(stored["dev_labels"], dtype=np.float64),
+            "dev_last": np.asarray(
+                stored["dev_history"][:, -1], dtype=np.float64
+            ),
+            "hold_last": np.asarray(
+                stored["holdout_history"][:, -1], dtype=np.float64
+            ),
+        }
+    seal_existing_file(
+        root,
+        path,
+        incumbent_record(
+            fingerprint=compute_dataset_fingerprint(tables),
+            origins=origins,
+            role="phase17_wave2a_dev_windows",
+            contract="cgm_stride6_ctx288",
+            model_hash=sha256_file(path),
+            revision="phase17_wave2a",
+            preprocessing="phase17_wave2a_windows_v1",
+            availability="cgm_visible_at_origin",
+            context_length=CONTEXT,
+            horizon_steps=HORIZON,
+            precision="int64",
+            versions=current_dependency_versions(),
+            config_hashes={"file": "cgm_stride6_ctx288"},
+        ),
+        origins,
+    )
+    return payload
+
+
 def _load_role(
-    cache_dir: Path, origin_hash: str, role: str, contract: str
-) -> np.ndarray | None:
-    for manifest_path in cache_dir.glob("*.manifest.json"):
-        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if doc.get("ordered_origins_sha256") != origin_hash:
-            continue
-        if doc.get("artifact_role") != role:
-            continue
-        if doc.get("input_feature_contract") != contract:
-            continue
-        array = np.load(cache_dir / f"{doc['cache_key']}.npy")
-        return np.asarray(array, dtype=np.float64)
-    return None
+    root: Path,
+    tables: dict[str, Any],
+    origins: np.ndarray,
+    targets: np.ndarray,
+    dev_mask: np.ndarray,
+    contract: str,
+) -> np.ndarray:
+    """Wave 1 ensemble addressed by recomputed model and weight hashes."""
+    return load_wave1_ensemble(
+        root, tables, origins, targets, dev_mask, contract
+    )
 
 
 def _align(
@@ -459,23 +550,14 @@ def execute(root: Path) -> dict[str, Any]:
     n_eligible = int(eligible_stride1.size)
 
     tick = _now()
-    cache_dir = root / "data_local" / "cache" / "phase17_wave1"
     lightgbm = {
         "contextual": _load_role(
-            cache_dir,
-            origin_hash,
-            "lightgbm_multi_horizon_ensemble",
-            "contextual",
+            root, tables, origins, targets, dev, "contextual"
         ),
         "cgm_only": _load_role(
-            cache_dir,
-            origin_hash,
-            "lightgbm_multi_horizon_ensemble",
-            "cgm_only",
+            root, tables, origins, targets, dev, "cgm_only"
         ),
     }
-    if lightgbm["contextual"] is None or lightgbm["cgm_only"] is None:
-        raise RuntimeError("Wave 1 LightGBM trajectory cache was not found.")
     stages["load_lightgbm_cache"] = round(_now() - tick, 4)
 
     tick = _now()
@@ -515,39 +597,21 @@ def execute(root: Path) -> dict[str, Any]:
     stages["neural_inference"] = round(_now() - tick, 4)
 
     tick = _now()
-    holdout_path = (
-        root / "data_local" / "cache" / "phase16_tier4" / "holdout_windows.npz"
+    holdout = load_phase16_holdout(root, tables)
+    holdout_origins = holdout["origins"]
+    holdout_labels = holdout["labels"]
+    holdout_regime = holdout["regime"]
+    holdout_wear = holdout["wearable_hit"]
+    phase16 = holdout["points"]
+    wave2a_origins = holdout_origins
+    chronos_median = _load_chronos_median(
+        root, tables, wave2a_origins, "holdout"
     )
-    pred_path = (
-        root / "data_local" / "cache" / "phase16_tier4" / "predictions.npz"
+    windows = _sealed_wave2a_windows(root, tables)
+    dev_chronos_origins = windows["dev_origins"]
+    chronos_dev = _load_chronos_median(
+        root, tables, dev_chronos_origins, "dev"
     )
-    with np.load(holdout_path) as windows:
-        holdout_origins = np.asarray(windows["origins"], dtype=np.int64)
-        holdout_labels = np.asarray(windows["labels"], dtype=np.float64)
-        holdout_regime = np.asarray(windows["regime"])
-        holdout_wear = np.asarray(windows["wearable_hit"]).astype(bool)
-    with np.load(pred_path) as preds:
-        phase16 = {
-            key: np.asarray(preds[key], dtype=np.float64)
-            for key in preds.files
-            if key.endswith("__point")
-        }
-    wave2a = root / "data_local" / "cache" / "phase17_wave2a"
-    chronos_median = _load_chronos_median(wave2a, holdout_origins)
-    if chronos_median is None:
-        raise RuntimeError("14-day Chronos holdout cache was not found.")
-    window_cache = (
-        root
-        / "data_local"
-        / "cache"
-        / "phase17_wave2a_windows"
-        / "cgm_stride6_ctx288.npz"
-    )
-    with np.load(window_cache) as stored:
-        dev_chronos_origins = np.asarray(
-            stored["dev_origins"], dtype=np.int64
-        )
-    chronos_dev = _load_chronos_median(wave2a, dev_chronos_origins)
     chronos_on_slice, _hold_hits = _align(
         holdout_origins, chronos_median, origins
     )
@@ -559,7 +623,7 @@ def execute(root: Path) -> dict[str, Any]:
         chronos_on_slice[missing] = dev_aligned[missing]
     chronos_hits = int(np.sum(np.isfinite(chronos_on_slice[:, 11])))
     if chronos_hits < 30:
-        filled = _load_bounded_chronos(root, origin_hash, len(origins))
+        filled = _load_bounded_chronos(root, tables, origins)
         if filled is not None:
             chronos_on_slice = filled
             chronos_hits = int(np.sum(np.isfinite(chronos_on_slice[:, 11])))
@@ -1001,14 +1065,10 @@ def execute(root: Path) -> dict[str, Any]:
     if opened and chronos_dev is not None and opened[0]["candidate"] == (
         "chronos2_14d_lora"
     ):
-        with np.load(window_cache) as stored:
-            dev_labels = np.asarray(stored["dev_labels"], dtype=np.float64)
-            dev_last = np.asarray(
-                stored["dev_history"][:, -1], dtype=np.float64
-            )
-            hold_last = np.asarray(
-                stored["holdout_history"][:, -1], dtype=np.float64
-            )
+        windows = _sealed_wave2a_windows(root, tables)
+        dev_labels = windows["dev_labels"]
+        dev_last = windows["dev_last"]
+        hold_last = windows["hold_last"]
         students = fit_dev_students(
             np.concatenate([dev_last, hold_last])[:, None],
             np.concatenate(
@@ -1330,7 +1390,6 @@ def score_chronos_controls(root: Path) -> dict[str, Any]:
     started = _now()
     tables = load_processed_tables(root / "data_local" / "processed")
     origins = select_bounded_origins(tables["cgm"]["event_utc"])
-    origin_hash = hash_ordered_origins(origins)
     targets = trajectory_targets(
         tables["cgm"]["event_utc"],
         tables["cgm"]["glucose_mgdl"],
@@ -1342,20 +1401,12 @@ def score_chronos_controls(root: Path) -> dict[str, Any]:
     finite = np.any(np.isfinite(targets), axis=1)
     dev = splits.cal_mask & finite
     hold = splits.holdout_mask & finite
-    cache_dir = root / "data_local" / "cache" / "phase17_wave1"
     lightgbm = _load_role(
-        cache_dir,
-        origin_hash,
-        "lightgbm_multi_horizon_ensemble",
-        "contextual",
+        root, tables, origins, targets, dev, "contextual"
     )
-    if lightgbm is None:
-        raise RuntimeError("Wave 1 LightGBM cache was not found.")
-    out_dir = root / "data_local" / "cache" / "phase17_wave3"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    cached_path = out_dir / "chronos2_14d_bounded.npy"
-    if cached_path.is_file():
-        chronos = np.load(cached_path)
+    cached = _load_bounded_chronos(root, tables, origins)
+    if cached is not None:
+        chronos = cached
     else:
         from ml_research.phase16.screen_data import build_cgm_windows
 
@@ -1382,7 +1433,7 @@ def score_chronos_controls(root: Path) -> dict[str, Any]:
             "autogluon/chronos-2-small", CHRONOS_REVISION, artifact
         )
         try:
-            point, _low, _high, note = runner.predict_rows(
+            point, _low, _high, _note = runner.predict_rows(
                 pipe,
                 history,
                 observed,
@@ -1394,20 +1445,8 @@ def score_chronos_controls(root: Path) -> dict[str, Any]:
             del pipe
             release_gpu()
             gc.collect()
-        chronos = np.asarray(point, dtype=np.float64)
-        np.save(cached_path, chronos.astype(np.float32))
-        (out_dir / "chronos2_14d_bounded.json").write_text(
-            json.dumps(
-                {
-                    "ordered_origins_sha256": origin_hash,
-                    "n": int(len(origins)),
-                    "context_length": 4032,
-                    "revision": CHRONOS_REVISION,
-                    "note": note,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
+        chronos = _store_bounded_chronos(
+            root, tables, origins, np.asarray(point, dtype=np.float64)
         )
     paths = {"lightgbm": lightgbm, "chronos2_14d_lora": chronos}
     scored = _evaluate_group(
@@ -1424,21 +1463,12 @@ def score_chronos_controls(root: Path) -> dict[str, Any]:
         decision = retention_decision(
             float(combined), float(base), "chronos2_14d_lora"
         )
-    holdout_path = (
-        root / "data_local" / "cache" / "phase16_tier4" / "holdout_windows.npz"
-    )
-    pred_path = (
-        root / "data_local" / "cache" / "phase16_tier4" / "predictions.npz"
-    )
-    with np.load(holdout_path) as windows:
-        labels = np.asarray(windows["labels"], dtype=np.float64)
-    with np.load(pred_path) as preds:
-        mini = np.asarray(
-            preds["hold__chronos3_mini_contextual__point"], dtype=np.float64
-        )
-        incumbent = np.asarray(
-            preds["hold__lightgbm_only_ensemble__point"], dtype=np.float64
-        )
+    sealed_holdout = load_phase16_holdout(root, tables)
+    labels = sealed_holdout["labels"]
+    mini = sealed_holdout["points"]["hold__chronos3_mini_contextual__point"]
+    incumbent = sealed_holdout["points"][
+        "hold__lightgbm_only_ensemble__point"
+    ]
     chronos3 = _equal_endpoint_blend(labels, incumbent, mini)
     chronos3["fitted_weights"] = "NOT_FIT"
     chronos3["reason"] = (
@@ -1489,7 +1519,6 @@ def score_diverse_with_chronos(root: Path) -> dict[str, Any]:
     """Leave-one-out once the 14-day forecasts exist on this lattice."""
     tables = load_processed_tables(root / "data_local" / "processed")
     origins = select_bounded_origins(tables["cgm"]["event_utc"])
-    origin_hash = hash_ordered_origins(origins)
     targets = trajectory_targets(
         tables["cgm"]["event_utc"],
         tables["cgm"]["glucose_mgdl"],
@@ -1502,18 +1531,11 @@ def score_diverse_with_chronos(root: Path) -> dict[str, Any]:
     dev = splits.cal_mask & finite
     hold = splits.holdout_mask & finite
     lightgbm = _load_role(
-        root / "data_local" / "cache" / "phase17_wave1",
-        origin_hash,
-        "lightgbm_multi_horizon_ensemble",
-        "contextual",
+        root, tables, origins, targets, dev, "contextual"
     )
-    chronos = np.load(
-        root
-        / "data_local"
-        / "cache"
-        / "phase17_wave3"
-        / "chronos2_14d_bounded.npy"
-    )
+    chronos = _load_bounded_chronos(root, tables, origins)
+    if chronos is None:
+        raise RuntimeError("Sealed 14-day bounded forecast was not found.")
     seq_cache = ProvenanceCache(
         root / "data_local" / "cache" / "phase17_wave2b"
     )

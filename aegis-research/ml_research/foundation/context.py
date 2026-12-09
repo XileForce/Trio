@@ -259,6 +259,67 @@ def _offset_at(
     return float(offsets[pos])
 
 
+def _offset_rows(
+    events: list[Any], avails: list[Any], offsets: list[Any]
+) -> tuple[list[int], list[int], list[int]]:
+    """Visible offset rows sorted by event, then available time.
+
+    Numeric columns use one stable sort. A non-numeric offset falls
+    back to the same row filter so a bad cell cannot change the order.
+    """
+    n = min(len(events), len(offsets))
+    if n == 0:
+        return [], [], []
+    try:
+        off_arr = np.asarray(offsets[:n], dtype=np.float64)
+        ev_arr = np.asarray(events[:n], dtype=np.int64)
+        if len(avails) >= n:
+            av_arr = np.asarray(avails[:n], dtype=np.int64)
+        else:
+            av_arr = ev_arr.copy()
+            if avails:
+                av_arr[: len(avails)] = np.asarray(avails, dtype=np.int64)
+        if off_arr.shape != ev_arr.shape or av_arr.shape != ev_arr.shape:
+            raise ValueError("offset columns differ in length")
+    except (TypeError, ValueError):
+        return _offset_rows_python(events, avails, offsets)
+    mask = np.isfinite(off_arr) & (av_arr >= 0)
+    ev_arr = ev_arr[mask]
+    av_arr = av_arr[mask]
+    off_arr = off_arr[mask].astype(np.int64, copy=False)
+    if ev_arr.size > 1:
+        order = np.argsort(av_arr, kind="mergesort")
+        order = order[np.argsort(ev_arr[order], kind="mergesort")]
+        ev_arr = ev_arr[order]
+        av_arr = av_arr[order]
+        off_arr = off_arr[order]
+    return ev_arr.tolist(), av_arr.tolist(), off_arr.tolist()
+
+
+def _offset_rows_python(
+    events: list[Any], avails: list[Any], offsets: list[Any]
+) -> tuple[list[int], list[int], list[int]]:
+    evs: list[int] = []
+    avs: list[int] = []
+    offs: list[int] = []
+    for i, off in enumerate(offsets):
+        if i >= len(events) or not _finite(off):
+            continue
+        ev = int(events[i])
+        av = int(avails[i]) if i < len(avails) else ev
+        if av < 0:
+            continue
+        evs.append(ev)
+        avs.append(av)
+        offs.append(int(off))
+    order = sorted(range(len(evs)), key=lambda i: (evs[i], avs[i]))
+    return (
+        [evs[i] for i in order],
+        [avs[i] for i in order],
+        [offs[i] for i in order],
+    )
+
+
 class _CgmOffsetIndex:
     """Sorted CGM offsets, built once and queried per cutoff.
 
@@ -270,26 +331,13 @@ class _CgmOffsetIndex:
     def __init__(
         self, table: dict[str, list[Any]], iana_zone: str | None
     ) -> None:
-        events = table.get("event_utc", [])
-        avails = table.get("available_utc", [])
-        offsets = table.get("utc_offset_min", [])
-        evs: list[int] = []
-        avs: list[int] = []
-        offs: list[int] = []
-        for i, off in enumerate(offsets):
-            if i >= len(events) or not _finite(off):
-                continue
-            ev = int(events[i])
-            av = int(avails[i]) if i < len(avails) else ev
-            if av < 0:
-                continue
-            evs.append(ev)
-            avs.append(av)
-            offs.append(int(off))
-        order = sorted(range(len(evs)), key=lambda i: (evs[i], avs[i]))
-        self.events = [evs[i] for i in order]
-        self.avails = [avs[i] for i in order]
-        self.offsets = [offs[i] for i in order]
+        events_in = table.get("event_utc", [])
+        avails_in = table.get("available_utc", [])
+        offsets_in = table.get("utc_offset_min", [])
+        evs, avs, offs = _offset_rows(events_in, avails_in, offsets_in)
+        self.events = evs
+        self.avails = avs
+        self.offsets = offs
         self._avail_le_event = all(
             av <= ev for av, ev in zip(self.avails, self.events)
         )
@@ -937,6 +985,17 @@ class ReusableCausalSequenceBuilder:
         config: Phase1Config | None = None,
         iana_zone: str | None = None,
         tab_names_idx: dict[str, int] | None = None,
+        wear_index: (
+            dict[
+                str,
+                tuple[list[int], list[int], list[int], list[float], int],
+            ]
+            | None
+        ) = None,
+        work_index: (
+            tuple[list[int], list[int], list[int], list[float], int] | None
+        ) = None,
+        offset_index: _CgmOffsetIndex | None = None,
     ) -> None:
         self.tables = tables
         self.context_len = context_len
@@ -953,17 +1012,27 @@ class ReusableCausalSequenceBuilder:
             "full_context",
             "insulin_context",
         }
-        self._wear = (
-            _preindex_wearables(tables.get("wearables", {}))
-            if needs_wear
-            else None
-        )
-        self._work = (
-            _preindex_workouts(tables.get("workouts", {}))
-            if covariate_mode
-            in {"workout", "wearables", "full_context", "insulin_context"}
-            else None
-        )
+        needs_work = covariate_mode in {
+            "workout",
+            "wearables",
+            "full_context",
+            "insulin_context",
+        }
+        if wear_index is not None:
+            self._wear = wear_index
+        elif needs_wear:
+            self._wear = _preindex_wearables(tables.get("wearables", {}))
+        else:
+            self._wear = None
+        if work_index is not None:
+            self._work = work_index
+        elif needs_work:
+            self._work = _preindex_workouts(tables.get("workouts", {}))
+        else:
+            self._work = None
+        if offset_index is not None:
+            self._offsets = offset_index
+            return
         offset_table = tables.get("cgm") or {}
         if not offset_table.get("utc_offset_min"):
             offset_table = tables.get("cgm_raw") or offset_table
@@ -1170,4 +1239,22 @@ class ReusableCausalSequenceBuilder:
             out.append(window)
             prev = window
             prev_t = cutoff_t
+        return out
+
+    def build_indexed(
+        self,
+        cutoffs_utc: np.ndarray,
+        x_tabular: np.ndarray | None = None,
+    ) -> list[dict[str, Any]]:
+        """Rebuild every origin from the shared indexes.
+
+        Consecutive cutoffs are not stitched. A short suffix would rerun
+        point-in-time deduplication on a smaller window, and a glucose
+        chain can change a bin the suffix builder would not see.
+        """
+        out: list[dict[str, Any]] = []
+        rows = None if x_tabular is None else x_tabular
+        for index, raw_t in enumerate(cutoffs_utc):
+            row = rows[index] if rows is not None else None
+            out.append(self._fresh(int(raw_t), row, self.context_len))
         return out

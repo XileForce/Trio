@@ -170,14 +170,9 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _state_sha256(state: dict[str, torch.Tensor]) -> str:
-    digest = hashlib.sha256()
-    for key in sorted(state):
-        tensor = state[key].detach().cpu().contiguous()
-        digest.update(key.encode("utf-8"))
-        shape = np.asarray(tensor.shape, dtype=np.int64)
-        digest.update(np.ascontiguousarray(shape).tobytes())
-        digest.update(tensor.numpy().tobytes())
-    return digest.hexdigest()
+    from ml_research.phase18.cache_contract import hash_torch_state
+
+    return hash_torch_state(state)
 
 
 def _config_sha256(payload: dict[str, Any]) -> str:
@@ -473,6 +468,7 @@ def train_spec(
         "holdout_path_mae": hold_mae,
         "holdout_used_for_selection": False,
         "selection_metric": "dev_path_mae",
+        "source_data_fingerprint": data.fingerprint,
         "dev_n_points": dev_n,
         "holdout_n_points": hold_n,
         "dev_endpoints": dev_ep,
@@ -543,21 +539,15 @@ def _save_run(
     return weight_hash
 
 
-def _saved_record(root: Path, relative: str) -> dict[str, Any] | None:
-    """Resume a finished run. A missing weight file is not a hit."""
-    dest = root / relative
-    record_path = dest / "record.json"
-    weight_path = dest / "model.pt"
-    if not record_path.exists() or not weight_path.exists():
-        return None
-    record = json.loads(record_path.read_text(encoding="utf-8"))
-    if record.get("wave_version") != WAVE_VERSION:
-        return None
-    if record.get("status") != "ok":
-        return None
-    if record.get("dev_path_mae") is None:
-        return None
-    return record
+def _saved_record(
+    root: Path, relative: str, expected: Any
+) -> dict[str, Any] | None:
+    """Resume a finished run only when weights and configuration match."""
+    from ml_research.phase18.cache_contract import resume_checkpoint
+
+    return resume_checkpoint(
+        root, relative, expected, loader=torch.load
+    )
 
 
 def _cache_split(
@@ -646,7 +636,19 @@ def _run_saved(
     cache_predictions: bool,
     log: Log,
 ) -> dict[str, Any]:
-    saved = _saved_record(root, relative)
+    from ml_research.phase18.cache_contract import CheckpointExpectation
+
+    expected = CheckpointExpectation(
+        wave_version=WAVE_VERSION,
+        contract=contract,
+        objective=objective,
+        target_mode=target_mode,
+        normalization=normalization,
+        spec=spec.as_dict(),
+        train=config.as_dict(),
+        source_data_fingerprint=data.fingerprint,
+    )
+    saved = _saved_record(root, relative, expected)
     if saved is not None:
         log(f"reuse {run_id} dev_path={float(saved['dev_path_mae']):.3f}")
         return saved
@@ -875,10 +877,23 @@ def run_hpo(
     n_channels = len(flags)
     families: dict[str, Any] = {}
     for family in ("lstm", "patchtst"):
-        study = optuna.create_study(
-            study_name=f"{WAVE_VERSION}_{family}",
+        from ml_research.phase18.cache_contract import (
+            open_versioned_study,
+            study_identity,
+        )
+
+        identity = study_identity(
+            data_fingerprint=data.fingerprint,
+            objective="dev_path_mae",
+            search_space=hpo_search_space(),
+            family=family,
+            extra={"n_channels": n_channels, "horizon_steps": 48},
+        )
+        study = open_versioned_study(
+            optuna,
             storage=storage,
-            load_if_exists=True,
+            family=family,
+            identity=identity,
             direction="minimize",
             sampler=optuna.samplers.TPESampler(seed=42),
             pruner=optuna.pruners.MedianPruner(
@@ -1029,6 +1044,7 @@ def run_hpo(
                         )[0],
                         "holdout_used_for_selection": False,
                         "selection_metric": "dev_path_mae",
+                        "source_data_fingerprint": data.fingerprint,
                         "epochs_ran": int(info["epochs_ran"]),
                         "stopped_early": bool(info["stopped_early"]),
                         "amp": info["amp"],

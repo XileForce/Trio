@@ -462,14 +462,42 @@ def run_tier3(bundle: dict[str, Any], models: Path) -> dict[str, Any]:
     )
     db.parent.mkdir(parents=True, exist_ok=True)
     storage = "sqlite:///" + db.resolve().as_posix()
+    from ml_research.phase17.provenance_cache import hash_ordered_origins
+    from ml_research.phase18.cache_contract import (
+        open_versioned_study,
+        study_identity,
+    )
+
     train = _index(bundle["split"], 0)
     dev = _index(bundle["split"], 1)
     out: dict[str, Any] = {}
     for kind in ("lstm", "patchtst"):
-        study = optuna.create_study(
-            study_name=f"{kind}_compact_tier3",
+        identity = study_identity(
+            data_fingerprint=hash_ordered_origins(
+                np.asarray(bundle["origins"], dtype=np.int64)
+            ),
+            objective="tier3_dev_min_60",
+            search_space={
+                "context": [96, 144, 288],
+                "lr": "log_1e-4_3e-3",
+                "lstm_hidden": [16, 32, 64],
+                "lstm_layers": [1, 2],
+                "dropout": [0.0, 0.1],
+                "patch": [8, 16],
+                "d_model": [32, 64],
+                "depth": [1, 2],
+                "channel_independent": [False, True],
+                "pruner": "hyperband_4_8_3",
+                "max_epochs": 8,
+                "patience": 4,
+            },
+            family=kind,
+        )
+        study = open_versioned_study(
+            optuna,
             storage=storage,
-            load_if_exists=True,
+            family=kind,
+            identity=identity,
             direction="minimize",
             sampler=optuna.samplers.TPESampler(seed=42),
             pruner=optuna.pruners.HyperbandPruner(

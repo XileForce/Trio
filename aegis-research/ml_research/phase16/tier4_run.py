@@ -488,6 +488,15 @@ def attach_incumbents(
         build_prespecified_prediction_schedule,
     )
     from ml_research.ingest import load_processed_tables
+    from ml_research.manifest import sha256_file
+    from ml_research.phase17.provenance_cache import (
+        current_dependency_versions,
+    )
+    from ml_research.phase18.consumers import (
+        incumbent_record,
+        seal_existing_file,
+    )
+    from ml_research.provenance import compute_dataset_fingerprint
 
     origins = np.asarray(hold["origins"], dtype=np.int64)
     n = int(origins.shape[0])
@@ -531,6 +540,28 @@ def attach_incumbents(
                 "reason": "cache rows do not match the rebuilt schedule",
             }
             continue
+        availability = "cgm_only" if "cgm" in label else "contextual"
+        horizon_steps = int(quant.shape[-1])
+        seal_existing_file(
+            root,
+            file_path,
+            incumbent_record(
+                fingerprint=compute_dataset_fingerprint(tables),
+                origins=np.asarray(joined_cutoffs, dtype=np.int64),
+                role=f"phase15_{label}",
+                contract=label,
+                model_hash=sha256_file(file_path),
+                revision="phase15_exact_v2",
+                preprocessing="phase15_exact_v2",
+                availability=availability,
+                context_length=2016,
+                horizon_steps=horizon_steps,
+                precision="float16",
+                versions=current_dependency_versions(),
+                config_hashes={"cache": "phase15_exact_v2"},
+            ),
+            np.asarray(joined_cutoffs, dtype=np.int64),
+        )
         aligned = align_holdout_quantiles(
             origins,
             joined_cutoffs,
