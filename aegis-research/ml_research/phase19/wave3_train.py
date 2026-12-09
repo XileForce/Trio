@@ -554,7 +554,7 @@ def _run_loop(
         torch.backends.cudnn.benchmark = False
     amp = amp_status(device)
     use_bf16 = amp["mode"] == "bf16" and config.use_bf16
-    pool = TransferPool(device)
+    pool = TransferPool(device, n_slots=4)
     scaled = _scale_targets(targets, center, scale)
     weights = torch.ones(scaled.shape[1], dtype=torch.float32, device=device)
     model = model.to(device)
@@ -575,12 +575,12 @@ def _run_loop(
             ids = np.asarray(fit_rows, dtype=np.int64)[
                 rng.permutation(len(fit_rows))
             ]
-            total = 0.0
+            total_t = torch.zeros((), dtype=torch.float64, device=device)
             count = 0
-            for start in range(0, len(ids), config.batch_size):
+            for step_idx, start in enumerate(range(0, len(ids), config.batch_size)):
                 chosen = ids[start : start + config.batch_size]
                 packed, tab = _as_pair(batch_fn(chosen))
-                loss_value, seen = _step(
+                loss_t, seen = _step(
                     model,
                     forward,
                     opt,
@@ -592,9 +592,13 @@ def _run_loop(
                     use_bf16,
                     train=True,
                     pool=pool,
+                    slot_base=(step_idx % 2) * 2,
                 )
-                total += loss_value * seen
+                total_t = total_t + loss_t.to(dtype=torch.float64) * seen
                 count += seen
+            total = float(total_t.item())
+            if not np.isfinite(total):
+                raise RuntimeError(f"{label} produced non-finite training loss.")
             val_loss = _validate(
                 model,
                 forward,
@@ -668,15 +672,16 @@ def _step(
     *,
     train: bool,
     pool: TransferPool | None = None,
-) -> tuple[float, int]:
+    slot_base: int = 0,
+) -> tuple[torch.Tensor, int]:
     if pool is None:
         xb = torch.from_numpy(np.ascontiguousarray(packed)).to(device)
         tb = None
         if tab is not None:
             tb = torch.from_numpy(np.ascontiguousarray(tab)).to(device)
     else:
-        xb = pool.fill(packed, 0)
-        tb = None if tab is None else pool.fill(tab, 1)
+        xb = pool.fill(packed, slot_base)
+        tb = None if tab is None else pool.fill(tab, slot_base + 1)
     yb = torch.from_numpy(np.ascontiguousarray(target)).to(device)
     if train and opt is not None:
         opt.zero_grad(set_to_none=True)
@@ -687,17 +692,15 @@ def _step(
         loss = sequence_loss(pred, yb, "pinball", weights)
     try:
         if train and opt is not None:
-            if not torch.isfinite(loss):
-                return 0.0, 0
             loss.backward()
             opt.step()
         seen = int(xb.shape[0])
-        return float(loss.detach()), seen
+        return loss.detach(), seen
     finally:
         if pool is not None:
-            pool.release(0)
+            pool.release(slot_base)
             if tab is not None:
-                pool.release(1)
+                pool.release(slot_base + 1)
 
 
 def _validate(
@@ -713,14 +716,14 @@ def _validate(
     pool: TransferPool | None = None,
 ) -> float:
     model.eval()
-    total = 0.0
+    total_t = torch.zeros((), dtype=torch.float64, device=device)
     count = 0
     ids = np.asarray(rows, dtype=np.int64)
     with torch.no_grad():
-        for start in range(0, len(ids), batch_size):
+        for step_idx, start in enumerate(range(0, len(ids), batch_size)):
             chosen = ids[start : start + batch_size]
             packed, tab = _as_pair(batch_fn(chosen))
-            loss_value, seen = _step(
+            loss_t, seen = _step(
                 model,
                 forward,
                 None,
@@ -732,12 +735,13 @@ def _validate(
                 use_bf16,
                 train=False,
                 pool=pool,
+                slot_base=(step_idx % 2) * 2,
             )
-            total += loss_value * seen
+            total_t = total_t + loss_t.to(dtype=torch.float64) * seen
             count += seen
     if count == 0:
         return float("inf")
-    return total / count
+    return float(total_t.item()) / count
 
 
 def _scale_targets(

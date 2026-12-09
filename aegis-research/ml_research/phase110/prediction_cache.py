@@ -70,6 +70,8 @@ class PredictionIdentity:
     dependency_versions: tuple[tuple[str, str], ...]
     horizon: int
     quantiles: tuple[float, ...]
+    allow_missing: bool = False
+    median_is_calibrated_point: bool = False
 
     def cache_key(self) -> str:
         raw = _canonical(self.as_dict()).encode("utf-8")
@@ -96,6 +98,8 @@ class PredictionIdentity:
                 "horizon": int(self.horizon),
                 "quantiles": [float(item) for item in self.quantiles],
             },
+            "allow_missing": bool(self.allow_missing),
+            "median_is_calibrated_point": bool(self.median_is_calibrated_point),
         }
 
 
@@ -115,6 +119,8 @@ def make_identity(
     horizon: int,
     quantiles: list[float] | tuple[float, ...],
     implementation_version: str = IMPLEMENTATION_VERSION,
+    allow_missing: bool = False,
+    median_is_calibrated_point: bool = False,
 ) -> PredictionIdentity:
     """Hash origins here so the stored identity does not keep the times."""
     if precision not in _DTYPES:
@@ -150,6 +156,8 @@ def make_identity(
         dependency_versions=versions,
         horizon=int(horizon),
         quantiles=tuple(float(item) for item in quantiles),
+        allow_missing=bool(allow_missing),
+        median_is_calibrated_point=bool(median_is_calibrated_point),
     )
 
 
@@ -310,7 +318,10 @@ class PredictionCache:
         _verify_files(dest, manifest)
         median = _load_canonical(median_path, manifest, "median")
         quantiles = _load_canonical(quantile_path, manifest, "quantiles")
-        _check_shapes(identity, median, quantiles)
+        try:
+            _check_shapes(identity, median, quantiles)
+        except ValueError as exc:
+            raise CorruptPredictionCache(str(exc)) from exc
         return LoadedPrediction(median, quantiles, manifest)
 
 
@@ -429,6 +440,8 @@ def _check_shapes(
 ) -> None:
     if median.ndim != 2 or quantiles.ndim != 3:
         raise ValueError("Median is (rows, horizon); quantiles add levels.")
+    if median.shape[0] != int(identity.ordered_origins_count):
+        raise ValueError("Row count disagrees with declared ordered_origins_count.")
     rows_match = median.shape[0] == quantiles.shape[0]
     horizons_match = median.shape[1] == quantiles.shape[1]
     if not rows_match or not horizons_match:
@@ -437,6 +450,38 @@ def _check_shapes(
         raise ValueError("Horizon does not match the prediction contract.")
     if quantiles.shape[2] != len(identity.quantiles):
         raise ValueError("Quantile axis disagrees with the contract.")
+    if np.isinf(median).any() or np.isinf(quantiles).any():
+        raise ValueError("Predictions must not contain +/-inf values.")
+    med_nan = np.isnan(median)
+    q_nan = np.isnan(quantiles)
+    if not identity.allow_missing:
+        if med_nan.any() or q_nan.any():
+            raise ValueError("Missing/NaN predictions require allow_missing=True.")
+    else:
+        for q_idx in range(quantiles.shape[2]):
+            if not np.array_equal(med_nan, q_nan[..., q_idx]):
+                raise ValueError(
+                    "Median and quantile missingness masks must match."
+                )
+    if quantiles.shape[2] > 1:
+        for q_idx in range(quantiles.shape[2] - 1):
+            left = quantiles[..., q_idx]
+            right = quantiles[..., q_idx + 1]
+            both_finite = np.isfinite(left) & np.isfinite(right)
+            if np.any(left[both_finite] > right[both_finite] + 1e-5):
+                raise ValueError("Quantiles violate monotonic ordering.")
+    if not identity.median_is_calibrated_point:
+        for q_idx, level in enumerate(identity.quantiles):
+            if abs(float(level) - 0.5) <= 1e-6:
+                q_med = quantiles[..., q_idx]
+                both_finite = np.isfinite(median) & np.isfinite(q_med)
+                if not np.allclose(
+                    median[both_finite], q_med[both_finite], rtol=1e-4, atol=1e-4
+                ):
+                    raise ValueError(
+                        "Median disagrees with 0.5 quantile without calibrated-point flag."
+                    )
+                break
 
 
 def _require_same_bytes(

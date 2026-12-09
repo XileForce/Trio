@@ -123,12 +123,16 @@ class StageGraph:
         *,
         hooks: Hook | None = None,
         allow_acceptance: bool = False,
+        mode: str = "synthetic",
     ) -> None:
-        self.root = Path(root)
+        if mode not in ("synthetic", "research"):
+            raise ValueError(f"Unknown stage graph mode: {mode}")
+        self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.config = dict(config)
         self.hooks = hooks or default_hook
         self.allow_acceptance = bool(allow_acceptance)
+        self.mode = mode
         self.path = self.root / "stage_graph.json"
 
     def plan(self, *, cold: bool = False) -> dict[str, Any]:
@@ -150,7 +154,9 @@ class StageGraph:
                     .get("slots", {})
                     .get(slot)
                 )
-                action, reason = _decide(previous, slot_hash, cold=cold)
+                action, reason = _decide(
+                    previous, slot_hash, cold=cold, root=self.root
+                )
                 if action == "reuse" and previous is not None:
                     outputs[(stage, slot)] = previous.get("output_hash")
                 else:
@@ -162,7 +168,12 @@ class StageGraph:
                     "config_hash": slot_hash,
                 }
             stages[stage] = {"slots": slots}
-        return {"cold": cold, "stages": stages, "resume_at": _resume_at(stages)}
+        return {
+            "cold": cold,
+            "mode": self.mode,
+            "stages": stages,
+            "resume_at": _resume_at(stages),
+        }
 
     def execute(
         self,
@@ -218,6 +229,7 @@ class StageGraph:
             config,
             hooks=self.hooks,
             allow_acceptance=self.allow_acceptance,
+            mode=self.mode,
         )
         plan = other.plan()
         return [stage for stage in STAGE_ORDER if _stage_runs(plan, stage)]
@@ -245,6 +257,9 @@ class StageGraph:
                 continue
             if slot not in payload:
                 raise RuntimeError(f"{stage}.{slot} ran without an output.")
+            slot_payload = payload[slot]
+            if self.mode == "research":
+                _require_research_payload(stage, slot, slot_payload)
             deps = _DEPS[(stage, slot)]
             dep_ids = {
                 f"{name}.{item}": live[(name, item)] for name, item in deps
@@ -253,12 +268,34 @@ class StageGraph:
                 raise RuntimeError(
                     f"{stage}.{slot} ran before its dependencies."
                 )
-            output_hash = _sha(payload[slot])
+            output_hash = _sha(slot_payload)
             live[(stage, slot)] = output_hash
+            artifacts = (
+                slot_payload.get("artifacts", [])
+                if isinstance(slot_payload, dict)
+                else []
+            )
             stage_state["slots"][slot] = {
                 "slot_hash": _slot_hash(self.config, stage, slot, dep_ids),
                 "output_hash": output_hash,
                 "dependency_ids": dep_ids,
+                "artifacts": artifacts,
+                "schema": (
+                    slot_payload.get("schema")
+                    if isinstance(slot_payload, dict)
+                    else None
+                ),
+                "ordered_origins_sha256": (
+                    slot_payload.get("ordered_origins_sha256")
+                    if isinstance(slot_payload, dict)
+                    else None
+                ),
+                "origin_count": (
+                    slot_payload.get("origin_count")
+                    if isinstance(slot_payload, dict)
+                    else None
+                ),
+                "mode": self.mode,
                 "status": "valid",
                 "runtime_sec": elapsed,
                 "invalidation": None,
@@ -299,7 +336,11 @@ class StageGraph:
 
 
 def _decide(
-    previous: dict[str, Any] | None, slot_hash: str | None, *, cold: bool
+    previous: dict[str, Any] | None,
+    slot_hash: str | None,
+    *,
+    cold: bool,
+    root: Path | None = None,
 ) -> tuple[str, str | None]:
     if cold:
         return "run", "cold"
@@ -311,7 +352,61 @@ def _decide(
         return "run", "config"
     if not previous.get("output_hash"):
         return "run", "missing_output"
+    if not _artifacts_valid(previous.get("artifacts", []), root=root):
+        return "run", "artifact_invalid"
     return "reuse", None
+
+
+def _artifacts_valid(
+    artifacts: Any, *, root: Path | None = None
+) -> bool:
+    if not artifacts:
+        return True
+    if not isinstance(artifacts, list):
+        return False
+    for entry in artifacts:
+        if not isinstance(entry, dict):
+            return False
+        raw_path = entry.get("path")
+        expected_sha = entry.get("sha256")
+        if not raw_path or not expected_sha:
+            return False
+        path = Path(str(raw_path))
+        if not path.is_absolute() and root is not None:
+            path = root / path
+        if not path.is_file():
+            return False
+        if _file_sha256(path) != str(expected_sha):
+            return False
+    return True
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _require_research_payload(
+    stage: str, slot: str, payload: Any
+) -> None:
+    if not isinstance(payload, dict):
+        raise RuntimeError(
+            f"{stage}.{slot} research stage must return a dict payload."
+        )
+    if set(payload.keys()) == {"stage", "slot"}:
+        raise RuntimeError(
+            f"{stage}.{slot} returned a metadata-only hook in research mode."
+        )
+    if not payload.get("content_sha256") and not payload.get("artifacts"):
+        raise RuntimeError(
+            f"{stage}.{slot} research stage must declare artifacts or content_sha256."
+        )
 
 
 def _slot_hash(

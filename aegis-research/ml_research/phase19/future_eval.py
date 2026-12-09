@@ -125,6 +125,26 @@ def _future_class(
     generated = _as_int(record.get("forecast_generated_utc"))
     if generated is None or generated < int(freeze_utc):
         return "post_freeze_replay"
+    if generated < origin:
+        return "unverifiable"
+    cell_instants, length_ok, valid_maturity = _cell_maturity_instants(record)
+    if not length_ok or not valid_maturity:
+        return "unverifiable"
+    if cell_instants is not None:
+        recording = _as_int(record.get("recording_utc"))
+        cutoff_ts = max(generated, recording) if recording is not None else generated
+        any_prospective = any(
+            inst is not None and inst > cutoff_ts for inst in cell_instants
+        )
+        if not any_prospective:
+            if any(inst is not None for inst in cell_instants):
+                return "post_freeze_replay"
+            if _identity_ready(record, origin, generated, policy):
+                return "pending"
+            return "unverifiable"
+        if _identity_ready(record, origin, generated, policy):
+            return "genuine_prospective"
+        return "unverifiable"
     instant = _maturity_instant(record)
     if instant is not None and instant <= generated:
         return "post_freeze_replay"
@@ -133,6 +153,48 @@ def _future_class(
     if _identity_ready(record, origin, generated, policy) and instant is None:
         return "pending"
     return "unverifiable"
+
+
+def _cell_maturity_instants(
+    record: dict[str, Any],
+) -> tuple[list[int | None] | None, bool, bool]:
+    """Return per-target maturity instants, length consistency, and order validity."""
+    avail_raw = record.get("outcome_available_utc")
+    mat_raw = record.get("outcome_matured_utc")
+    targets = record.get("target_utc")
+    outcome = record.get("outcome")
+    if isinstance(targets, list) and isinstance(outcome, list):
+        if len(targets) != len(outcome):
+            return None, False, False
+    if not isinstance(avail_raw, list) and not isinstance(mat_raw, list):
+        instant = _maturity_instant(record)
+        if instant is not None and isinstance(targets, list) and targets:
+            last_target = _as_int(targets[-1])
+            if last_target is not None and instant < last_target:
+                return None, True, False
+        return None, True, True
+    ref_len = len(targets) if isinstance(targets, list) else (
+        len(avail_raw) if isinstance(avail_raw, list) else len(mat_raw)
+    )
+    if isinstance(avail_raw, list) and len(avail_raw) != ref_len:
+        return None, False, False
+    if isinstance(mat_raw, list) and len(mat_raw) != ref_len:
+        return None, False, False
+    if isinstance(outcome, list) and len(outcome) != ref_len:
+        return None, False, False
+    instants: list[int | None] = []
+    for idx in range(ref_len):
+        a_val = _as_int(avail_raw[idx]) if isinstance(avail_raw, list) else _as_int(avail_raw)
+        m_val = _as_int(mat_raw[idx]) if isinstance(mat_raw, list) else _as_int(mat_raw)
+        if a_val is not None and m_val is not None and a_val != m_val:
+            return None, True, False
+        inst = a_val if a_val is not None else m_val
+        if inst is not None and isinstance(targets, list):
+            t_val = _as_int(targets[idx])
+            if t_val is not None and inst < t_val:
+                return None, True, False
+        instants.append(inst)
+    return instants, True, True
 
 
 def _maturity_instant(record: dict[str, Any]) -> int | None:
@@ -500,6 +562,27 @@ def _matured_outcome(
     if not _maturity_attested(record):
         return None
     values = [_finite_or_nan(item) for item in outcome[:width]]
+    generated = _as_int(record.get("forecast_generated_utc"))
+    recording = _as_int(record.get("recording_utc"))
+    cutoff_ts = (
+        max(generated, recording)
+        if (generated is not None and recording is not None)
+        else generated
+    )
+    targets = record.get("target_utc")
+    cell_instants, length_ok, valid_maturity = _cell_maturity_instants(record)
+    if not length_ok or not valid_maturity:
+        return None
+    if cutoff_ts is not None and cell_instants is not None:
+        for idx in range(len(values)):
+            if isinstance(targets, list) and idx < len(targets):
+                t_val = _as_int(targets[idx])
+                if t_val is not None and t_val <= cutoff_ts:
+                    values[idx] = float("nan")
+            if idx < len(cell_instants):
+                inst = cell_instants[idx]
+                if inst is None or inst <= cutoff_ts:
+                    values[idx] = float("nan")
     if record.get("outcome_status") == "partial":
         seen_gap = False
         for index, value in enumerate(values):
@@ -514,6 +597,17 @@ def _matured_outcome(
 
 def _maturity_attested(record: dict[str, Any]) -> bool:
     generated = _as_int(record.get("forecast_generated_utc"))
+    cell_instants, length_ok, valid_maturity = _cell_maturity_instants(record)
+    if not length_ok or not valid_maturity:
+        return False
+    if cell_instants is not None:
+        if generated is not None:
+            recording = _as_int(record.get("recording_utc"))
+            cutoff_ts = max(generated, recording) if recording is not None else generated
+            return any(
+                inst is not None and inst > cutoff_ts for inst in cell_instants
+            )
+        return any(inst is not None for inst in cell_instants)
     instant = _maturity_instant(record)
     if generated is not None:
         return instant is not None and instant > generated
@@ -645,7 +739,9 @@ def evaluate_frozen(
     epoch_dir: str | Path,
     archive: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Read one sealed epoch and score an optional local archive."""
+    """Read one sealed epoch, verify its full artifact tree, and score an optional archive."""
+    from ml_research.phase17.freeze import hash_tree
+
     root = Path(epoch_dir)
     manifest_path = root / "freeze_manifest.json"
     if not manifest_path.is_file():
@@ -655,6 +751,16 @@ def evaluate_frozen(
         raise FutureEvalError("This evaluator only loads the baseline epoch.")
     if manifest.get("retained_portfolio") is not True:
         raise FutureEvalError("The epoch is not the retained portfolio.")
+    recorded_files = manifest.get("files")
+    if isinstance(recorded_files, dict):
+        actual_files = hash_tree(root)
+        actual_files.pop("freeze_manifest.json", None)
+        expected_files = dict(recorded_files)
+        expected_files.pop("freeze_manifest.json", None)
+        if actual_files != expected_files:
+            raise FutureEvalError(
+                "Sealed epoch artifact tree failed integrity verification."
+            )
     boundary = int(manifest["last_inspected_boundary"]["last_origin_utc"])
     freeze_utc = _parse_freeze_utc(str(manifest["freeze_created_utc"]))
     result = evaluate_archive(
@@ -664,6 +770,7 @@ def evaluate_frozen(
     )
     result["epoch_id"] = "phase19_baseline_epoch"
     result["weight_class"] = manifest.get("weight_class")
+    result["artifact_tree_verified"] = isinstance(recorded_files, dict)
     result["refit"] = False
     return result
 

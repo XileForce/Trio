@@ -30,6 +30,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--cold", action="store_true")
     parser.add_argument("--acceptance", action="store_true")
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument(
+        "--mode", choices=("synthetic", "research"), default="synthetic"
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.acceptance and args.tier != "D":
         print("Only tier D runs acceptance.", file=sys.stderr)
@@ -43,11 +46,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         _emit(payload)
         return 0
     if args.inspect and not args.stage and not args.acceptance:
-        graph = _graph(root, allow_acceptance=args.tier == "D")
+        graph = _graph(
+            root, allow_acceptance=args.tier == "D", mode=args.mode
+        )
         _emit(graph.inspect())
         return 0
     if args.stage or args.resume or args.dry_run or args.cold:
-        graph = _graph(root, allow_acceptance=args.tier == "D")
+        graph = _graph(
+            root, allow_acceptance=args.tier == "D", mode=args.mode
+        )
         result = graph.execute(
             only=args.stage,
             downstream=args.downstream,
@@ -68,14 +75,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0 if result["status"] == "HIT" else 1
 
 
-def _graph(root: Path, *, allow_acceptance: bool) -> StageGraph:
+def _graph(
+    root: Path, *, allow_acceptance: bool, mode: str = "synthetic"
+) -> StageGraph:
     path = root / "stage_config.json"
     if path.is_file():
         config = json.loads(path.read_text(encoding="utf-8"))
     else:
         config = _config(32)
         path.write_text(json.dumps(config, indent=2), encoding="utf-8")
-    return StageGraph(root, config, allow_acceptance=allow_acceptance)
+    if mode == "research":
+        from ml_research.phase110.real_stages import build_research_graph
+
+        graph, _ = build_research_graph(
+            root, config, allow_acceptance=allow_acceptance
+        )
+        return graph
+    return StageGraph(root, config, allow_acceptance=allow_acceptance, mode=mode)
 
 
 def _emit(payload: dict[str, Any]) -> None:
