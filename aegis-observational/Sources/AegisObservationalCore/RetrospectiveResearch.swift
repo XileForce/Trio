@@ -107,6 +107,34 @@ public struct ChartCoverageSummary: Equatable, Sendable {
     public let coverage: Double?
 }
 
+public enum ResearchEvidenceClass: String, Equatable, Sendable {
+    case synthetic
+    case personal
+}
+
+/// Provenance label for a retrospective archive.
+/// A synthetic archive cannot be presented as personal research evidence.
+public struct EvidenceProvenance: Equatable, Sendable {
+    public let evidenceClass: ResearchEvidenceClass
+    public let mayDisplayAsPersonalEvidence: Bool
+    public let label: String
+
+    public static func resolve(synthetic: Bool) -> EvidenceProvenance {
+        if synthetic {
+            return EvidenceProvenance(
+                evidenceClass: .synthetic,
+                mayDisplayAsPersonalEvidence: false,
+                label: "Synthetic research archive. These results are not personal research evidence."
+            )
+        }
+        return EvidenceProvenance(
+            evidenceClass: .personal,
+            mayDisplayAsPersonalEvidence: true,
+            label: "Personal research archive. Offline observational comparison only."
+        )
+    }
+}
+
 public struct ForecastComparisonChartModel: Equatable, Sendable {
     public let selectedRecordID: String?
     public let curves: [ComparisonCurve]
@@ -123,6 +151,9 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
     /// Exact `shadow_prediction_meaning` carried by the archive. Empty when the archive omitted it.
     public let observationalFraming: String
     public let offlineReadOnly: Bool
+    public let evidenceProvenance: EvidenceProvenance
+    /// Origin of the selected archive record. Nil when exploration matches no record.
+    public let forecastOriginUTC: String?
 
     public static func build(archive: AegisArchiveV1, exploration: ComparisonExploration) -> ForecastComparisonChartModel {
         let record = archive.records.first { candidate in
@@ -130,8 +161,14 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             return candidate.originTimestampUTC == origin
         }
         let framing = archive.shadowPredictionMeaning ?? ""
+        let provenance = EvidenceProvenance.resolve(synthetic: archive.sourceProvenance.synthetic)
         guard let record else {
-            return empty(exploration: exploration, recordID: nil, framing: framing)
+            return empty(
+                exploration: exploration,
+                recordID: nil,
+                framing: framing,
+                provenance: provenance
+            )
         }
         var curves: [ComparisonCurve] = []
         var hidden: [String] = []
@@ -192,7 +229,9 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             liveActivitiesAuthorized: DeferredFifthCurve.liveActivitiesAuthorized,
             dosingAdviceAuthorized: DeferredFifthCurve.dosingAdviceAuthorized,
             observationalFraming: framing,
-            offlineReadOnly: true
+            offlineReadOnly: true,
+            evidenceProvenance: provenance,
+            forecastOriginUTC: record.originTimestampUTC
         )
     }
 
@@ -207,7 +246,8 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
     private static func empty(
         exploration: ComparisonExploration,
         recordID: String?,
-        framing: String
+        framing: String,
+        provenance: EvidenceProvenance
     ) -> ForecastComparisonChartModel {
         ForecastComparisonChartModel(
             selectedRecordID: recordID,
@@ -223,7 +263,9 @@ public struct ForecastComparisonChartModel: Equatable, Sendable {
             liveActivitiesAuthorized: false,
             dosingAdviceAuthorized: false,
             observationalFraming: framing,
-            offlineReadOnly: true
+            offlineReadOnly: true,
+            evidenceProvenance: provenance,
+            forecastOriginUTC: nil
         )
     }
 
@@ -749,9 +791,12 @@ public struct HistoricalPerformanceDashboard: Equatable, Sendable {
     public let dosingAdviceAuthorized: Bool
     public let observationalFraming: String
     public let offlineReadOnly: Bool
+    public let evidenceProvenance: EvidenceProvenance
 
     public static func build(archive: AegisArchiveV1) -> HistoricalPerformanceDashboard {
+        let provenance = EvidenceProvenance.resolve(synthetic: archive.sourceProvenance.synthetic)
         var findings: [String] = ["No wearable context is present on aegis.archive.v1 records."]
+        findings.append(provenance.label)
         if archive.sourceProvenance.synthetic {
             findings.append("Archive source_provenance.synthetic is true; metrics are not clinical evidence.")
         }
@@ -859,7 +904,8 @@ public struct HistoricalPerformanceDashboard: Equatable, Sendable {
             deferredFifthCurve: DeferredFifthCurve.status,
             dosingAdviceAuthorized: false,
             observationalFraming: archive.shadowPredictionMeaning ?? "",
-            offlineReadOnly: true
+            offlineReadOnly: true,
+            evidenceProvenance: provenance
         )
     }
 

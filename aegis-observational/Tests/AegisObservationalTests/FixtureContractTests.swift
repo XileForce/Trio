@@ -7,7 +7,7 @@ final class FixtureContractTests: XCTestCase {
         let manifest = try JSONDecoder().decode(FixtureManifest.self, from: data)
         XCTAssertEqual(manifest.schemaVersion, "aegis.lightweight_fixtures_manifest.v1")
         XCTAssertEqual(manifest.generatorVersion, "aegis.lightweight_fixtures.generator.v2")
-        XCTAssertEqual(manifest.files.count, 2)
+        XCTAssertEqual(manifest.files.count, 3)
         for (name, file) in manifest.files {
             let bytes = try Data(contentsOf: fixture(name))
             XCTAssertEqual(bytes.count, file.bytes, name)

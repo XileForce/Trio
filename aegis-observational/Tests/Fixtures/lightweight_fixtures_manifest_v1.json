@@ -9,6 +9,10 @@
     "lightweight_malformed_fixtures_v1.json": {
       "sha256": "9ca80d22347e29232baff1bd7d5e83fe4fc5861560dc7248a686946f7e3cee29",
       "bytes": 1350483
+    },
+    "representative_trajectory_ensemble_v1.json": {
+      "sha256": "1a33b89783a11d660d22d7364ec87208ea388a7f0a6da3a38f566698a0770e40",
+      "bytes": 5205243
     }
   }
 }

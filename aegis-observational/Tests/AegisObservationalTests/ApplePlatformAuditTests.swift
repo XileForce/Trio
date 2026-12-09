@@ -37,6 +37,8 @@ final class ApplePlatformAuditTests: XCTestCase {
         XCTAssertFalse(views.contains("id: \\.modelID"))
         XCTAssertTrue(views.contains("Offline read-only archive."))
         XCTAssertTrue(views.contains("model.observationalFraming"))
+        XCTAssertTrue(views.contains("model.evidenceProvenance.label"))
+        XCTAssertTrue(views.contains("Forecast origin"))
         XCTAssertTrue(views.contains("ForEach(Array(model.contextFindings.enumerated()), id: \\.offset)"))
 
         let settings = try String(contentsOf: package.appendingPathComponent("Sources/AegisObservationalHarness/AegisResearchSettingsView.swift"), encoding: .utf8)
@@ -80,6 +82,42 @@ final class ApplePlatformAuditTests: XCTestCase {
         XCTAssertEqual(forced.batteryState, .known("unplugged"))
         XCTAssertEqual(forced.lowPowerMode, .known(true))
         XCTAssertEqual(forced.taskDurationSeconds, .known(1.25))
+        #endif
+
+        #if os(macOS)
+        XCTAssertTrue(AegisResearchSettingsViewAvailability.swiftUILinked)
+        XCTAssertFalse(ResearchFileProtection.appliedOnThisPlatform)
+        let apple = await ResourceMonitor().sample(nowUTC: 1_704_067_200)
+        guard case .known = apple.residentMemoryBytes else {
+            XCTFail("macOS resident memory must come from mach_task_basic_info")
+            return
+        }
+        guard case .known = apple.thermalState else {
+            XCTFail("macOS thermal state must come from ProcessInfo")
+            return
+        }
+        guard case .known = apple.lowPowerMode else {
+            XCTFail("macOS Low Power Mode must come from ProcessInfo")
+            return
+        }
+        guard case .known = apple.taskDurationSeconds else {
+            XCTFail("macOS task duration must come from task_thread_times_info")
+            return
+        }
+        #endif
+
+        #if os(iOS)
+        XCTAssertTrue(AegisResearchSettingsViewAvailability.swiftUILinked)
+        XCTAssertTrue(ResearchFileProtection.appliedOnThisPlatform)
+        let phone = await ResourceMonitor().sample(nowUTC: 1_704_067_200)
+        guard case .known = phone.residentMemoryBytes else {
+            XCTFail("iOS resident memory must come from mach_task_basic_info")
+            return
+        }
+        guard case .known = phone.thermalState else {
+            XCTFail("iOS thermal state must come from ProcessInfo")
+            return
+        }
         #endif
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aegis_obs_\(UUID().uuidString)")
