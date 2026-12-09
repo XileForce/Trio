@@ -190,7 +190,7 @@ def run_reliability_experiment(aegis_root: Path) -> dict[str, Any]:
         "slope_15m": ctx_560["slope_15m"],
         "origin_cgm": ctx_560["origin_cgm"],
         "context_avail_frac": np.mean(
-            np.isfinite(feat_560["features"]), axis=1
+            np.isfinite(feat_560["windows"]).reshape(o_560.size, -1), axis=1
         ),
         "local_hours": ctx_560["local_hours"],
         "evidence_class": "previously_inspected_recent_trio",

@@ -47,3 +47,7 @@
 ---
 - [x] **Track: Phase 1.17 & 2N — Insulin-Context Intelligence and Controlled Forecasting Experiments**
   *Link: [./tracks/phase1_17_2n_context_20261209/index.md](./tracks/phase1_17_2n_context_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.18 & 2O — Causal Context Correction and LightGBM Portfolio Reassessment**
+  *Link: [./tracks/phase1_18_2o_reassessment_20261209/index.md](./tracks/phase1_18_2o_reassessment_20261209/index.md)*

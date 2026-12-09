@@ -1,0 +1,8 @@
+{
+  "track_id": "phase1_18_2o_reassessment_20261209",
+  "type": "feature",
+  "status": "completed",
+  "created_at": "2026-12-09T15:48:00Z",
+  "updated_at": "2026-12-09T15:56:00Z",
+  "description": "Phase 1.18 & 2O: Remove future-informed bolus availability, separate event_utc vs available_utc, segment-specific TZ & DST/host-TZ determinism, content-verified Glooko v3 overlay, persisted Arm B/C + availability-preserving Arm N experiment, full retained-portfolio comparison, recent 560-origin evaluation, and reliability context-availability comparability"
+}
