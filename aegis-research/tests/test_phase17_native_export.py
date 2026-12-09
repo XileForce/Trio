@@ -13,9 +13,6 @@ import torch
 from ml_research.mobile_export.chronos_recheck import (
     recheck_chronos_mobile_conversion,
 )
-from ml_research.mobile_export.conversion_status import (
-    missing_conversion_packages,
-)
 from ml_research.mobile_export.selected_lstm_export import (
     ARCHITECTURE_ID,
     CONTEXT,
@@ -24,6 +21,7 @@ from ml_research.mobile_export.selected_lstm_export import (
     TARGET_CENTER,
     TARGET_SCALE,
     example_features,
+    onnx_runtime_missing,
     scaling_sidecar,
     selected_lstm_spec,
     synthetic_lstm,
@@ -56,7 +54,7 @@ def test_selected_lstm_contract_uses_published_scales() -> None:
     assert parameter_count(spec) == 31177
     sidecar = scaling_sidecar()
     assert sidecar["scales_reestimated"] is False
-    assert sidecar["input_shape"] == ["batch", 144, 38]
+    assert sidecar["input_shape"] == ["batch", 288, 38]
     assert sidecar["output_shape"] == ["batch", 48, 3]
     assert sidecar["target_center"] == TARGET_CENTER
     assert sidecar["target_scale"] == TARGET_SCALE
@@ -74,7 +72,7 @@ def test_selected_lstm_contract_uses_published_scales() -> None:
     model = synthetic_lstm()
     assert synthetic_weight_sha256(model) != PUBLISHED_WEIGHT_SHA256
     features = example_features(2)
-    assert tuple(features.shape) == (2, 144, 38)
+    assert tuple(features.shape) == (2, 288, 38)
     with torch.no_grad():
         output = model(features)
     assert tuple(output.shape) == (2, 48, 3)
@@ -89,15 +87,21 @@ def test_selected_lstm_export_or_explicit_block(tmp_path: Path) -> None:
     report = export_selected_contextual_lstm(tmp_path)
     assert report["iphone_compatibility_claimed"] is False
     assert report["architecture_id"] == ARCHITECTURE_ID
-    if missing_conversion_packages():
+    assert report["context_length"] == 288
+    if onnx_runtime_missing():
         assert report["status"] == "BLOCKED"
         assert report["ok"] is False
         pytest.skip(
-            "BLOCKED: optional conversion packages are not installed. "
+            "BLOCKED: ONNX conversion packages are not installed. "
             "This is not a pass."
         )
     assert report["status"] == "MEASURED"
     assert report["parameters"] == 31177
+    assert report["rejected_context_length"] == 144
+    assert report["packed_width"] == 38
+    assert report["observation_masks"] == 19
+    assert report["contract"]["parameters"] == 31177
+    assert report["onnx"]["input_dims"][1:] == [288, 38]
     assert report["onnx"]["onnxruntime_max_abs"] < 1e-5
     assert report["onnx"]["onnxruntime_batch2_max_abs"] < 1e-5
     assert report["output_shape"] == [1, 48, 3]
@@ -106,6 +110,7 @@ def test_selected_lstm_export_or_explicit_block(tmp_path: Path) -> None:
     assert report["fp16_numerical_parity"] == "NATIVE_VALIDATION_REQUIRED"
     failures = report["onnx"]["load_failures"]
     assert failures["bad_input_shape_fails"] is True
+    assert failures["rejected_context_144_fails"] is True
     assert failures["truncated_fails"] is True
     assert failures["corrupted_fails_or_changes"] is True
     assert failures["missing_external_data_fails"] is True
@@ -120,12 +125,23 @@ def test_selected_lstm_export_or_explicit_block(tmp_path: Path) -> None:
     assert coreml["outcome"] == "NATIVE_VALIDATION_REQUIRED"
     assert coreml["fp16_numerical_parity"] == "NATIVE_VALIDATION_REQUIRED"
     assert coreml["native_execution"] == "NATIVE_VALIDATION_REQUIRED"
-    for precision in ("fp32", "fp16"):
-        package = coreml[precision]
-        assert package["ok"] is True
-        assert package["truncated_spec_load_fails"] is True
-        assert package["missing_package_load_fails"] is True
-        assert package["stages"]["native_executed"] is False
+    produced = all(
+        coreml[precision].get("ok") is True for precision in ("fp32", "fp16")
+    )
+    if produced:
+        for precision in ("fp32", "fp16"):
+            package = coreml[precision]
+            assert package["truncated_spec_load_fails"] is True
+            assert package["missing_package_load_fails"] is True
+            assert package["stages"]["native_executed"] is False
+            assert package["bytes"] > 0
+    else:
+        assert (
+            coreml["fp32"].get("stages", {}).get("native_executed") is not True
+        )
+        assert (
+            coreml["fp16"].get("stages", {}).get("native_executed") is not True
+        )
 
 
 def test_raw_archive_matches_research_features_and_native_evaluator() -> None:

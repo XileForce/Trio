@@ -1,0 +1,540 @@
+{
+  "alerts_authorized": false,
+  "contains_phi": false,
+  "dosing_advice_authorized": false,
+  "feature_availability_time": "prediction_time_only",
+  "frozen_artifacts": [
+    {
+      "artifact_sha256": "dc2c2e47b9cc6cf8c2cdec9fc06ed34ffd4f5a6f6c33ac87f90c47cba039452e",
+      "artifact_version": "context288-synthetic-v1",
+      "calibration_version": "uncalibrated",
+      "channels": 19,
+      "context_steps": 288,
+      "evaluation_protocol": "independent_evaluation",
+      "feature_contract_version": "aegis.contextual_lstm.context288.v1",
+      "model_id": "frozen-contextual-lstm",
+      "observation_masks": 19,
+      "parameters": 31177,
+      "weights": "synthetic"
+    },
+    {
+      "artifact_sha256": "9d4516da83f35bc8d8dab4fe7474982d07b2e322cc18132c428e413ab82c94a1",
+      "artifact_version": "ensemble-synthetic-v1",
+      "calibration_version": "uncalibrated",
+      "evaluation_protocol": "independent_evaluation",
+      "family": "representative_lightweight_ensemble",
+      "feature_contract_version": "aegis.contextual_lightgbm.v1",
+      "horizon_steps": 48,
+      "model_id": "frozen-contextual-lgb",
+      "step_minutes": 5,
+      "weights": "synthetic"
+    }
+  ],
+  "future_values_not_used_to_impute": true,
+  "independent_review": {
+    "accepted": true,
+    "protocol_version": "phase2f.independent_observational_study.v1",
+    "review_id": "synthetic-review-2f",
+    "reviewer_role": "independent_methodologist"
+  },
+  "live_observer_connected": false,
+  "native_provenance": {
+    "iob_cob_uam_zt_are_not_interchangeable": true,
+    "recomputation": "prohibited",
+    "scenarios_are_distinct": true,
+    "software_version": "synthetic-trio-0",
+    "source": "archived_native_trio_forecast"
+  },
+  "not_personal_health_data": true,
+  "offline_read_only": true,
+  "protocol_version": "phase2f.independent_observational_study.v1",
+  "records": [
+    {
+      "channel_availability": {
+        "active_energy": 288,
+        "active_energy_observed": 288,
+        "circadian_observed": 288,
+        "dow_cos": 288,
+        "dow_sin": 288,
+        "glucose": 288,
+        "glucose_observed": 288,
+        "glucose_trend": 288,
+        "hr": 288,
+        "hr_observed": 288,
+        "minutes_since_last_glucose": 288,
+        "sleep": 0,
+        "sleep_observed": 288,
+        "steps": 288,
+        "steps_observed": 288,
+        "tod_cos": 288,
+        "tod_sin": 288,
+        "workout_elapsed_min": 288,
+        "workout_observed": 288
+      },
+      "context_steps_observed": 288,
+      "context_steps_required": 288,
+      "counterfactual_treatment_outcome": false,
+      "counts_as_observed_treatment_effect": false,
+      "experimental_forecasts": [
+        {
+          "artifact_sha256": "dc2c2e47b9cc6cf8c2cdec9fc06ed34ffd4f5a6f6c33ac87f90c47cba039452e",
+          "artifact_version": "context288-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lstm.context288.v1",
+          "model_id": "frozen-contextual-lstm",
+          "values_mg_dl": [
+            100,
+            100
+          ]
+        },
+        {
+          "artifact_sha256": "9d4516da83f35bc8d8dab4fe7474982d07b2e322cc18132c428e413ab82c94a1",
+          "artifact_version": "ensemble-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lightgbm.v1",
+          "model_id": "frozen-contextual-lgb",
+          "values_mg_dl": [
+            110,
+            120
+          ]
+        }
+      ],
+      "forecast_sha256": "23bea96c39e283c9cab9879e1de354a852592188db748c80e1adb2835b5f5ff0",
+      "horizon_minutes": [
+        5,
+        10
+      ],
+      "native_forecasts": [
+        {
+          "availability": "available",
+          "scenario": "IOB",
+          "values_mg_dl": [
+            100,
+            110
+          ]
+        },
+        {
+          "availability": "available",
+          "scenario": "COB",
+          "values_mg_dl": [
+            108,
+            109
+          ]
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "UAM",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "expired",
+          "scenario": "ZT",
+          "values_mg_dl": [
+            1,
+            1
+          ]
+        }
+      ],
+      "observed_glucose_mg_dl": [
+        100,
+        120
+      ],
+      "origin_timestamp_utc": "2024-06-01T12:00:00Z",
+      "outcome_status": "mature",
+      "record_id": "synthetic-complete"
+    },
+    {
+      "channel_availability": {
+        "active_energy": 100,
+        "active_energy_observed": 100,
+        "circadian_observed": 100,
+        "dow_cos": 100,
+        "dow_sin": 100,
+        "glucose": 100,
+        "glucose_observed": 100,
+        "glucose_trend": 100,
+        "hr": 100,
+        "hr_observed": 100,
+        "minutes_since_last_glucose": 100,
+        "sleep": 0,
+        "sleep_observed": 100,
+        "steps": 100,
+        "steps_observed": 100,
+        "tod_cos": 100,
+        "tod_sin": 100,
+        "workout_elapsed_min": 100,
+        "workout_observed": 100
+      },
+      "context_steps_observed": 100,
+      "context_steps_required": 288,
+      "counterfactual_treatment_outcome": false,
+      "counts_as_observed_treatment_effect": false,
+      "experimental_forecasts": [
+        {
+          "artifact_sha256": "dc2c2e47b9cc6cf8c2cdec9fc06ed34ffd4f5a6f6c33ac87f90c47cba039452e",
+          "artifact_version": "context288-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lstm.context288.v1",
+          "model_id": "frozen-contextual-lstm",
+          "values_mg_dl": [
+            90,
+            90
+          ]
+        },
+        {
+          "artifact_sha256": "9d4516da83f35bc8d8dab4fe7474982d07b2e322cc18132c428e413ab82c94a1",
+          "artifact_version": "ensemble-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lightgbm.v1",
+          "model_id": "frozen-contextual-lgb",
+          "values_mg_dl": [
+            90,
+            90
+          ]
+        }
+      ],
+      "forecast_sha256": "84c1669e8c0d4a114d4bc516f166ba9cd473c9aab038fe115479101c6cc26429",
+      "horizon_minutes": [
+        5,
+        10
+      ],
+      "native_forecasts": [
+        {
+          "availability": "available",
+          "scenario": "IOB",
+          "values_mg_dl": [
+            100,
+            100
+          ]
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "COB",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "UAM",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "ZT",
+          "values_mg_dl": []
+        }
+      ],
+      "observed_glucose_mg_dl": [
+        100,
+        100
+      ],
+      "origin_timestamp_utc": "2024-06-01T18:00:00Z",
+      "outcome_status": "mature",
+      "record_id": "synthetic-short-context"
+    },
+    {
+      "channel_availability": {
+        "active_energy": 288,
+        "active_energy_observed": 288,
+        "circadian_observed": 288,
+        "dow_cos": 288,
+        "dow_sin": 288,
+        "glucose": 288,
+        "glucose_observed": 288,
+        "glucose_trend": 288,
+        "hr": 288,
+        "hr_observed": 288,
+        "minutes_since_last_glucose": 288,
+        "sleep": 0,
+        "sleep_observed": 288,
+        "steps": 288,
+        "steps_observed": 288,
+        "tod_cos": 288,
+        "tod_sin": 288,
+        "workout_elapsed_min": 288,
+        "workout_observed": 288
+      },
+      "context_steps_observed": 288,
+      "context_steps_required": 288,
+      "counterfactual_treatment_outcome": true,
+      "counts_as_observed_treatment_effect": false,
+      "experimental_forecasts": [
+        {
+          "artifact_sha256": "dc2c2e47b9cc6cf8c2cdec9fc06ed34ffd4f5a6f6c33ac87f90c47cba039452e",
+          "artifact_version": "context288-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lstm.context288.v1",
+          "model_id": "frozen-contextual-lstm",
+          "values_mg_dl": [
+            50,
+            50
+          ]
+        },
+        {
+          "artifact_sha256": "9d4516da83f35bc8d8dab4fe7474982d07b2e322cc18132c428e413ab82c94a1",
+          "artifact_version": "ensemble-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lightgbm.v1",
+          "model_id": "frozen-contextual-lgb",
+          "values_mg_dl": [
+            50,
+            50
+          ]
+        }
+      ],
+      "forecast_sha256": "3999872c7c997c50690115a775d8fb67b625a64d2dcf0ee679fa5bd48185f0fc",
+      "horizon_minutes": [
+        5,
+        10
+      ],
+      "native_forecasts": [
+        {
+          "availability": "available",
+          "scenario": "IOB",
+          "values_mg_dl": [
+            50,
+            50
+          ]
+        },
+        {
+          "availability": "available",
+          "scenario": "COB",
+          "values_mg_dl": [
+            50,
+            50
+          ]
+        },
+        {
+          "availability": "available",
+          "scenario": "UAM",
+          "values_mg_dl": [
+            50,
+            50
+          ]
+        },
+        {
+          "availability": "available",
+          "scenario": "ZT",
+          "values_mg_dl": [
+            50,
+            50
+          ]
+        }
+      ],
+      "observed_glucose_mg_dl": [
+        100,
+        100
+      ],
+      "origin_timestamp_utc": "2024-06-02T12:00:00Z",
+      "outcome_status": "mature",
+      "record_id": "synthetic-counterfactual"
+    },
+    {
+      "channel_availability": {
+        "active_energy": 288,
+        "active_energy_observed": 288,
+        "circadian_observed": 288,
+        "dow_cos": 288,
+        "dow_sin": 288,
+        "glucose": 288,
+        "glucose_observed": 288,
+        "glucose_trend": 288,
+        "hr": 288,
+        "hr_observed": 288,
+        "minutes_since_last_glucose": 288,
+        "sleep": 0,
+        "sleep_observed": 288,
+        "steps": 288,
+        "steps_observed": 288,
+        "tod_cos": 288,
+        "tod_sin": 288,
+        "workout_elapsed_min": 288,
+        "workout_observed": 288
+      },
+      "context_steps_observed": 288,
+      "context_steps_required": 288,
+      "counterfactual_treatment_outcome": false,
+      "counts_as_observed_treatment_effect": false,
+      "experimental_forecasts": [
+        {
+          "artifact_sha256": "dc2c2e47b9cc6cf8c2cdec9fc06ed34ffd4f5a6f6c33ac87f90c47cba039452e",
+          "artifact_version": "context288-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lstm.context288.v1",
+          "model_id": "frozen-contextual-lstm",
+          "values_mg_dl": [
+            100,
+            100
+          ]
+        },
+        {
+          "artifact_sha256": "9d4516da83f35bc8d8dab4fe7474982d07b2e322cc18132c428e413ab82c94a1",
+          "artifact_version": "ensemble-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lightgbm.v1",
+          "model_id": "frozen-contextual-lgb",
+          "values_mg_dl": [
+            100,
+            100
+          ]
+        }
+      ],
+      "forecast_sha256": "7d764034d05f237e8a21a37074842256ac6382a0c58be6474213ef18bf6790ab",
+      "horizon_minutes": [
+        5,
+        10
+      ],
+      "native_forecasts": [
+        {
+          "availability": "available",
+          "scenario": "IOB",
+          "values_mg_dl": [
+            100,
+            100
+          ]
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "COB",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "UAM",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "ZT",
+          "values_mg_dl": []
+        }
+      ],
+      "observed_glucose_mg_dl": [
+        80,
+        80
+      ],
+      "origin_timestamp_utc": "2024-06-03T12:00:00Z",
+      "outcome_status": "immature",
+      "record_id": "synthetic-immature"
+    },
+    {
+      "channel_availability": {
+        "active_energy": 288,
+        "active_energy_observed": 288,
+        "circadian_observed": 288,
+        "dow_cos": 288,
+        "dow_sin": 288,
+        "glucose": 288,
+        "glucose_observed": 288,
+        "glucose_trend": 288,
+        "hr": 288,
+        "hr_observed": 288,
+        "minutes_since_last_glucose": 288,
+        "sleep": 0,
+        "sleep_observed": 288,
+        "steps": 288,
+        "steps_observed": 288,
+        "tod_cos": 288,
+        "tod_sin": 288,
+        "workout_elapsed_min": 288,
+        "workout_observed": 288
+      },
+      "context_steps_observed": 288,
+      "context_steps_required": 288,
+      "counterfactual_treatment_outcome": false,
+      "counts_as_observed_treatment_effect": false,
+      "experimental_forecasts": [
+        {
+          "artifact_sha256": "dc2c2e47b9cc6cf8c2cdec9fc06ed34ffd4f5a6f6c33ac87f90c47cba039452e",
+          "artifact_version": "context288-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lstm.context288.v1",
+          "model_id": "frozen-contextual-lstm",
+          "values_mg_dl": [
+            70,
+            70
+          ]
+        },
+        {
+          "artifact_sha256": "9d4516da83f35bc8d8dab4fe7474982d07b2e322cc18132c428e413ab82c94a1",
+          "artifact_version": "ensemble-synthetic-v1",
+          "calibration_version": "uncalibrated",
+          "evaluation_protocol": "independent_evaluation",
+          "feature_contract_version": "aegis.contextual_lightgbm.v1",
+          "model_id": "frozen-contextual-lgb",
+          "values_mg_dl": [
+            70,
+            70
+          ]
+        }
+      ],
+      "forecast_sha256": "9c3e7bfab66da9bcb959009ffaf9d865ea69bb17a25064baac2587de9a2ed5f3",
+      "horizon_minutes": [
+        5,
+        10
+      ],
+      "native_forecasts": [
+        {
+          "availability": "available",
+          "scenario": "IOB",
+          "values_mg_dl": [
+            70,
+            70
+          ]
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "COB",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "UAM",
+          "values_mg_dl": []
+        },
+        {
+          "availability": "unavailable",
+          "scenario": "ZT",
+          "values_mg_dl": []
+        }
+      ],
+      "observed_glucose_mg_dl": [],
+      "origin_timestamp_utc": "2024-06-04T12:00:00Z",
+      "outcome_status": "missing",
+      "record_id": "synthetic-missing-outcome"
+    }
+  ],
+  "research_consent": "granted_for_observational_research_only",
+  "resource_limits": {
+    "max_archive_bytes": 1000000,
+    "max_records": 32
+  },
+  "retention": {
+    "personal_export_allowed": false,
+    "phi_deletion_required": true,
+    "research_data_leaves_device": false,
+    "retention_class": "synthetic_demonstration"
+  },
+  "schema_version": "aegis.observational_study_demonstration.v1",
+  "selected_lstm_contract": {
+    "architecture_id": "lstm_typed_step_v1",
+    "channels": 19,
+    "context_steps": 288,
+    "observation_masks": 19,
+    "packed_width": 38,
+    "parameters": 31177,
+    "rejected_context_steps": 144,
+    "weights": "synthetic"
+  },
+  "shadow_prediction_meaning": "paired_alternative_forecast_under_trio_policy_not_counterfactual",
+  "synthetic": true,
+  "treatment_influence_requested": false
+}
