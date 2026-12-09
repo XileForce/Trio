@@ -1,0 +1,1905 @@
+{
+  "cases": [
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "prospective-mature-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "da88f052fdcca41a78667ef0d4e383fab58311c5c23f565bea3e38066aadac87",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 6,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "prospective-mature-1",
+            "disposition": "scored",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {
+          "genuine_prospective": {
+            "absolute_error_sum": 6,
+            "scored_cells": 2
+          }
+        },
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 2,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "prospective_mechanics",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "post-freeze-replay-1",
+            "forecast_generated_utc": "2024-05-20T12:00:00Z",
+            "forecast_sha256": "2912870a8862642696616e7bdf11dd6c0d9c683dea48fe4b0b95be867eb64c55",
+            "input_cutoff_utc": "2024-05-20T12:00:00Z",
+            "origin_utc": "2024-05-20T12:00:00Z",
+            "outcome_available_utc": "2024-05-20T12:10:00Z",
+            "outcome_mg_dl": [
+              90,
+              96
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              90,
+              90
+            ],
+            "q05_mg_dl": [
+              80,
+              80
+            ],
+            "q95_mg_dl": [
+              100,
+              100
+            ],
+            "record_class": "post_freeze_replay",
+            "recording_utc": "2024-05-20T12:00:00Z",
+            "target_utc": [
+              "2024-05-20T12:05:00Z",
+              "2024-05-20T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 6,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "post-freeze-replay-1",
+            "disposition": "scored",
+            "record_class": "post_freeze_replay"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {
+          "post_freeze_replay": {
+            "absolute_error_sum": 6,
+            "scored_cells": 2
+          }
+        },
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 2,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "post_freeze_replay",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "historical-replay-1",
+            "forecast_generated_utc": "2024-05-01T12:00:00Z",
+            "forecast_sha256": "77f64bef835266ea874c7d0e6ad1c19196d8cc96051e51f987952ca96920bd2a",
+            "input_cutoff_utc": "2024-05-01T12:00:00Z",
+            "origin_utc": "2024-05-01T12:00:00Z",
+            "outcome_available_utc": "2024-05-01T12:10:00Z",
+            "outcome_mg_dl": [
+              100,
+              105
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              100
+            ],
+            "q05_mg_dl": [
+              90,
+              90
+            ],
+            "q95_mg_dl": [
+              110,
+              110
+            ],
+            "record_class": "previously_inspected_historical_replay",
+            "recording_utc": "2024-05-01T12:00:00Z",
+            "target_utc": [
+              "2024-05-01T12:05:00Z",
+              "2024-05-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 5,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "historical-replay-1",
+            "disposition": "scored",
+            "record_class": "previously_inspected_historical_replay"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {
+          "previously_inspected_historical_replay": {
+            "absolute_error_sum": 5,
+            "scored_cells": 2
+          }
+        },
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 2,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "historical_replay",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "missing-outcome-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "165b11688ff47946390b1005c25c8dc16e2bfb9628ae25f036a0e2693513f711",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": null,
+            "outcome_mg_dl": [
+              null,
+              null
+            ],
+            "outcome_status": "missing",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "missing-outcome-1",
+            "disposition": "retained",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 1,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "missing_outcome",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "partial-outcome-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "1dbe17da47ffb8d8864f90418831b9d3a7c867d9926f9abc71e35a7fed951116",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:05:00Z",
+            "outcome_mg_dl": [
+              100,
+              null
+            ],
+            "outcome_status": "partial",
+            "point_mg_dl": [
+              103,
+              110
+            ],
+            "q05_mg_dl": [
+              93,
+              100
+            ],
+            "q95_mg_dl": [
+              113,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 3,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "partial-outcome-1",
+            "disposition": "scored",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {
+          "genuine_prospective": {
+            "absolute_error_sum": 3,
+            "scored_cells": 1
+          }
+        },
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 1,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 1,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "partial_outcome",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "duplicate-forecast-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "e669a0e275d5105f86fd5e8b723c34484da615c57605872962eb485fd4cbda86",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          },
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "duplicate-forecast-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "e669a0e275d5105f86fd5e8b723c34484da615c57605872962eb485fd4cbda86",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 6,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "duplicate-forecast-1",
+            "disposition": "scored",
+            "record_class": "genuine_prospective"
+          },
+          {
+            "canonical_id": "duplicate-forecast-1",
+            "disposition": "deduped",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 1,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {
+          "genuine_prospective": {
+            "absolute_error_sum": 6,
+            "scored_cells": 2
+          }
+        },
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 2,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "identical_duplicate",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "conflict-forecast-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "2638b7641cd2d1d2bcd5b86eaadca31093748bb5d6c204cbe831d50712abe20c",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          },
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "conflict-forecast-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "d1e3c5b2dd7fedb4fd708e5d67b2577776439168fe9584d1642731c4f6f75659",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              80,
+              80
+            ],
+            "q05_mg_dl": [
+              70,
+              70
+            ],
+            "q95_mg_dl": [
+              90,
+              90
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 2,
+        "dispositions": [
+          {
+            "canonical_id": "conflict-forecast-1",
+            "disposition": "quarantined",
+            "record_class": "genuine_prospective"
+          },
+          {
+            "canonical_id": "conflict-forecast-1",
+            "disposition": "quarantined",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [
+          "conflict-forecast-1"
+        ],
+        "scored_cells": 0,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "conflicting_duplicate",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "expired",
+            "canonical_id": "expired-forecast-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "fe15c32ed3fe24146147665b70b1cd2b557d6d86613a80daa5e948022554efdb",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "expired-forecast-1",
+            "disposition": "retained",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 1,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "expired_forecast",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              true,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "abstention-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "8bf3d9681030d51ce99287335b4ae249bcf54ffaff158744f332f0a5501eab90",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              100,
+              108
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              150,
+              110
+            ],
+            "q05_mg_dl": [
+              null,
+              100
+            ],
+            "q95_mg_dl": [
+              null,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 2,
+        "abstained_cells": 1,
+        "accepted": true,
+        "conflicts_quarantined": 0,
+        "dispositions": [
+          {
+            "canonical_id": "abstention-1",
+            "disposition": "scored",
+            "record_class": "genuine_prospective"
+          }
+        ],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {
+          "genuine_prospective": {
+            "absolute_error_sum": 2,
+            "scored_cells": 1
+          }
+        },
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 1,
+        "stop_reason": null,
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "abstention",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "availability": "available",
+            "canonical_id": "bad-identity-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "d5ec93d857631666168917b62b03fe58b1aca3f7fdbc4345485310e65dc9c73b",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "artifact_identity_mismatch",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "bad_identity",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "bad-time-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "8be34698de9447005e4d32c1d807c3aeb8cc9c6b30c17a6b13b6569e3ecd9921",
+            "input_cutoff_utc": "2024-07-01T12:05:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "bad_time_order",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "bad_time_order",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "wide-horizon-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "9a751aa1884250c826d14a15929be480eddd37ad6c301f73afbe9ffbe22278a8",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114,
+              118
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110,
+              120
+            ],
+            "q05_mg_dl": [
+              90,
+              100,
+              110
+            ],
+            "q95_mg_dl": [
+              110,
+              120,
+              130
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "inconsistent_horizons",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "inconsistent_horizons",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "corrupted-interval-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "e9abf066645c4a6ed593f3cec34770d6395b1c497bc6dff19d7272feac04badb",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              130,
+              100
+            ],
+            "q95_mg_dl": [
+              120,
+              130
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "corrupted_intervals",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "corrupted_intervals",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "prospective-mature-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "da88f052fdcca41a78667ef0d4e383fab58311c5c23f565bea3e38066aadac87",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "withdrawn",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "consent_withdrawn",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "consent_withdrawal",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 1,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "resource-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "45a8dc411685a8b62d46b3f820cc9449c0eebf1d9e8233f736f19beb5dcf4353",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          },
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "resource-2",
+            "forecast_generated_utc": "2024-05-01T12:00:00Z",
+            "forecast_sha256": "8d8e63f6ec3d0a8b5ddf1566aeb90ee684efb6a84f2468fd82b6ee25f42b0a70",
+            "input_cutoff_utc": "2024-05-01T12:00:00Z",
+            "origin_utc": "2024-05-01T12:00:00Z",
+            "outcome_available_utc": "2024-05-01T12:10:00Z",
+            "outcome_mg_dl": [
+              100,
+              105
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              100
+            ],
+            "q05_mg_dl": [
+              90,
+              90
+            ],
+            "q95_mg_dl": [
+              110,
+              110
+            ],
+            "record_class": "previously_inspected_historical_replay",
+            "recording_utc": "2024-05-01T12:00:00Z",
+            "target_utc": [
+              "2024-05-01T12:05:00Z",
+              "2024-05-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "resource_limit",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "resource_limits",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 144,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "80cd58ae32c6b94e485aa1bbfab4289a4c164b6e7cbf2bacd5f1447fdfc8a99f",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "80cd58ae32c6b94e485aa1bbfab4289a4c164b6e7cbf2bacd5f1447fdfc8a99f",
+            "availability": "available",
+            "canonical_id": "context-144-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "20b995d4620174ed7d141b13626187d601ab27beb36e61e1583ca43bc0607fbf",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": false,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "export_contract",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "rejected_context_144",
+      "submitted_bytes": 4096
+    },
+    {
+      "archive": {
+        "collect_from_phone": false,
+        "contains_phi": false,
+        "contract_version": "phase2g.shared_evidence.v1",
+        "epoch": {
+          "architecture": "lstm_typed_step_v1",
+          "channels": 19,
+          "context_steps": 288,
+          "epoch_id": "phase2g-synthetic-lstm",
+          "horizon_steps": 48,
+          "observation_masks": 19,
+          "packed_width": 38,
+          "parameters": 31177,
+          "step_minutes": 5,
+          "weights": "synthetic"
+        },
+        "epoch_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+        "freeze_utc": "2024-06-01T00:00:00Z",
+        "generation_delay_policy": "score_only_after_outcome_available_strictly_after_generation",
+        "horizon_minutes": [
+          5,
+          10
+        ],
+        "last_inspected_origin_utc": "2024-05-15T00:00:00Z",
+        "live_observer_connected": false,
+        "max_archive_bytes": 1000000,
+        "max_records": 32,
+        "not_personal_health_data": true,
+        "records": [
+          {
+            "abstain": [
+              false,
+              false
+            ],
+            "artifact_sha256": "8eef5d1d33ab70ca8094d87a5810b328cde240b88271c53127a121f5ba4ad044",
+            "availability": "available",
+            "canonical_id": "prospective-mature-1",
+            "forecast_generated_utc": "2024-07-01T12:00:00Z",
+            "forecast_sha256": "da88f052fdcca41a78667ef0d4e383fab58311c5c23f565bea3e38066aadac87",
+            "input_cutoff_utc": "2024-07-01T12:00:00Z",
+            "origin_utc": "2024-07-01T12:00:00Z",
+            "outcome_available_utc": "2024-07-01T12:10:00Z",
+            "outcome_mg_dl": [
+              102,
+              114
+            ],
+            "outcome_status": "mature",
+            "point_mg_dl": [
+              100,
+              110
+            ],
+            "q05_mg_dl": [
+              90,
+              100
+            ],
+            "q95_mg_dl": [
+              110,
+              120
+            ],
+            "record_class": "genuine_prospective",
+            "recording_utc": "2024-07-01T12:00:00Z",
+            "target_utc": [
+              "2024-07-01T12:05:00Z",
+              "2024-07-01T12:10:00Z"
+            ]
+          }
+        ],
+        "research_consent": "granted_for_observational_research_only",
+        "schema_version": "aegis.evidence.v1",
+        "study_started": true,
+        "synthetic": true,
+        "units": "mg/dL"
+      },
+      "expected": {
+        "absolute_error_sum": 0,
+        "abstained_cells": 0,
+        "accepted": false,
+        "conflicts_quarantined": 0,
+        "dispositions": [],
+        "duplicates_deduped": 0,
+        "expired_forecasts": 0,
+        "gate_1c_pass": false,
+        "mae_by_class": {},
+        "may_display_as_personal_evidence": false,
+        "missing_outcomes": 0,
+        "partial_outcomes": 0,
+        "personal_use_authorized": false,
+        "phone_export": "NOT_PERFORMED",
+        "prospective_evidence": "PROSPECTIVE_VALIDATION_PENDING",
+        "quarantined_ids": [],
+        "scored_cells": 0,
+        "stop_reason": "study_not_authorized",
+        "study_started": false,
+        "synthetic_is_personal_evidence": false
+      },
+      "name": "study_not_authorized",
+      "submitted_bytes": 4096
+    }
+  ],
+  "contract_version": "phase2g.shared_evidence.v1",
+  "gate_1c_pass": false,
+  "not_personal_health_data": true,
+  "personal_evidence": false,
+  "schema_version": "aegis.evidence_contract_cases.v1",
+  "synthetic": true
+}
