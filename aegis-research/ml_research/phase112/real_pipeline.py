@@ -1,9 +1,9 @@
-"""Actual personalized Aegis research pipeline adapter (Phase 1.12 / 1.13).
+"""Actual personalized Aegis research pipeline adapter (Phase 1.12–1.14).
 
 Wires StageGraph(mode="research") to real processed Apple Health Parquet
 tables, sealed phase19_baseline_epoch weights (without retraining),
-component-level strict PredictionCache, optional short-horizon LightGBM,
-and matched new-window evaluation.
+dependency-specific component PredictionCache recovery, dedicated
+short-horizon LightGBM caching, and incremental origin reuse.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from ml_research.phase18.restoration import (
 from ml_research.phase19.epochs import (
     BLEND_SHA256,
     BROAD_GRAPH_SHA256,
+    CALIBRATION_SHA256,
     LSTM_FILE_SHA256,
     RECENT_GRAPH_SHA256,
     EpochContractError,
@@ -52,12 +53,17 @@ from ml_research.phase19.graph import (
     predict_components,
 )
 from ml_research.phase110.prediction_cache import (
+    CorruptPredictionCache,
+    IncompletePredictionCache,
     PredictionCache,
     PredictionIdentity,
     make_identity,
 )
 from ml_research.phase110.stages import StageGraph
-from ml_research.phase112.incremental_ingest import sha256_file
+from ml_research.phase112.incremental_ingest import (
+    incremental_reuse_arrays,
+    sha256_file,
+)
 
 _PREPROCESS = "phase18_masked_feature_matrix_v1"
 _HORIZON = 48
@@ -66,11 +72,16 @@ _REQUIRED_EPOCH_FILES = (
     "feature_schema.json",
     "calibration.json",
     "eligibility.json",
+    "calibration/equal_weight_baseline.npz",
     "ensemble/parent_blend_weights.npy",
     "lstm/model.pt",
     "lstm/model.sidecar.json",
     "lightgbm/broad_full_s6/graph.json",
     "lightgbm/recent_60d_s1/graph.json",
+)
+_SHORT_STEMS = (
+    ("short_30m", "30m", 5, "C1_NEAR_RT_30m_LightGBM"),
+    ("short_60m", "60m", 11, "C1_NEAR_RT_60m_LightGBM"),
 )
 
 
@@ -109,7 +120,9 @@ def _write_npz(path: Path, **arrays: np.ndarray) -> dict[str, str]:
     return {"path": str(path), "sha256": sha256_file(path)}
 
 
-def verify_sealed_epoch(epoch_dir: Path) -> dict[str, Any]:
+def verify_sealed_epoch(
+    epoch_dir: Path, *, allow_synthetic: bool = False
+) -> dict[str, Any]:
     """Fail-closed verification of sealed epoch manifest, contracts, tree."""
     root = Path(epoch_dir).resolve()
     manifest_path = root / "freeze_manifest.json"
@@ -133,6 +146,12 @@ def verify_sealed_epoch(epoch_dir: Path) -> dict[str, Any]:
     if manifest.get("prohibited_for_treatment") is not True:
         raise EpochContractError(
             "Epoch missing prohibited_for_treatment=True."
+        )
+
+    w_class = manifest.get("weight_class")
+    if not allow_synthetic and w_class != "actual_personalized":
+        raise EpochContractError(
+            "Non-personalized weight_class requires explicit allow_synthetic."
         )
 
     recorded = manifest.get("files")
@@ -161,12 +180,13 @@ def verify_sealed_epoch(epoch_dir: Path) -> dict[str, Any]:
     if int((sidecar.get("spec") or {}).get("context_length", 0)) != 288:
         raise EpochContractError("LSTM context_length contract must be 288.")
 
-    if manifest.get("weight_class") == "actual_personalized":
+    if w_class == "actual_personalized":
         checks = (
             ("lightgbm/broad_full_s6/graph.json", BROAD_GRAPH_SHA256),
             ("lightgbm/recent_60d_s1/graph.json", RECENT_GRAPH_SHA256),
             ("lstm/model.pt", LSTM_FILE_SHA256),
             ("ensemble/parent_blend_weights.npy", BLEND_SHA256),
+            ("calibration/equal_weight_baseline.npz", CALIBRATION_SHA256),
         )
         for rel, pinned in checks:
             if actual.get(rel) != pinned:
@@ -176,10 +196,12 @@ def verify_sealed_epoch(epoch_dir: Path) -> dict[str, Any]:
     return manifest
 
 
-def load_baseline_portfolio(epoch_dir: Path) -> dict[str, Any]:
+def load_baseline_portfolio(
+    epoch_dir: Path, *, allow_synthetic: bool = False
+) -> dict[str, Any]:
     """Load sealed phase19_baseline_epoch components without retraining."""
     root = Path(epoch_dir).resolve()
-    manifest = verify_sealed_epoch(root)
+    manifest = verify_sealed_epoch(root, allow_synthetic=allow_synthetic)
     broad = load_parent_graph(root / "lightgbm" / "broad_full_s6")
     recent = load_parent_graph(root / "lightgbm" / "recent_60d_s1")
     names = list(broad["feature_names"])
@@ -323,63 +345,33 @@ def score_forecast_matrix(
     }
 
 
-def _evaluate_short_horizon_bundles(
-    short_dir: Path,
-    tables: dict[str, Any],
-    origins: np.ndarray,
-    y_true: np.ndarray,
-) -> dict[str, Any]:
-    """Evaluate dedicated 30m and 60m LightGBM bundles only on emitted steps."""
-    from ml_research.artifacts import load_frozen_bundle
-    from ml_research.config import Phase1Config
-    from ml_research.features import build_feature_matrix
-
-    cfg = Phase1Config()
-    out: dict[str, Any] = {}
-    step_map = (
-        ("30m", 5, "C1_NEAR_RT_30m_LightGBM"),
-        ("60m", 11, "C1_NEAR_RT_60m_LightGBM"),
-    )
-    for label, step_idx, stem in step_map:
-        art = short_dir / f"{stem}.bundle.json"
-        man = short_dir / f"{stem}.manifest_v2.json"
-        if not art.is_file() or not man.is_file():
-            continue
-        bundle = load_frozen_bundle(art, man, cfg)
-        manifest = json.loads(man.read_text(encoding="utf-8"))
-        x_full, feat_names, _ = build_feature_matrix(tables, origins, cfg)
-        name_map = {n: i for i, n in enumerate(feat_names)}
-        if not all(c in name_map for c in bundle.feature_names):
-            out[label] = {"status": "SCHEMA_MISMATCH"}
-            continue
-        x = x_full[:, [name_map[c] for c in bundle.feature_names]]
-        pt, lo, hi, abstain, _ = bundle.predict(x)
-        yt = y_true[:, step_idx].astype(np.float64)
-        ok = (~abstain) & np.isfinite(yt) & np.isfinite(pt)
-        if not np.any(ok):
-            out[label] = {"status": "NO_ELIGIBLE_CELLS", "n": 0}
-            continue
-        err = pt[ok] - yt[ok]
-        cov = float(np.mean((yt[ok] >= lo[ok]) & (yt[ok] <= hi[ok])))
-        out[label] = {
-            "model_id": manifest.get("model_id"),
-            "n": int(np.sum(ok)),
-            "mae": round(float(np.mean(np.abs(err))), 4),
-            "rmse": round(float(np.sqrt(np.mean(err**2))), 4),
-            "bias": round(float(np.mean(err)), 4),
-            "interval_coverage": round(cov, 4),
-            "abstain_rate": round(float(np.mean(abstain)), 4),
-        }
-    return out
+def _short_horizon_hashes(short_dir: Path | None) -> dict[str, str]:
+    if short_dir is None or not Path(short_dir).is_dir():
+        return {}
+    sdir = Path(short_dir).resolve()
+    hashes: dict[str, str] = {}
+    for _, _, _, stem in _SHORT_STEMS:
+        for ext in (".bundle.json", ".manifest_v2.json"):
+            p = sdir / f"{stem}{ext}"
+            if p.is_file():
+                hashes[f"{stem}{ext}"] = sha256_file(p)
+    return hashes
 
 
 @dataclass
 class PersonalizedCounters:
     incumbent_trains: int = 0
-    lgbm_inferences: int = 0
+    lgbm_broad_inferences: int = 0
+    lgbm_recent_inferences: int = 0
+    lgbm_parent_blends: int = 0
     lstm_inferences: int = 0
+    ensemble_blends: int = 0
+    short_horizon_inferences: int = 0
     cache_hits: int = 0
     cache_misses: int = 0
+    quarantined_bundles: int = 0
+    reused_origins: int = 0
+    recomputed_origins: int = 0
 
 
 @dataclass
@@ -390,6 +382,9 @@ class PersonalizedAegisHooks:
     processed_dir: Path
     epoch_dir: Path
     short_horizon_dir: Path | None = None
+    previous_eval_dir: Path | None = None
+    invalidation: dict[str, Any] | None = None
+    allow_synthetic_epoch: bool = False
     counters: PersonalizedCounters = field(
         default_factory=PersonalizedCounters
     )
@@ -400,6 +395,8 @@ class PersonalizedAegisHooks:
         self.epoch_dir = Path(self.epoch_dir).resolve()
         if self.short_horizon_dir is not None:
             self.short_horizon_dir = Path(self.short_horizon_dir).resolve()
+        if self.previous_eval_dir is not None:
+            self.previous_eval_dir = Path(self.previous_eval_dir).resolve()
         if not (self.processed_dir / "cgm.parquet").is_file():
             raise FileNotFoundError(
                 f"Real processed dataset missing: {self.processed_dir}"
@@ -418,7 +415,9 @@ class PersonalizedAegisHooks:
 
     def _side(self) -> dict[str, Any]:
         if self._side_cache is None:
-            self._side_cache = load_baseline_portfolio(self.epoch_dir)
+            self._side_cache = load_baseline_portfolio(
+                self.epoch_dir, allow_synthetic=self.allow_synthetic_epoch
+            )
         return self._side_cache
 
     def __call__(
@@ -549,6 +548,9 @@ class PersonalizedAegisHooks:
                     "epoch_id": side["manifest"].get("epoch_id"),
                     "freeze_sha256": side["epoch_sha256"],
                     "component_hashes": side["component_hashes"],
+                    "short_horizon_hashes": _short_horizon_hashes(
+                        self.short_horizon_dir
+                    ),
                     "retrained": False,
                 },
             )
@@ -577,6 +579,10 @@ class PersonalizedAegisHooks:
         contract: tuple[str, ...],
         data_fp: str,
         origins: np.ndarray,
+        *,
+        horizon: int = _HORIZON,
+        uncertainty_kind: str = "point_only",
+        allow_missing: bool = False,
     ) -> PredictionIdentity:
         return make_identity(
             model_identity=f"phase19_baseline_epoch:{comp_name}:{model_hash}",
@@ -590,28 +596,112 @@ class PersonalizedAegisHooks:
             missing_context_scenario="observed_actual",
             precision="float32",
             dependency_versions=_dependency_versions(),
-            horizon=_HORIZON,
+            horizon=horizon,
             quantiles=(0.05, 0.5, 0.95),
-            allow_missing=True,
+            allow_missing=allow_missing,
             median_is_calibrated_point=True,
+            uncertainty_kind=uncertainty_kind,
         )
 
-    def _store_component(
-        self,
-        identity: PredictionIdentity,
-        point: np.ndarray,
-        floor: np.ndarray,
+    def _try_load(self, ident: PredictionIdentity) -> np.ndarray | None:
+        try:
+            loaded = self.cache.load(ident)
+        except (CorruptPredictionCache, IncompletePredictionCache):
+            self.cache.quarantine(ident.cache_key())
+            self.counters.quarantined_bundles += 1
+            return None
+        if loaded is None:
+            self.counters.cache_misses += 1
+            return None
+        self.counters.cache_hits += 1
+        return loaded.median
+
+    def _try_load_bundle(self, ident: PredictionIdentity):
+        try:
+            loaded = self.cache.load(ident)
+        except (CorruptPredictionCache, IncompletePredictionCache):
+            self.cache.quarantine(ident.cache_key())
+            self.counters.quarantined_bundles += 1
+            return None
+        if loaded is None:
+            self.counters.cache_misses += 1
+            return None
+        self.counters.cache_hits += 1
+        return loaded
+
+    def _store_point_only(
+        self, ident: PredictionIdentity, point: np.ndarray
     ) -> list[dict[str, str]]:
         pt32 = point.astype(np.float32)
-        lo = pt32 - floor[None, :].astype(np.float32)
-        hi = pt32 + floor[None, :].astype(np.float32)
-        q_arr = np.stack([lo, pt32, hi], axis=-1).astype(np.float32)
-        self.cache.store(identity, pt32, q_arr)
-        bdir = self.cache.root / identity.cache_key()
+        q_nan = np.full(pt32.shape + (3,), np.nan, dtype=np.float32)
+        self.cache.store(ident, pt32, q_nan)
+        bdir = self.cache.root / ident.cache_key()
         return [
             {"path": str(bdir / fn), "sha256": sha256_file(bdir / fn)}
             for fn in ("median.npy", "quantiles.npy", "manifest.json")
         ]
+
+    def _bundle_artifacts(
+        self, ident: PredictionIdentity
+    ) -> list[dict[str, str]]:
+        bdir = self.cache.root / ident.cache_key()
+        return [
+            {"path": str(bdir / fn), "sha256": sha256_file(bdir / fn)}
+            for fn in ("median.npy", "quantiles.npy", "manifest.json")
+        ]
+
+    def _predict_with_incremental_reuse(
+        self,
+        comp_key: str,
+        origins: np.ndarray,
+        compute_subset_fn: Any,
+    ) -> np.ndarray:
+        """Reuse prior origin predictions via previous_eval_dir."""
+        if (
+            self.previous_eval_dir is not None
+            and self.invalidation is not None
+            and (
+                self.previous_eval_dir
+                / "artifacts"
+                / "predictions_incumbent.json"
+            ).is_file()
+        ):
+            prev_ref = json.loads(
+                (
+                    self.previous_eval_dir
+                    / "artifacts"
+                    / "predictions_incumbent.json"
+                ).read_text(encoding="utf-8")
+            )
+            prev_key = (prev_ref.get("cache_keys") or {}).get(comp_key)
+            prev_cache = PredictionCache(
+                self.previous_eval_dir / "prediction_cache"
+            )
+            prev_prep = np.load(
+                self.previous_eval_dir / "artifacts" / "causal_prep.npz"
+            )
+            prev_origins = prev_prep["origins"]
+            if (
+                prev_key
+                and (prev_cache.root / prev_key / "median.npy").is_file()
+            ):
+                prev_med = np.load(
+                    prev_cache.root / prev_key / "median.npy",
+                    allow_pickle=False,
+                )
+                out, counts = incremental_reuse_arrays(
+                    prev_origins,
+                    prev_med,
+                    origins,
+                    compute_subset_fn,
+                    self.invalidation,
+                )
+                self.counters.reused_origins += counts["reused_origins"]
+                self.counters.recomputed_origins += counts[
+                    "recomputed_origins"
+                ]
+                return out
+        return compute_subset_fn(origins)
 
     def _stage_predictions(
         self, actions: dict[str, str], config: dict[str, Any]
@@ -636,6 +726,7 @@ class PersonalizedAegisHooks:
                     lgbm_names,
                     data_fp,
                     origins,
+                    uncertainty_kind="point_only",
                 ),
                 "recent": self._comp_identity(
                     "lgbm_recent",
@@ -644,6 +735,7 @@ class PersonalizedAegisHooks:
                     lgbm_names,
                     data_fp,
                     origins,
+                    uncertainty_kind="point_only",
                 ),
                 "parent": self._comp_identity(
                     "lgbm_parent",
@@ -652,6 +744,7 @@ class PersonalizedAegisHooks:
                     lgbm_names,
                     data_fp,
                     origins,
+                    uncertainty_kind="point_only",
                 ),
                 "lstm": self._comp_identity(
                     "contextual_lstm",
@@ -660,6 +753,7 @@ class PersonalizedAegisHooks:
                     lstm_names,
                     data_fp,
                     origins,
+                    uncertainty_kind="point_only",
                 ),
                 "ensemble": self._comp_identity(
                     "equal_ensemble",
@@ -668,57 +762,156 @@ class PersonalizedAegisHooks:
                     lgbm_names + lstm_names,
                     data_fp,
                     origins,
+                    uncertainty_kind="point_only",
                 ),
             }
-            loaded = {k: self.cache.load(ident) for k, ident in ids.items()}
-            artifacts: list[dict[str, str]] = []
-            if all(v is not None for v in loaded.values()):
-                self.counters.cache_hits += len(loaded)
-                arrays = {k: loaded[k].median for k in ids}  # type: ignore[union-attr]
-                for ident in ids.values():
-                    bdir = self.cache.root / ident.cache_key()
-                    for fn in ("median.npy", "quantiles.npy", "manifest.json"):
-                        artifacts.append(
-                            {
-                                "path": str(bdir / fn),
-                                "sha256": sha256_file(bdir / fn),
-                            }
+
+            origin_to_idx = {int(o): idx for idx, o in enumerate(origins)}
+            broad_arr = self._try_load(ids["broad"])
+            recent_arr = self._try_load(ids["recent"])
+            parent_arr = self._try_load(ids["parent"])
+            lstm_arr = self._try_load(ids["lstm"])
+            ens_arr = self._try_load(ids["ensemble"])
+
+            if parent_arr is None:
+                if broad_arr is None:
+
+                    def _run_broad(sub_o: np.ndarray) -> np.ndarray:
+                        self.counters.lgbm_broad_inferences += 1
+                        idx = np.asarray(
+                            [origin_to_idx[int(o)] for o in sub_o],
+                            dtype=np.int64,
                         )
-            else:
-                self.counters.cache_misses += 1
-                self.counters.lgbm_inferences += 1
-                self.counters.lstm_inferences += 1
-                broad_p = predict_components(side["broad"], features)[
-                    "ensemble"
-                ]
-                recent_p = predict_components(side["recent"], features)[
-                    "ensemble"
-                ]
-                parent = predict_blend(broad_p, recent_p, side["weights"])
-                neural = predict_lstm(
-                    side["checkpoint"],
-                    windows,
-                    side["sidecar"]["names"],
-                    side["sidecar"],
-                )
-                blended = blend_equal(parent, neural)
-                arrays = {
-                    "broad": broad_p,
-                    "recent": recent_p,
-                    "parent": parent,
-                    "lstm": neural,
-                    "ensemble": blended,
-                }
-                for k, ident in ids.items():
-                    artifacts.extend(
-                        self._store_component(ident, arrays[k], side["floor"])
+                        return predict_components(
+                            side["broad"], features[idx]
+                        )["ensemble"]
+
+                    broad_arr = self._predict_with_incremental_reuse(
+                        "broad", origins, _run_broad
                     )
+                    self._store_point_only(ids["broad"], broad_arr)
+                if recent_arr is None:
+
+                    def _run_recent(sub_o: np.ndarray) -> np.ndarray:
+                        self.counters.lgbm_recent_inferences += 1
+                        idx = np.asarray(
+                            [origin_to_idx[int(o)] for o in sub_o],
+                            dtype=np.int64,
+                        )
+                        return predict_components(
+                            side["recent"], features[idx]
+                        )["ensemble"]
+
+                    recent_arr = self._predict_with_incremental_reuse(
+                        "recent", origins, _run_recent
+                    )
+                    self._store_point_only(ids["recent"], recent_arr)
+                self.counters.lgbm_parent_blends += 1
+                parent_arr = predict_blend(
+                    broad_arr, recent_arr, side["weights"]
+                )
+                self._store_point_only(ids["parent"], parent_arr)
+
+            if lstm_arr is None:
+
+                def _run_lstm(sub_o: np.ndarray) -> np.ndarray:
+                    self.counters.lstm_inferences += 1
+                    idx = np.asarray(
+                        [origin_to_idx[int(o)] for o in sub_o], dtype=np.int64
+                    )
+                    return predict_lstm(
+                        side["checkpoint"],
+                        windows[idx],
+                        side["sidecar"]["names"],
+                        side["sidecar"],
+                    )
+
+                lstm_arr = self._predict_with_incremental_reuse(
+                    "lstm", origins, _run_lstm
+                )
+                self._store_point_only(ids["lstm"], lstm_arr)
+
+            if ens_arr is None:
+                self.counters.ensemble_blends += 1
+                ens_arr = blend_equal(parent_arr, lstm_arr)
+                self._store_point_only(ids["ensemble"], ens_arr)
+
+            artifacts: list[dict[str, str]] = []
+            for ident in ids.values():
+                artifacts.extend(self._bundle_artifacts(ident))
+
+            short_keys: dict[str, str] = {}
+            if (
+                self.short_horizon_dir is not None
+                and self.short_horizon_dir.is_dir()
+            ):
+                sh_hashes = _short_horizon_hashes(self.short_horizon_dir)
+                short_ids: dict[str, tuple[PredictionIdentity, int, str]] = {}
+                for skey, _, step_idx, stem in _SHORT_STEMS:
+                    art_p = self.short_horizon_dir / f"{stem}.bundle.json"
+                    man_p = self.short_horizon_dir / f"{stem}.manifest_v2.json"
+                    if not art_p.is_file() or not man_p.is_file():
+                        continue
+                    b_hash = sh_hashes[f"{stem}.bundle.json"]
+                    s_id = self._comp_identity(
+                        skey,
+                        b_hash,
+                        "lightgbm_short_v1",
+                        (skey,),
+                        data_fp,
+                        origins,
+                        horizon=1,
+                        uncertainty_kind="native_quantiles",
+                        allow_missing=True,
+                    )
+                    short_ids[skey] = (s_id, step_idx, stem)
+
+                missing_shorts = {
+                    k: v
+                    for k, v in short_ids.items()
+                    if self._try_load_bundle(v[0]) is None
+                }
+                if missing_shorts:
+                    from ml_research.artifacts import load_frozen_bundle
+                    from ml_research.config import Phase1Config
+                    from ml_research.features import build_feature_matrix
+
+                    p1_cfg = Phase1Config()
+                    x_full, feat_names, _ = build_feature_matrix(
+                        self._tables(), origins, p1_cfg
+                    )
+                    name_map = {n: i for i, n in enumerate(feat_names)}
+                    for skey, (s_id, _, stem) in missing_shorts.items():
+                        self.counters.short_horizon_inferences += 1
+                        art_p = self.short_horizon_dir / f"{stem}.bundle.json"
+                        man_p = (
+                            self.short_horizon_dir / f"{stem}.manifest_v2.json"
+                        )
+                        bundle = load_frozen_bundle(art_p, man_p, p1_cfg)
+                        x = x_full[
+                            :, [name_map[c] for c in bundle.feature_names]
+                        ]
+                        pt, lo, hi, abstain, _ = bundle.predict(x)
+                        pt_v = np.where(abstain, np.nan, pt)[:, None].astype(
+                            np.float32
+                        )
+                        lo_v = np.where(abstain, np.nan, lo).astype(np.float32)
+                        hi_v = np.where(abstain, np.nan, hi).astype(np.float32)
+                        q_v = np.stack([lo_v, pt_v[:, 0], hi_v], axis=-1)[
+                            :, None, :
+                        ].astype(np.float32)
+                        self.cache.store(s_id, pt_v, q_v)
+                for skey, (s_id, _, _) in short_ids.items():
+                    short_keys[skey] = s_id.cache_key()
+                    artifacts.extend(self._bundle_artifacts(s_id))
+
             ref_art = _write_json(
                 self.artifacts_dir / "predictions_incumbent.json",
                 {
                     "cache_keys": {
                         k: ident.cache_key() for k, ident in ids.items()
                     },
+                    "short_horizon_keys": short_keys,
                     "origin_count": int(origins.size),
                     "ordered_origins_sha256": ids[
                         "ensemble"
@@ -727,7 +920,7 @@ class PersonalizedAegisHooks:
             )
             artifacts.append(ref_art)
             out["incumbent"] = {
-                "schema": "aegis.real_pred_ref.v2",
+                "schema": "aegis.real_pred_ref.v3",
                 "origin_count": int(origins.size),
                 "ordered_origins_sha256": ids[
                     "ensemble"
@@ -741,7 +934,7 @@ class PersonalizedAegisHooks:
                 {"status": "not_promoted"},
             )
             out["challenger"] = {
-                "schema": "aegis.real_pred_ref.v2",
+                "schema": "aegis.real_pred_ref.v3",
                 "content_sha256": art["sha256"],
                 "artifacts": [art],
             }
@@ -757,6 +950,45 @@ class PersonalizedAegisHooks:
         for k, key in ref["cache_keys"].items():
             bdir = self.cache.root / key
             out[k] = np.load(bdir / "median.npy", allow_pickle=False)
+        return out
+
+    def _load_cached_short_horizon(self, y_true: np.ndarray) -> dict[str, Any]:
+        ref = json.loads(
+            (self.artifacts_dir / "predictions_incumbent.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        skeys = ref.get("short_horizon_keys") or {}
+        out: dict[str, Any] = {}
+        for skey, label, step_idx, stem in _SHORT_STEMS:
+            key = skeys.get(skey)
+            if not key:
+                continue
+            bdir = self.cache.root / key
+            pt = np.load(bdir / "median.npy", allow_pickle=False)[:, 0].astype(
+                np.float64
+            )
+            qs = np.load(bdir / "quantiles.npy", allow_pickle=False)[
+                :, 0, :
+            ].astype(np.float64)
+            lo, hi = qs[:, 0], qs[:, 2]
+            yt = y_true[:, step_idx].astype(np.float64)
+            ok = np.isfinite(yt) & np.isfinite(pt)
+            abstain_rate = float(np.mean(~np.isfinite(pt)))
+            if not np.any(ok):
+                out[label] = {"status": "NO_ELIGIBLE_CELLS", "n": 0}
+                continue
+            err = pt[ok] - yt[ok]
+            cov = float(np.mean((yt[ok] >= lo[ok]) & (yt[ok] <= hi[ok])))
+            out[label] = {
+                "model_id": stem,
+                "n": int(np.sum(ok)),
+                "mae": round(float(np.mean(np.abs(err))), 4),
+                "rmse": round(float(np.sqrt(np.mean(err**2))), 4),
+                "bias": round(float(np.mean(err)), 4),
+                "interval_coverage": round(cov, 4),
+                "abstain_rate": round(abstain_rate, 4),
+            }
         return out
 
     def _stage_ensemble(
@@ -836,15 +1068,9 @@ class PersonalizedAegisHooks:
                     high=cal["high"],
                 ),
             }
-            if (
-                self.short_horizon_dir is not None
-                and self.short_horizon_dir.is_dir()
-            ):
-                metrics["short_horizon_lightgbm"] = (
-                    _evaluate_short_horizon_bundles(
-                        self.short_horizon_dir, tables, origins, y_true
-                    )
-                )
+            sh_metrics = self._load_cached_short_horizon(y_true)
+            if sh_metrics:
+                metrics["short_horizon_lightgbm"] = sh_metrics
             art = _write_json(self.artifacts_dir / "metrics.json", metrics)
             out["metrics"] = {
                 "schema": "aegis.real_metrics.v1",
@@ -924,6 +1150,9 @@ def build_personalized_graph(
     processed_dir: Path,
     epoch_dir: Path,
     short_horizon_dir: Path | None = None,
+    previous_eval_dir: Path | None = None,
+    invalidation: dict[str, Any] | None = None,
+    allow_synthetic_epoch: bool = False,
     allow_acceptance: bool = False,
 ) -> tuple[StageGraph, PersonalizedAegisHooks]:
     """Create a content-addressed personalized research StageGraph."""
@@ -934,6 +1163,9 @@ def build_personalized_graph(
         processed_dir=proc_p,
         epoch_dir=epoch_p,
         short_horizon_dir=short_horizon_dir,
+        previous_eval_dir=previous_eval_dir,
+        invalidation=invalidation,
+        allow_synthetic_epoch=allow_synthetic_epoch,
     )
     table_hashes = {
         p.name: sha256_file(p) for p in sorted(proc_p.glob("*.parquet"))
@@ -947,6 +1179,7 @@ def build_personalized_graph(
     bound_cfg["incumbent"] = {
         **dict(config.get("incumbent") or {}),
         "epoch_sha256": epoch_sha,
+        "short_horizon_hashes": _short_horizon_hashes(short_horizon_dir),
     }
     bound_cfg["predictions"] = {
         **dict(config.get("predictions") or {}),

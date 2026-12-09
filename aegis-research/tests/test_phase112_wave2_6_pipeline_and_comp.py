@@ -55,6 +55,8 @@ def _comp_rec(**overrides: object) -> ComparativeForecastRecord:
         synthetic=False,
         artifact_sha256="a" * 64,
         native_forecast_generated_utc=t0 + 5,
+        native_forecast_available_utc=t0 + 10,
+        outcome_available_utc=(t0 + 305, t0 + 605),
     )
     base.update(overrides)
     return ComparativeForecastRecord(**base)  # type: ignore[arg-type]
@@ -82,6 +84,7 @@ def test_hardened_complementarity_rejects_unverified_auth_and_bad_records() -> (
     auth = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
+        "independent_review_signoff": "verified",
         "archive_sha256": compute_archive_sha256([rec, conflict]),
     }
     res = evaluate_complementarity(

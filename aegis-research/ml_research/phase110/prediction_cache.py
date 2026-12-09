@@ -72,6 +72,7 @@ class PredictionIdentity:
     quantiles: tuple[float, ...]
     allow_missing: bool = False
     median_is_calibrated_point: bool = False
+    uncertainty_kind: str = "native_quantiles"
 
     def cache_key(self) -> str:
         raw = _canonical(self.as_dict()).encode("utf-8")
@@ -102,6 +103,7 @@ class PredictionIdentity:
             "median_is_calibrated_point": bool(
                 self.median_is_calibrated_point
             ),
+            "uncertainty_kind": str(self.uncertainty_kind),
         }
 
 
@@ -123,6 +125,7 @@ def make_identity(
     implementation_version: str = IMPLEMENTATION_VERSION,
     allow_missing: bool = False,
     median_is_calibrated_point: bool = False,
+    uncertainty_kind: str = "native_quantiles",
 ) -> PredictionIdentity:
     """Hash origins here so the stored identity does not keep the times."""
     if precision not in _DTYPES:
@@ -159,6 +162,7 @@ def make_identity(
         quantiles=tuple(float(item) for item in quantiles),
         allow_missing=bool(allow_missing),
         median_is_calibrated_point=bool(median_is_calibrated_point),
+        uncertainty_kind=str(uncertainty_kind),
     )
 
 
@@ -246,6 +250,17 @@ class PredictionCache:
             return None
         self.hits += 1
         return loaded
+
+    def quarantine(self, key: str) -> Path | None:
+        """Move an incomplete or corrupt bundle out of active cache."""
+        dest = self.root / key
+        if not dest.exists():
+            return None
+        q_dir = self.root / ".quarantine"
+        q_dir.mkdir(parents=True, exist_ok=True)
+        target = q_dir / f"{key}.{time.monotonic_ns()}"
+        os.replace(dest, target)
+        return target
 
     def inspect(self) -> list[dict[str, Any]]:
         """Status of each published or abandoned directory. No array bytes."""
@@ -460,11 +475,16 @@ def _check_shapes(
     med_nan = np.isnan(median)
     q_nan = np.isnan(quantiles)
     if not identity.allow_missing:
-        if med_nan.any() or q_nan.any():
+        if identity.uncertainty_kind in ("point_only", "unavailable"):
+            if med_nan.any():
+                raise ValueError(
+                    "Missing/NaN median predictions require allow_missing=True."
+                )
+        elif med_nan.any() or q_nan.any():
             raise ValueError(
                 "Missing/NaN predictions require allow_missing=True."
             )
-    else:
+    elif identity.uncertainty_kind not in ("point_only", "unavailable"):
         for q_idx in range(quantiles.shape[2]):
             if not np.array_equal(med_nan, q_nan[..., q_idx]):
                 raise ValueError(

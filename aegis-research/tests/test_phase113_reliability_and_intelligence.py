@@ -34,6 +34,7 @@ def _make_synthetic_epoch(root: Path) -> Path:
         ("feature_schema.json", '{"names": ["f0"]}'),
         ("calibration.json", '{"offsets": [0.0], "floor": [1.0]}'),
         ("eligibility.json", '{"ok": true}'),
+        ("calibration/equal_weight_baseline.npz", "stub"),
         ("ensemble/parent_blend_weights.npy", "stub"),
         ("lstm/model.pt", "stub"),
         ("lstm/model.sidecar.json", '{"spec": {"context_length": 288}}'),
@@ -60,12 +61,17 @@ def test_verify_sealed_epoch_fails_closed_on_missing_or_tampered(
     tmp_path: Path,
 ) -> None:
     epoch = _make_synthetic_epoch(tmp_path / "epoch")
-    assert verify_sealed_epoch(epoch)["epoch_id"] == "phase19_baseline_epoch"
+    with pytest.raises(EpochContractError, match="allow_synthetic"):
+        verify_sealed_epoch(epoch)
+    assert (
+        verify_sealed_epoch(epoch, allow_synthetic=True)["epoch_id"]
+        == "phase19_baseline_epoch"
+    )
 
     # Tamper weight file -> fail closed
     (epoch / "lstm/model.pt").write_text("tampered", encoding="utf-8")
     with pytest.raises(EpochContractError, match="integrity"):
-        verify_sealed_epoch(epoch)
+        verify_sealed_epoch(epoch, allow_synthetic=True)
 
     # Empty files dict -> fail closed
     man = json.loads(
@@ -76,7 +82,7 @@ def test_verify_sealed_epoch_fails_closed_on_missing_or_tampered(
         json.dumps(man), encoding="utf-8"
     )
     with pytest.raises(EpochContractError, match="non-empty files"):
-        verify_sealed_epoch(epoch)
+        verify_sealed_epoch(epoch, allow_synthetic=True)
 
 
 def test_incremental_reuse_arrays_exact_parity() -> None:
@@ -154,10 +160,11 @@ def test_complementarity_digest_and_mixed_class_refusal() -> None:
         synthetic=False,
         artifact_sha256="a" * 64,
         native_forecast_generated_utc=t0 + 5,
+        native_forecast_available_utc=t0 + 10,
         outcome_available_utc=(
-            t0 + 5,
+            t0 + 305,
             t0 + 650,
-        ),  # step 0 available before gen
+        ),
     )
     r2 = ComparativeForecastRecord(
         **{
@@ -166,9 +173,10 @@ def test_complementarity_digest_and_mixed_class_refusal() -> None:
             "forecast_generated_utc": t0 + 3610,
             "forecast_available_utc": t0 + 3615,
             "native_forecast_generated_utc": t0 + 3605,
+            "native_forecast_available_utc": t0 + 3610,
             "target_utc": (t0 + 3900, t0 + 4200),
             "native_target_utc": (t0 + 3900, t0 + 4200),
-            "outcome_available_utc": (t0 + 3605, t0 + 4250),
+            "outcome_available_utc": (t0 + 3905, t0 + 4250),
             "evidence_class": "previously_inspected_historical_replay",
         }
     )
@@ -189,6 +197,7 @@ def test_complementarity_digest_and_mixed_class_refusal() -> None:
     good_auth = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
+        "independent_review_signoff": "verified",
         "archive_sha256": compute_archive_sha256([r1, r2]),
     }
     mixed = evaluate_complementarity(
@@ -200,13 +209,22 @@ def test_complementarity_digest_and_mixed_class_refusal() -> None:
     assert mixed["reason"] == "mixed_evidence_classes_refused"
 
     # Single-class with per-target availability: only step 1 is matched (1 cell)
+    r1_partial = ComparativeForecastRecord(
+        **{
+            **r1.__dict__,
+            "forecast_generated_utc": t0 + 320,
+            "forecast_available_utc": t0 + 325,
+            "outcome_available_utc": (t0 + 305, t0 + 650),
+        }
+    )
     auth_single = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
-        "archive_sha256": compute_archive_sha256([r1]),
+        "independent_review_signoff": "verified",
+        "archive_sha256": compute_archive_sha256([r1_partial]),
     }
     single = evaluate_complementarity(
-        [r1],
+        [r1_partial],
         is_real_authorized_archive=True,
         authorization_manifest=auth_single,
     )

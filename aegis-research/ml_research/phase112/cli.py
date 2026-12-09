@@ -29,6 +29,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_eval.add_argument("--root", type=Path, required=True)
     p_eval.add_argument("--processed", type=Path, required=True)
     p_eval.add_argument("--epoch", type=Path, required=True)
+    p_eval.add_argument("--short-horizon-dir", type=Path, default=None)
     p_eval.add_argument("--resume", action="store_true")
     p_eval.add_argument("--acceptance", action="store_true")
 
@@ -63,6 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cfg,
         processed_dir=args.processed,
         epoch_dir=args.epoch,
+        short_horizon_dir=args.short_horizon_dir,
         allow_acceptance=args.acceptance,
     )
     out = graph.execute(resume=args.resume)

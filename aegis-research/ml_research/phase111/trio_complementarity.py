@@ -21,6 +21,14 @@ import numpy as np
 from ml_research.phase18.paired import time_block_ci
 
 NATIVE_SCENARIOS: tuple[str, ...] = ("IOB", "COB", "UAM", "ZT")
+ALLOWED_EVIDENCE_CLASSES: frozenset[str] = frozenset(
+    {
+        "synthetic_engineering",
+        "previously_inspected_historical_replay",
+        "post_freeze_replay",
+        "genuine_prospective",
+    }
+)
 NOT_MEASURED_STATUS = "REAL_TRIO_COMPLEMENTARITY_NOT_MEASURED"
 CONTRACT_VERSION = "phase111.trio_complementarity.v1"
 
@@ -47,6 +55,7 @@ class ComparativeForecastRecord:
     synthetic: bool = True
     artifact_sha256: str = "synthetic-artifact"
     native_forecast_generated_utc: int | None = None
+    native_forecast_available_utc: int | None = None
     outcome_available_utc: tuple[int | None, ...] | None = None
 
 
@@ -56,6 +65,8 @@ def validate_record_provenance(
     """Verify timestamps, identities, intervals, and array alignment."""
     if rec.native_scenario not in NATIVE_SCENARIOS:
         return False, f"unknown_scenario:{rec.native_scenario}"
+    if rec.evidence_class not in ALLOWED_EVIDENCE_CLASSES:
+        return False, f"invalid_evidence_class:{rec.evidence_class}"
     if not rec.native_software_id or not rec.aegis_model_id:
         return False, "missing_model_or_software_id"
     if not rec.artifact_sha256:
@@ -64,11 +75,22 @@ def validate_record_provenance(
         return False, "generated_before_origin"
     if not rec.synthetic and rec.native_forecast_generated_utc is None:
         return False, "missing_native_forecast_generated_utc"
+    if not rec.synthetic and rec.native_forecast_available_utc is None:
+        return False, "missing_native_forecast_available_utc"
+    if not rec.synthetic and rec.outcome_available_utc is None:
+        return False, "missing_per_target_outcome_availability"
     if (
         rec.native_forecast_generated_utc is not None
         and rec.native_forecast_generated_utc < rec.origin_utc
     ):
         return False, "native_generated_before_origin"
+    if (
+        rec.native_forecast_available_utc is not None
+        and rec.native_forecast_generated_utc is not None
+        and rec.native_forecast_available_utc
+        < rec.native_forecast_generated_utc
+    ):
+        return False, "native_available_before_generated"
     if rec.forecast_available_utc < rec.forecast_generated_utc:
         return False, "available_before_generated"
     n_aegis = len(rec.target_utc)
@@ -96,18 +118,26 @@ def validate_record_provenance(
             return False, "target_not_after_origin"
         if idx > 0 and t_val <= rec.target_utc[idx - 1]:
             return False, "targets_not_increasing"
-        if (
-            not rec.aegis_abstain[idx]
-            and np.isfinite(rec.aegis_point[idx])
-            and np.isfinite(rec.aegis_q05[idx])
-            and np.isfinite(rec.aegis_q95[idx])
-        ):
+        if not rec.aegis_abstain[idx]:
             if not (
+                np.isfinite(rec.aegis_point[idx])
+                and np.isfinite(rec.aegis_q05[idx])
+                and np.isfinite(rec.aegis_q95[idx])
+            ):
+                if not rec.synthetic:
+                    return False, "missing_or_malformed_uncertainty"
+            elif not (
                 rec.aegis_q05[idx]
                 <= rec.aegis_point[idx]
                 <= rec.aegis_q95[idx]
             ):
                 return False, "inconsistent_interval_bounds"
+        if rec.outcome_available_utc is not None:
+            avail_i = rec.outcome_available_utc[idx]
+            if avail_i is not None and avail_i < t_val:
+                return False, "outcome_available_before_target"
+    if not rec.synthetic and rec.forecast_generated_utc >= rec.target_utc[-1]:
+        return False, "forecast_generated_after_targets"
     if len(rec.native_point) != len(rec.native_target_utc) or len(
         rec.native_available
     ) != len(rec.native_target_utc):
@@ -136,6 +166,8 @@ def _authorization_valid(
     if not auth.get("study_id") or not auth.get("archive_sha256"):
         return False
     if auth.get("consent") != "granted_for_observational_research_only":
+        return False
+    if auth.get("independent_review_signoff") != "verified":
         return False
     if not records or any(r.synthetic for r in records):
         return False
@@ -324,7 +356,15 @@ def _score_scenario(
                 cutoff_h = max(
                     rec.forecast_generated_utc, rec.forecast_available_utc
                 )
-                out_avail_ok = avail_h is not None and avail_h > cutoff_h
+                if rec.native_forecast_generated_utc is not None:
+                    cutoff_h = max(cutoff_h, rec.native_forecast_generated_utc)
+                if rec.native_forecast_available_utc is not None:
+                    cutoff_h = max(cutoff_h, rec.native_forecast_available_utc)
+                out_avail_ok = (
+                    avail_h is not None
+                    and avail_h > cutoff_h
+                    and rec.target_utc[h] > rec.forecast_generated_utc
+                )
             if (
                 a_ok
                 and n_ok
