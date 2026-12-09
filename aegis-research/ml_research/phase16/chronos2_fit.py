@@ -85,6 +85,9 @@ def fit_locked_chronos2(
     num_steps: int,
     batch_size: int,
     learning_rate: float,
+    lora_config: Any | None = None,
+    extra_callbacks: Sequence[Any] | None = None,
+    trainer_kwargs: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Fit a copy. The caller's pipeline object stays the pretrained control."""
     assert_chronos_version()
@@ -118,23 +121,34 @@ def fit_locked_chronos2(
                 self.losses.append(float(payload["loss"]))
 
     loss_log = _LossLog()
+    callbacks: list[Any] = [loss_log]
+    if extra_callbacks:
+        callbacks.extend(extra_callbacks)
+    fit_kwargs: dict[str, Any] = {
+        "prediction_length": horizon,
+        "validation_inputs": validation,
+        "finetune_mode": finetune_mode,
+        "context_length": context,
+        "min_past": context,
+        "learning_rate": learning_rate,
+        "num_steps": num_steps,
+        "batch_size": batch_size,
+        "output_dir": dest,
+        "disable_data_parallel": True,
+        "callbacks": callbacks,
+        "report_to": "none",
+    }
+    if lora_config is not None:
+        if finetune_mode != "lora":
+            raise LoRAGuardError(
+                "lora_config is only valid when finetune_mode='lora'."
+            )
+        fit_kwargs["lora_config"] = lora_config
+    if trainer_kwargs:
+        fit_kwargs.update(trainer_kwargs)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        finetuned = pipeline.fit(
-            prepared,
-            prediction_length=horizon,
-            validation_inputs=validation,
-            finetune_mode=finetune_mode,
-            context_length=context,
-            min_past=context,
-            learning_rate=learning_rate,
-            num_steps=num_steps,
-            batch_size=batch_size,
-            output_dir=dest,
-            disable_data_parallel=True,
-            callbacks=[loss_log],
-            report_to="none",
-        )
+        finetuned = pipeline.fit(prepared, **fit_kwargs)
     messages = [_public_warning(str(item.message)) for item in caught]
     for text in messages:
         if "Falling back" in text:
@@ -156,6 +170,35 @@ def fit_locked_chronos2(
     }
     if finetune_mode == "lora":
         info["lora"] = assert_lora_model(finetuned.model)
+        info["lora_config"] = _public_lora(lora_config)
     else:
         info["parameters"] = _parameter_counts(finetuned.model)
+    exported: list[dict[str, Any]] = []
+    for callback in callbacks:
+        export = getattr(callback, "export_public", None)
+        if export is not None:
+            exported.append(export())
+    if exported:
+        info["callback_exports"] = exported
     return finetuned, info
+
+
+def _public_lora(config: Any | None) -> dict[str, Any]:
+    """LoRA hyperparameters only. Adapter weights stay on disk."""
+    if config is None:
+        return {"source": "chronos_default"}
+    if isinstance(config, dict):
+        return {
+            "r": int(config.get("r", 0)),
+            "lora_alpha": int(config.get("lora_alpha", 0)),
+            "target_modules": [
+                str(name) for name in config.get("target_modules", ())
+            ],
+        }
+    return {
+        "r": int(getattr(config, "r", 0)),
+        "lora_alpha": int(getattr(config, "lora_alpha", 0)),
+        "target_modules": [
+            str(name) for name in getattr(config, "target_modules", ())
+        ],
+    }

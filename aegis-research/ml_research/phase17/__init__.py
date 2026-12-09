@@ -1,7 +1,8 @@
-"""Phase 1.7 Wave 1 research contracts.
+"""Phase 1.7 research contracts.
 
-Protocol identity, content-addressed caches, causal sequence channels,
-and complete LightGBM trajectories. Prior freeze epochs stay read-only.
+Wave 1: protocol identity, content-addressed caches, causal sequences,
+and complete LightGBM trajectories. Wave 2A: Chronos-2 personalization
+screens. Prior freeze epochs stay read-only.
 """
 
 from ml_research.phase17.protocol import (
