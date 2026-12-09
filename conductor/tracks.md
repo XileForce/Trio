@@ -23,3 +23,7 @@
 ---
 - [x] **Track: Phase 1.11 & 2H — Research Pipeline Integration, Robust Model Intelligence and Trio Complementarity**
   *Link: [./tracks/phase1_11_2h_integration_20261209/index.md](./tracks/phase1_11_2h_integration_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.12 & 2I — Incremental Data Intelligence and Research Pipeline Verification**
+  *Link: [./tracks/phase1_12_2i_incremental_20261209/index.md](./tracks/phase1_12_2i_incremental_20261209/index.md)*

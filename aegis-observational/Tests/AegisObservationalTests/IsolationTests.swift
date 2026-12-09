@@ -35,8 +35,8 @@ final class IsolationTests: XCTestCase {
         ]
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            for line in text.split(separator: "\n") {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
+            for line in text.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard trimmed.hasPrefix("import ") else { continue }
                 let module = trimmed.dropFirst("import ".count).trimmingCharacters(in: .whitespaces)
                 XCTAssertTrue(

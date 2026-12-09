@@ -110,20 +110,14 @@ class RealResearchHooks:
         n_rows = int(snap_cfg.get("rows", 256))
         horizon = int(snap_cfg.get("horizon", 4))
         seed = int(snap_cfg.get("seed", 42))
-        if self.source_dir is not None and self.source_dir.is_dir():
-            files = sorted(p for p in self.source_dir.iterdir() if p.is_file())
-            file_hashes = [
-                {
-                    "name": p.name,
-                    "size": p.stat().st_size,
-                    "sha256": _sha256_file(p),
-                }
-                for p in files
-            ]
-            source_kind = "local_snapshot"
-        else:
-            file_hashes = []
-            source_kind = "synthetic_research"
+        if self.source_dir is not None:
+            raise RuntimeError(
+                "RealResearchHooks is a synthetic orchestration harness and "
+                "must not be used with a real source_dir; use "
+                "ml_research.phase112.real_pipeline instead."
+            )
+        file_hashes: list[dict[str, Any]] = []
+        source_kind = "synthetic_integration_harness"
         rng = np.random.default_rng(seed)
         origins = np.arange(n_rows, dtype=np.int64) * 300 + 1_700_000_000
         glucose = (
@@ -131,13 +125,13 @@ class RealResearchHooks:
             + 20.0 * np.sin(np.linspace(0.0, 8.0 * np.pi, n_rows))
             + rng.normal(0.0, 4.0, size=n_rows)
         ).astype(np.float32)
-        targets = np.stack(
-            [
-                np.roll(glucose, -(h + 1)) + rng.normal(0.0, 1.5, size=n_rows)
-                for h in range(horizon)
-            ],
-            axis=1,
-        ).astype(np.float32)
+        targets = np.full((n_rows, horizon), np.nan, dtype=np.float32)
+        for h in range(horizon):
+            shift = h + 1
+            if shift < n_rows:
+                targets[: n_rows - shift, h] = (
+                    glucose[shift:] + rng.normal(0.0, 1.5, size=n_rows - shift)
+                ).astype(np.float32)
         npz_art = _write_npz(
             self.artifacts_dir / "source_snapshot.npz",
             origins=origins,

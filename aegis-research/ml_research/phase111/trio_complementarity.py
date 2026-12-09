@@ -43,16 +43,28 @@ class ComparativeForecastRecord:
     evidence_class: str
     aegis_abstain: tuple[bool, ...]
     synthetic: bool = True
+    artifact_sha256: str = "synthetic-artifact"
+    native_forecast_generated_utc: int | None = None
+    outcome_available_utc: tuple[int | None, ...] | None = None
 
 
 def validate_record_provenance(
     rec: ComparativeForecastRecord,
 ) -> tuple[bool, str | None]:
-    """Verify timestamps, scenario identity, and array length alignment."""
+    """Verify timestamps, identities, intervals, and array alignment."""
     if rec.native_scenario not in NATIVE_SCENARIOS:
         return False, f"unknown_scenario:{rec.native_scenario}"
+    if not rec.native_software_id or not rec.aegis_model_id:
+        return False, "missing_model_or_software_id"
+    if not rec.artifact_sha256:
+        return False, "missing_artifact_identity"
     if rec.forecast_generated_utc < rec.origin_utc:
         return False, "generated_before_origin"
+    if (
+        rec.native_forecast_generated_utc is not None
+        and rec.native_forecast_generated_utc < rec.origin_utc
+    ):
+        return False, "native_generated_before_origin"
     if rec.forecast_available_utc < rec.forecast_generated_utc:
         return False, "available_before_generated"
     n_aegis = len(rec.target_utc)
@@ -70,11 +82,28 @@ def validate_record_provenance(
         )
     ):
         return False, "aegis_length_mismatch"
+    if (
+        rec.outcome_available_utc is not None
+        and len(rec.outcome_available_utc) != n_aegis
+    ):
+        return False, "outcome_availability_length_mismatch"
     for idx, t_val in enumerate(rec.target_utc):
         if t_val <= rec.origin_utc:
             return False, "target_not_after_origin"
         if idx > 0 and t_val <= rec.target_utc[idx - 1]:
             return False, "targets_not_increasing"
+        if (
+            not rec.aegis_abstain[idx]
+            and np.isfinite(rec.aegis_point[idx])
+            and np.isfinite(rec.aegis_q05[idx])
+            and np.isfinite(rec.aegis_q95[idx])
+        ):
+            if not (
+                rec.aegis_q05[idx]
+                <= rec.aegis_point[idx]
+                <= rec.aegis_q95[idx]
+            ):
+                return False, "inconsistent_interval_bounds"
     if len(rec.native_point) != len(rec.native_target_utc) or len(
         rec.native_available
     ) != len(rec.native_target_utc):
@@ -84,28 +113,61 @@ def validate_record_provenance(
     return True, None
 
 
+def _authorization_valid(
+    auth: dict[str, Any] | None, records: Sequence[ComparativeForecastRecord]
+) -> bool:
+    if not isinstance(auth, dict):
+        return False
+    if not auth.get("study_id") or not auth.get("archive_sha256"):
+        return False
+    if auth.get("consent") != "granted_for_observational_research_only":
+        return False
+    if not records or any(r.synthetic for r in records):
+        return False
+    return True
+
+
 def evaluate_complementarity(
     records: Sequence[ComparativeForecastRecord],
     *,
     is_real_authorized_archive: bool = False,
+    authorization_manifest: dict[str, Any] | None = None,
     n_boot: int = 200,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Evaluate each native scenario separately against matched Aegis."""
+    if is_real_authorized_archive and not _authorization_valid(
+        authorization_manifest, records
+    ):
+        return {
+            "contract_version": CONTRACT_VERSION,
+            "status": NOT_MEASURED_STATUS,
+            "real_trio_complementarity": NOT_MEASURED_STATUS,
+            "reason": "authorization_manifest_missing_or_synthetic_present",
+            "scenarios": {},
+        }
     if not is_real_authorized_archive and not any(
         r.synthetic for r in records
     ):
         return {
             "contract_version": CONTRACT_VERSION,
             "status": NOT_MEASURED_STATUS,
+            "real_trio_complementarity": NOT_MEASURED_STATUS,
             "scenarios": {},
         }
 
     excluded: list[dict[str, Any]] = []
-    by_scenario: dict[str, list[ComparativeForecastRecord]] = {
-        s: [] for s in NATIVE_SCENARIOS
-    }
+    buckets: dict[tuple[str, int, str], list[ComparativeForecastRecord]] = {}
     for rec in records:
+        if is_real_authorized_archive and rec.synthetic:
+            excluded.append(
+                {
+                    "origin_utc": rec.origin_utc,
+                    "scenario": rec.native_scenario,
+                    "reason": "synthetic_in_real_archive",
+                }
+            )
+            continue
         ok, reason = validate_record_provenance(rec)
         if not ok:
             excluded.append(
@@ -116,16 +178,68 @@ def evaluate_complementarity(
                 }
             )
             continue
-        by_scenario[rec.native_scenario].append(rec)
+        key = (rec.evidence_class, rec.origin_utc, rec.native_scenario)
+        buckets.setdefault(key, []).append(rec)
+
+    by_scenario: dict[str, list[ComparativeForecastRecord]] = {
+        s: [] for s in NATIVE_SCENARIOS
+    }
+    evidence_classes_seen: set[str] = set()
+    duplicates_dropped = 0
+    conflicts_quarantined = 0
+    for key, group in sorted(buckets.items()):
+        if len(group) > 1:
+            first = group[0]
+            same = all(
+                r.aegis_point == first.aegis_point
+                and r.observed_outcome == first.observed_outcome
+                and r.native_point == first.native_point
+                for r in group[1:]
+            )
+            if not same:
+                conflicts_quarantined += 1
+                excluded.append(
+                    {
+                        "origin_utc": first.origin_utc,
+                        "scenario": first.native_scenario,
+                        "reason": "conflicting_duplicate_outcome_or_forecast",
+                    }
+                )
+                continue
+            duplicates_dropped += len(group) - 1
+        chosen = group[0]
+        evidence_classes_seen.add(chosen.evidence_class)
+        by_scenario[chosen.native_scenario].append(chosen)
+
+    if len(evidence_classes_seen) > 1:
+        excluded.append(
+            {
+                "origin_utc": None,
+                "scenario": None,
+                "reason": "mixed_evidence_classes_detected",
+            }
+        )
 
     scenarios_out: dict[str, Any] = {}
     for scenario in NATIVE_SCENARIOS:
-        rows = by_scenario[scenario]
+        rows = sorted(by_scenario[scenario], key=lambda item: item.origin_utc)
         if not rows:
             continue
         scenarios_out[scenario] = _score_scenario(
             scenario, rows, n_boot=n_boot, seed=seed
         )
+
+    valid_count = sum(len(v) for v in by_scenario.values())
+    if is_real_authorized_archive and valid_count == 0:
+        return {
+            "contract_version": CONTRACT_VERSION,
+            "status": NOT_MEASURED_STATUS,
+            "real_trio_complementarity": NOT_MEASURED_STATUS,
+            "n_conflicts_quarantined": conflicts_quarantined,
+            "n_excluded_records": len(excluded),
+            "excluded_reasons": excluded,
+            "scenarios": {},
+        }
 
     return {
         "contract_version": CONTRACT_VERSION,
@@ -138,7 +252,10 @@ def evaluate_complementarity(
             "MEASURED" if is_real_authorized_archive else NOT_MEASURED_STATUS
         ),
         "scenarios_averaged": False,
-        "n_valid_records": sum(len(v) for v in by_scenario.values()),
+        "evidence_classes": sorted(evidence_classes_seen),
+        "n_valid_records": valid_count,
+        "n_duplicates_dropped": duplicates_dropped,
+        "n_conflicts_quarantined": conflicts_quarantined,
         "n_excluded_records": len(excluded),
         "excluded_reasons": excluded,
         "scenarios": scenarios_out,
@@ -264,7 +381,7 @@ def _score_scenario(
                 np.mean(a_abs[i, matched[i]] - n_abs[i, matched[i]])
             )
     ok_rows = np.isfinite(row_diff)
-    ci_low, ci_high = time_block_ci(
+    ci_info = time_block_ci(
         row_diff[ok_rows],
         origins[ok_rows],
         6 * 3600,
@@ -302,7 +419,7 @@ def _score_scenario(
         "aegis_bias": round(float(np.mean(a_err)), 4),
         "native_bias": round(float(np.mean(n_err)), 4),
         "paired_mae_diff_aegis_minus_native": round(a_mae - n_mae, 4),
-        "paired_mae_diff_block_ci95": [ci_low, ci_high],
+        "paired_mae_diff_block_ci95": ci_info,
         "error_correlation": round(err_corr, 4)
         if err_corr is not None
         else None,
