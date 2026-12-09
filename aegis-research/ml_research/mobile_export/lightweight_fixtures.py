@@ -593,7 +593,12 @@ def _dump(document: dict[str, Any]) -> str:
 
 
 def write_fixture_bundle(directory: Path) -> dict[str, Any]:
-    """Write the three fixture files and return the manifest."""
+    """Write the golden and malformed fixtures and return the manifest.
+
+    The representative ensemble file is produced by
+    ``generate_representative_ensemble_fixture.py``. When those bytes are
+    already in ``directory``, this writer keeps them in the manifest.
+    """
     bundle = build_fixture_bundle()
     directory.mkdir(parents=True, exist_ok=True)
     golden_path = directory / "lightweight_golden_fixtures_v1.json"
@@ -602,19 +607,28 @@ def write_fixture_bundle(directory: Path) -> dict[str, Any]:
     malformed_bytes = _dump(bundle["malformed"]).encode("utf-8")
     golden_path.write_bytes(golden_bytes)
     malformed_path.write_bytes(malformed_bytes)
+    files = {
+        golden_path.name: {
+            "sha256": hashlib.sha256(golden_bytes).hexdigest(),
+            "bytes": len(golden_bytes),
+        },
+        malformed_path.name: {
+            "sha256": hashlib.sha256(malformed_bytes).hexdigest(),
+            "bytes": len(malformed_bytes),
+        },
+    }
+    ensemble_name = "representative_trajectory_ensemble_v1.json"
+    ensemble_path = directory / ensemble_name
+    if ensemble_path.is_file():
+        ensemble_bytes = ensemble_path.read_bytes()
+        files[ensemble_name] = {
+            "sha256": hashlib.sha256(ensemble_bytes).hexdigest(),
+            "bytes": len(ensemble_bytes),
+        }
     manifest = {
         "schema_version": "aegis.lightweight_fixtures_manifest.v1",
         "generator_version": GENERATOR_VERSION,
-        "files": {
-            golden_path.name: {
-                "sha256": hashlib.sha256(golden_bytes).hexdigest(),
-                "bytes": len(golden_bytes),
-            },
-            malformed_path.name: {
-                "sha256": hashlib.sha256(malformed_bytes).hexdigest(),
-                "bytes": len(malformed_bytes),
-            },
-        },
+        "files": files,
     }
     manifest_path = directory / "lightweight_fixtures_manifest_v1.json"
     manifest_path.write_text(_dump(manifest))
@@ -623,10 +637,14 @@ def write_fixture_bundle(directory: Path) -> dict[str, Any]:
 
 def copy_fixture_bundle(source: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
-    for name in (
+    names = [
         "lightweight_golden_fixtures_v1.json",
         "lightweight_malformed_fixtures_v1.json",
         "lightweight_fixtures_manifest_v1.json",
-    ):
-        target = destination / name
-        target.write_bytes((source / name).read_bytes())
+        "representative_trajectory_ensemble_v1.json",
+    ]
+    for name in names:
+        origin = source / name
+        if name.startswith("representative") and not origin.is_file():
+            continue
+        (destination / name).write_bytes(origin.read_bytes())
