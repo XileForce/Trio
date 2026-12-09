@@ -669,9 +669,13 @@ public actor ResearchStorage {
 
     private func ensureDirectory() throws {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let records = directoryURL.appendingPathComponent("records")
+        let provenance = directoryURL.appendingPathComponent("provenance")
+        try FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: provenance, withIntermediateDirectories: true)
         applyFileProtection(directoryURL)
-        try FileManager.default.createDirectory(at: directoryURL.appendingPathComponent("records"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: directoryURL.appendingPathComponent("provenance"), withIntermediateDirectories: true)
+        applyFileProtection(records)
+        applyFileProtection(provenance)
     }
 
     private func applyFileProtection(_ url: URL) {

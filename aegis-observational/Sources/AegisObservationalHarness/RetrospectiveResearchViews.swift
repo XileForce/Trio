@@ -15,10 +15,16 @@ public struct ForecastComparisonChartView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Record \(model.selectedRecordID ?? "none")")
                 .font(.headline)
+            Text(model.offlineReadOnly ? "Offline read-only archive." : "Not offline.")
+                .font(.caption)
+            Text(model.observationalFraming)
+                .font(.caption)
             ForEach(model.curves) { curve in
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(curve.kind) \(curve.scenario ?? "") — \(curve.availabilityLabel)")
                         .font(.subheadline)
+                    Text(curve.id)
+                        .font(.caption2)
                     if curve.points.isEmpty {
                         Text("No plotted points.")
                             .font(.caption)
@@ -54,11 +60,15 @@ public struct HistoricalPerformanceDashboardView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Evidence \(model.evidenceSufficiency.rawValue)")
                 .font(.headline)
+            Text(model.offlineReadOnly ? "Offline read-only archive." : "Not offline.")
+                .font(.caption)
+            Text(model.observationalFraming)
+                .font(.caption)
             Text("Period \(model.evaluationPeriod.startUTC ?? "unknown") – \(model.evaluationPeriod.endUTC ?? "unknown")")
                 .font(.caption)
-            ForEach(model.rows, id: \.modelID) { row in
+            ForEach(model.rows, id: \.versionKey) { row in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(row.modelID) \(row.artifactVersion)")
+                    Text("\(row.modelID) \(row.artifactVersion) \(row.versionKey.calibrationVersion) \(row.versionKey.evaluationProtocol)")
                         .font(.subheadline)
                     ForEach(row.horizons, id: \.horizonMinutes) { horizon in
                         Text("\(horizon.horizonMinutes) min MAE \(horizon.maeMgDl.map { String($0) } ?? "none") RMSE \(horizon.rmseMgDl.map { String($0) } ?? "none") n=\(horizon.comparedPairs)")
@@ -68,7 +78,7 @@ public struct HistoricalPerformanceDashboardView: View {
                         .font(.caption)
                 }
             }
-            ForEach(model.contextFindings, id: \.self) { finding in
+            ForEach(Array(model.contextFindings.enumerated()), id: \.offset) { _, finding in
                 Text(finding)
                     .font(.caption)
             }

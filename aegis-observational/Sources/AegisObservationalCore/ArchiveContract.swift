@@ -1,5 +1,10 @@
 import Foundation
 
+private struct ExperimentalForecastSlot: Hashable {
+    var version: ModelVersionKey
+    var originTimestampUTC: String
+}
+
 public enum ArchiveContractError: Error, Equatable, Sendable {
     case malformed(String)
     case unsupportedSchema(String)
@@ -641,6 +646,7 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
             previousOrigin = record.originTimestampUTC
             try validateGlucose(record.cgmHistory, label: "cgm")
             var forecastIDs: Set<String> = []
+            var experimentalSlots: Set<ExperimentalForecastSlot> = []
             for forecast in record.nativeForecasts {
                 guard forecast.forecastID.isEmpty == false else {
                     throw ArchiveContractError.malformed("forecast_id")
@@ -668,7 +674,11 @@ public struct AegisArchiveV1: Codable, Equatable, Sendable {
                 }
             }
             for forecast in record.experimentalForecasts {
-                guard forecastIDs.insert(forecast.modelID + ":" + forecast.originTimestampUTC).inserted else {
+                let slot = ExperimentalForecastSlot(
+                    version: ModelVersionKey.from(forecast),
+                    originTimestampUTC: forecast.originTimestampUTC
+                )
+                guard experimentalSlots.insert(slot).inserted else {
                     throw ArchiveContractError.duplicate("experimental_forecast")
                 }
                 guard forecast.modelID.isEmpty == false,

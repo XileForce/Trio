@@ -15,6 +15,7 @@ import SwiftUI
 /// Retrospective Aegis settings for a synthetic, pump-disabled harness.
 /// Every control starts disabled. The view does not render live forecasts,
 /// alarms, widgets, Live Activities, dosing advice, or model hyperparameters.
+@MainActor
 public struct AegisResearchSettingsView: View {
     private let session: ResearchSession
     private let chart: ForecastComparisonChartModel?
@@ -22,6 +23,8 @@ public struct AegisResearchSettingsView: View {
     @State private var settings: ResearchSettingsState
     @State private var viewState: ResearchSettingsViewState
     @State private var statusMessage: String
+    /// Increments on every local edit so an older settings task cannot publish over a newer one.
+    @State private var settingsGeneration = 0
 
     public init(
         session: ResearchSession,
@@ -154,8 +157,12 @@ public struct AegisResearchSettingsView: View {
                 get: { settings[keyPath: keyPath] },
                 set: { newValue in
                     settings = ResearchSettingsReducer.reduce(settings, action(newValue))
+                    settingsGeneration += 1
+                    let generation = settingsGeneration
+                    let snapshot = settings
                     Task {
-                        await session.replaceSettings(settings)
+                        await session.replaceSettings(snapshot)
+                        guard generation == settingsGeneration else { return }
                         await reload()
                     }
                 }
@@ -164,9 +171,13 @@ public struct AegisResearchSettingsView: View {
     }
 
     private func reload() async {
+        let generation = settingsGeneration
         let presentation = await session.presentation(modelProvenance: nil)
+        guard generation == settingsGeneration else { return }
+        let currentSettings = await session.settings
+        guard generation == settingsGeneration else { return }
         viewState = presentation
-        settings = await session.settings
+        settings = currentSettings
         statusMessage = presentation.operatingState.rawValue
     }
 
