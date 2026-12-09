@@ -141,14 +141,14 @@ Measured on the research workstation with `aegis-research/.venv` (Python 3.12.12
 | --- | --- |
 | `pytest` in `aegis-research` | 218 collected, 213 passed, 5 skipped, 0 failed. About 108 seconds. The five skips are conversion-package tests whose reason starts with `BLOCKED`. A skip is not a pass |
 | `ruff check .` in `aegis-research` | All checks passed |
-| Gate 1A | Seven domains, re-run on the commit that contains this report. Evidence is gitignored at `aegis-research/data_local/reports/phase16_gate1a/evidence.json`. Inventory below |
+| Gate 1A | `PASS`. Seven domains, every exit code 0, clean working tree, config hash `7c141786957ed23e`. The gitignored evidence bundle records this commit |
 | Privacy pre-commit | Staged files for this commit scanned by `scripts/pre_commit_privacy_check.py` |
 | Shared fixture SHA-256 | Six shared fixtures, working tree equal to the git blob on both sides. Table below |
 | `git diff origin/main...HEAD` for `Trio/`, `LoopKit/`, `TrioTests/`, `.github/` | Empty |
 | `origin/main` | `0b29cd53415e7f0e668677749cad8daf81c68c2f`, unchanged |
 | Prior freezes and Chronos-3 caches | File counts match the Phase 1.6 publication and the Wave 1 census. Table below |
 
-Gate 1A domain inventory. Pytest domains were already green inside the full suite. `artifact_roundtrip` and `trio_isolation` are executed by the gate runner, not by pytest.
+Gate 1A overall status is `PASS`. Pytest domains were already green inside the full suite. `artifact_roundtrip` and `trio_isolation` are executed by the gate runner, not by pytest. The runner was executed on the clean commit that contains this report.
 
 | Domain | Node ids |
 | --- | ---: |
@@ -156,8 +156,8 @@ Gate 1A domain inventory. Pytest domains were already green inside the full suit
 | leakage_tests | 56 |
 | cache_correctness | 12 |
 | insulin_quality | 4 |
-| manifest_validation | 1 pytest id, plus the Phase 1.5 manifest hash check |
-| artifact_roundtrip | 3 (`validate_restored_probe`, `assert_epoch_writable`, `hash_tree`) |
+| manifest_validation | 1 pytest id, plus 9 Phase 1.5 manifest hashes |
+| artifact_roundtrip | 3 (`validate_restored_probe`, `assert_epoch_writable`, `hash_tree`), 59-file hash unchanged, overwrite refused |
 | trio_isolation | 2 (`git diff` against `origin/main` and the Phase 1.5 baseline for `Trio/`, `LoopKit/`, and `.github/`) |
 
 `TrioTests/` is included in the empty diff above. The gate's isolation command lists `Trio/`, `LoopKit/`, and `.github/`.
