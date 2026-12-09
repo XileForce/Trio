@@ -17,6 +17,7 @@ data_local/
 exports/
 models_local/
 apple_health_export/
+glooko_export/
 *.zip
 *.xml
 *.parquet

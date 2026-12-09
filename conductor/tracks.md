@@ -39,3 +39,7 @@
 ---
 - [x] **Track: Phase 1.15 & 2L — Adaptive Uncertainty and Reliability Intelligence**
   *Link: [./tracks/phase1_15_2l_uncertainty_20261209/index.md](./tracks/phase1_15_2l_uncertainty_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.16 & 2M — Historical Context Expansion, Reliability Finalization and Observational Readiness**
+  *Link: [./tracks/phase1_16_2m_glooko_20261209/index.md](./tracks/phase1_16_2m_glooko_20261209/index.md)*

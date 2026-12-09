@@ -128,4 +128,10 @@ aegis-research/data_local/cache/
 *_PRIVATE.md
 *_private.md
 *_PRIVATE.json
+glooko_export/
+aegis-research/glooko_export/
+apple_health_export/
+aegis-research/apple_health_export/
+aegis-research/data_local/
+aegis-research/models_local/
 

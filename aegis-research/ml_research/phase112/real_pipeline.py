@@ -405,6 +405,16 @@ class PersonalizedAegisHooks:
     invalidation: dict[str, Any] | None = None
     allow_synthetic_epoch: bool = False
     counters: PersonalizedCounters = field(default_factory=PersonalizedCounters)
+    _verified_epoch_manifest: dict[str, Any] | None = field(
+        default=None, init=False, repr=False
+    )
+
+    def _ensure_epoch_verified(self) -> dict[str, Any]:
+        if self._verified_epoch_manifest is None:
+            self._verified_epoch_manifest = verify_sealed_epoch(
+                self.epoch_dir, allow_synthetic=self.allow_synthetic_epoch
+            )
+        return self._verified_epoch_manifest
 
     def __post_init__(self) -> None:
         self.root = Path(self.root).resolve()
@@ -647,10 +657,17 @@ class PersonalizedAegisHooks:
         return loaded
 
     def _store_point_only(
-        self, ident: PredictionIdentity, point: np.ndarray
+        self,
+        ident: PredictionIdentity,
+        point: np.ndarray,
+        *,
+        replace_derived: bool = False,
     ) -> list[dict[str, str]]:
         pt32 = point.astype(np.float32)
         q_nan = np.full(pt32.shape + (3,), np.nan, dtype=np.float32)
+        if replace_derived and (self.cache.root / ident.cache_key()).exists():
+            self.cache.quarantine(ident.cache_key())
+            self.counters.quarantined_bundles += 1
         self.cache.store(ident, pt32, q_nan)
         bdir = self.cache.root / ident.cache_key()
         return [
@@ -754,10 +771,12 @@ class PersonalizedAegisHooks:
             ):
                 return compute_subset_fn(origins)
 
-            prev_feat = np.load(
-                self.previous_eval_dir / "artifacts" / "features_sequences.npz",
-                allow_pickle=False,
+            prev_feat_p = (
+                self.previous_eval_dir / "artifacts" / "features_sequences.npz"
             )
+            if sha256_file(prev_feat_p) != prev_ident.data_fingerprint:
+                return compute_subset_fn(origins)
+            prev_feat = np.load(prev_feat_p, allow_pickle=False)
             prev_origins = prev_feat["origins"]
             prev_inputs = prev_feat[input_array_key]
         except (
@@ -941,7 +960,9 @@ class PersonalizedAegisHooks:
                 parent_arr = predict_blend(
                     broad_arr, recent_arr, side["weights"]
                 )
-                self._store_point_only(ids["parent"], parent_arr)
+                self._store_point_only(
+                    ids["parent"], parent_arr, replace_derived=True
+                )
                 ens_arr = None
 
             if lstm_arr is None:
@@ -972,7 +993,9 @@ class PersonalizedAegisHooks:
             if ens_arr is None:
                 self.counters.ensemble_blends += 1
                 ens_arr = blend_equal(parent_arr, lstm_arr)
-                self._store_point_only(ids["ensemble"], ens_arr)
+                self._store_point_only(
+                    ids["ensemble"], ens_arr, replace_derived=True
+                )
 
             artifacts: list[dict[str, str]] = []
             for ident in ids.values():
@@ -1176,6 +1199,7 @@ class PersonalizedAegisHooks:
         self, actions: dict[str, str], config: dict[str, Any]
     ) -> dict[str, Any]:
         del config
+        self._ensure_epoch_verified()
         out: dict[str, Any] = {}
         if actions.get("metrics") == "run":
             prep = np.load(self.artifacts_dir / "causal_prep.npz")

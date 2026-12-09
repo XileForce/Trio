@@ -43,17 +43,19 @@ def _make_fake_eval_dir(
     norm: str = "sealed_epoch_sidecar",
 ) -> PredictionIdentity:
     (eval_dir / "artifacts").mkdir(parents=True, exist_ok=True)
+    feat_p = eval_dir / "artifacts" / "features_sequences.npz"
     np.savez(
-        eval_dir / "artifacts" / "features_sequences.npz",
+        feat_p,
         origins=origins,
         features=features,
         windows=np.zeros((origins.size, 2, 2), dtype=np.float32),
     )
+    feat_sha = hashlib.sha256(feat_p.read_bytes()).hexdigest()
     ident = make_identity(
         model_identity=model_id,
         architecture="lgbm_parent_v1",
         ordered_contract=("f0", "f1"),
-        data_fingerprint="dfp",
+        data_fingerprint=feat_sha,
         preprocessing_id="phase18_masked_feature_matrix_v1",
         normalization=norm,
         ordered_origins=origins,
@@ -127,7 +129,7 @@ def test_cross_export_reuse_verifies_identity_bundle_and_inputs(
         model_identity="phase19_baseline_epoch:lgbm_broad:NEW_WEIGHTS",
         architecture="lgbm_parent_v1",
         ordered_contract=("f0", "f1"),
-        data_fingerprint="dfp",
+        data_fingerprint=prev_id.data_fingerprint,
         preprocessing_id="phase18_masked_feature_matrix_v1",
         normalization="sealed_epoch_sidecar",
         ordered_origins=origins,
@@ -151,7 +153,7 @@ def test_cross_export_reuse_verifies_identity_bundle_and_inputs(
         model_identity=prev_id.model_identity,
         architecture="lgbm_parent_v1",
         ordered_contract=("f0", "f1"),
-        data_fingerprint="dfp",
+        data_fingerprint=prev_id.data_fingerprint,
         preprocessing_id="phase18_masked_feature_matrix_v1",
         normalization="new_norm_v2",
         ordered_origins=origins,
@@ -170,7 +172,26 @@ def test_cross_export_reuse_verifies_identity_bundle_and_inputs(
     )
     assert np.allclose(out_n, 222.0)
 
-    # 5. Altered prior median.npy -> bundle checksum fails -> disables reuse
+    # 5. Tamper features_sequences.npz with valid bundle -> disables reuse
+    np.savez(
+        prev_dir / "artifacts" / "features_sequences.npz",
+        origins=origins,
+        features=feats + 0.0,
+        windows=np.zeros((origins.size, 2, 2), dtype=np.float32),
+    )
+    # Force different zip mtime/bytes if identical, or alter windows
+    np.savez(
+        prev_dir / "artifacts" / "features_sequences.npz",
+        origins=origins,
+        features=feats,
+        windows=np.ones((origins.size, 2, 2), dtype=np.float32),
+    )
+    out_feat_tamper = hooks._predict_with_incremental_reuse(
+        "broad", prev_id, "features", feats, origins, _recompute
+    )
+    assert np.allclose(out_feat_tamper, 222.0)
+
+    # 6. Altered prior median.npy -> bundle checksum fails -> disables reuse
     med_p = prev_dir / "prediction_cache" / prev_id.cache_key() / "median.npy"
     np.save(med_p, np.full((4, 4), 777.0, dtype=np.float32))
     out_bad = hooks._predict_with_incremental_reuse(
@@ -237,9 +258,7 @@ def test_trusted_epoch_manifest_digest_rejects_rewritten_manifest(
         )
 
 
-def test_calibration_quality_handles_crossed_empty_and_complete_trajs() -> (
-    None
-):
+def test_calibration_quality_handles_crossed_empty_and_complete_trajs() -> None:
     # Empty population
     empty = calibration_quality_analysis(
         np.full((3, 48), np.nan),
@@ -284,9 +303,7 @@ def test_calibration_quality_handles_crossed_empty_and_complete_trajs() -> (
     assert rel["15m"]["status"] == "INSUFFICIENT_DATA"
 
 
-def test_event_clustered_turning_points_consolidation_gaps_direction() -> (
-    None
-):
+def test_event_clustered_turning_points_consolidation_gaps_direction() -> None:
     # 12 origins at 5-min spacing (0..3300), then gap, then 5000..8300
     origins = np.array(
         [i * 300 for i in range(15)] + [10000 + i * 300 for i in range(5)],
