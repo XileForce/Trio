@@ -117,9 +117,10 @@ def _predict_independent(
     return out
 
 
-def _predict_conditioned(
+def _predict_conditioned_reference(
     booster: lgb.Booster | None, features: np.ndarray
 ) -> np.ndarray:
+    """One LightGBM call per horizon. Row-identical to the batched path."""
     out = np.full((features.shape[0], HORIZON_STEPS), np.nan, dtype=np.float64)
     if booster is None:
         return out
@@ -128,6 +129,33 @@ def _predict_conditioned(
         horizon = np.full((matrix.shape[0], 1), (step + 1) * STEP_MINUTES)
         block = np.column_stack([matrix, horizon])
         out[:, step] = _predict_booster(booster, block)
+    return out
+
+
+def _predict_conditioned(
+    booster: lgb.Booster | None, features: np.ndarray
+) -> np.ndarray:
+    """All horizons for a row chunk in one LightGBM call.
+
+    Each row is still the feature vector plus that step's horizon
+    minute. The booster sees the same rows as the per-step loop.
+    """
+    out = np.full((features.shape[0], HORIZON_STEPS), np.nan, dtype=np.float64)
+    if booster is None or features.shape[0] == 0:
+        return out
+    matrix = np.asarray(features, dtype=np.float32)
+    horizons = (
+        (np.arange(1, HORIZON_STEPS + 1) * STEP_MINUTES).astype(np.float32)
+    )
+    chunk = 2048
+    for start in range(0, matrix.shape[0], chunk):
+        block = matrix[start : start + chunk]
+        width = int(block.shape[0])
+        repeated = np.repeat(block, HORIZON_STEPS, axis=0)
+        hor = np.tile(horizons, width).reshape(-1, 1)
+        stacked = np.concatenate([repeated, hor], axis=1)
+        pred = _predict_booster(booster, stacked)
+        out[start : start + width] = pred.reshape(width, HORIZON_STEPS)
     return out
 
 

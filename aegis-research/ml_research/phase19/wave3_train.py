@@ -42,6 +42,9 @@ from ml_research.phase19.sequence_channels import (
     sequence_names,
     sequence_roles,
 )
+from ml_research.phase110.inference import predict_matching_reference
+from ml_research.phase110.normalized import PackedRows, materialize_packs
+from ml_research.phase110.transfers import TransferPool
 from ml_research.privacy import assert_private_output_path
 
 ADAPT_EPOCHS = 4
@@ -305,6 +308,7 @@ def predict_feature_lstm(
     device: torch.device,
     *,
     hide_wearables: bool = False,
+    session: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     names = sequence_names(contract)
     roles = sequence_roles(contract)
@@ -316,7 +320,15 @@ def predict_feature_lstm(
             return apply_scenario(packed, names, "missing_all_wearables")
 
     return _predict_sequence(
-        model, windows, rows, names, roles, sidecar, device, transform
+        model,
+        windows,
+        rows,
+        names,
+        roles,
+        sidecar,
+        device,
+        transform,
+        session=session,
     )
 
 
@@ -329,6 +341,7 @@ def predict_hybrid(
     device: torch.device,
     *,
     hide_wearables: bool = False,
+    session: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     names = channel_names_for("contextual")
     roles = roles_for(names)
@@ -353,6 +366,7 @@ def predict_hybrid(
         sidecar,
         device,
         transform=_hide_wearables(names) if hide_wearables else None,
+        session=session,
     )
 
 
@@ -448,6 +462,9 @@ def _fit_sequence(
         weight_decay=1e-4,
         loss="pinball",
     )
+    batch_fn = _indexed_batches(
+        windows, names, roles, stats, fit_rows, val_rows
+    )
     return _run_loop(
         model,
         device,
@@ -458,9 +475,7 @@ def _fit_sequence(
         center,
         scale,
         label,
-        lambda rows: pack_rows(
-            windows, rows, names, roles, stats, CONTEXT_STEPS
-        ),
+        batch_fn,
         lambda packed, _tab: model(packed),
     )
 
@@ -495,10 +510,15 @@ def _fit_hybrid(
         loss="pinball",
     )
 
+    sequence_fn = _indexed_batches(
+        windows, names, roles, stats, fit_rows, val_rows
+    )
+    tabular_fn = _indexed_tabular(
+        tabular, tab_stats, fit_rows, val_rows
+    )
+
     def _batch(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        packed = pack_rows(windows, rows, names, roles, stats, CONTEXT_STEPS)
-        tab = _pack_tabular(tabular, rows, tab_stats)
-        return packed, tab
+        return sequence_fn(rows), tabular_fn(rows)
 
     return _run_loop(
         model,
@@ -534,6 +554,7 @@ def _run_loop(
         torch.backends.cudnn.benchmark = False
     amp = amp_status(device)
     use_bf16 = amp["mode"] == "bf16" and config.use_bf16
+    pool = TransferPool(device)
     scaled = _scale_targets(targets, center, scale)
     weights = torch.ones(scaled.shape[1], dtype=torch.float32, device=device)
     model = model.to(device)
@@ -570,6 +591,7 @@ def _run_loop(
                     device,
                     use_bf16,
                     train=True,
+                    pool=pool,
                 )
                 total += loss_value * seen
                 count += seen
@@ -583,6 +605,7 @@ def _run_loop(
                 device,
                 use_bf16,
                 config.batch_size,
+                pool,
             )
             curve.append(
                 {
@@ -644,11 +667,16 @@ def _step(
     use_bf16: bool,
     *,
     train: bool,
+    pool: TransferPool | None = None,
 ) -> tuple[float, int]:
-    xb = torch.from_numpy(np.ascontiguousarray(packed)).to(device)
-    tb = None
-    if tab is not None:
-        tb = torch.from_numpy(np.ascontiguousarray(tab)).to(device)
+    if pool is None:
+        xb = torch.from_numpy(np.ascontiguousarray(packed)).to(device)
+        tb = None
+        if tab is not None:
+            tb = torch.from_numpy(np.ascontiguousarray(tab)).to(device)
+    else:
+        xb = pool.fill(packed, 0)
+        tb = None if tab is None else pool.fill(tab, 1)
     yb = torch.from_numpy(np.ascontiguousarray(target)).to(device)
     if train and opt is not None:
         opt.zero_grad(set_to_none=True)
@@ -657,12 +685,19 @@ def _step(
     ):
         pred = forward(xb, tb) if tb is not None else forward(xb, None)
         loss = sequence_loss(pred, yb, "pinball", weights)
-    if train and opt is not None:
-        if not torch.isfinite(loss):
-            return 0.0, 0
-        loss.backward()
-        opt.step()
-    return float(loss.detach()), int(xb.shape[0])
+    try:
+        if train and opt is not None:
+            if not torch.isfinite(loss):
+                return 0.0, 0
+            loss.backward()
+            opt.step()
+        seen = int(xb.shape[0])
+        return float(loss.detach()), seen
+    finally:
+        if pool is not None:
+            pool.release(0)
+            if tab is not None:
+                pool.release(1)
 
 
 def _validate(
@@ -675,6 +710,7 @@ def _validate(
     device: torch.device,
     use_bf16: bool,
     batch_size: int,
+    pool: TransferPool | None = None,
 ) -> float:
     model.eval()
     total = 0.0
@@ -695,6 +731,7 @@ def _validate(
                 device,
                 use_bf16,
                 train=False,
+                pool=pool,
             )
             total += loss_value * seen
             count += seen
@@ -737,39 +774,40 @@ def _predict_sequence(
     sidecar: dict[str, Any],
     device: torch.device,
     transform: Any = None,
+    session: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     stats = sidecar["channel_stats"]
     chosen = np.asarray(rows, dtype=np.int64)
     median = np.full((chosen.size, 48), np.nan, dtype=np.float32)
     quantiles = np.full((chosen.size, 48, 3), np.nan, dtype=np.float32)
-    model = model.to(device)
+    owned = not session
+    if owned:
+        model = model.to(device)
     model.eval()
     use_bf16 = sidecar.get("amp") == "bf16" and device.type == "cuda"
     center = float(sidecar["target_center"])
     scale = float(sidecar["target_scale"])
     try:
         with torch.no_grad():
-            for start in range(0, chosen.size, 256):
-                batch = chosen[start : start + 256]
-                packed = pack_rows(
-                    windows, batch, names, roles, stats, CONTEXT_STEPS
+            if chosen.size:
+                raw = _score_windows(
+                    model,
+                    windows,
+                    chosen,
+                    names,
+                    roles,
+                    stats,
+                    device,
+                    use_bf16,
+                    transform,
                 )
-                if transform is not None:
-                    packed = transform(packed)
-                xb = torch.from_numpy(np.ascontiguousarray(packed)).to(device)
-                with torch.autocast(
-                    device_type="cuda",
-                    dtype=torch.bfloat16,
-                    enabled=use_bf16,
-                ):
-                    out = model(xb).float().cpu().numpy()
-                restored = out.astype(np.float64) * scale + center
-                stop = start + batch.size
-                quantiles[start:stop] = restored.astype(np.float32)
-                median[start:stop] = restored[:, :, 1].astype(np.float32)
+                restored = raw.astype(np.float64) * scale + center
+                quantiles[:] = restored.astype(np.float32)
+                median[:] = restored[:, :, 1].astype(np.float32)
     finally:
-        model.to("cpu")
-        release_gpu()
+        if owned:
+            model.to("cpu")
+            release_gpu()
     return median, quantiles
 
 
@@ -785,41 +823,194 @@ def _predict_hybrid_rows(
     sidecar: dict[str, Any],
     device: torch.device,
     transform: Any = None,
+    session: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     chosen = np.asarray(rows, dtype=np.int64)
     median = np.full((chosen.size, 48), np.nan, dtype=np.float32)
     quantiles = np.full((chosen.size, 48, 3), np.nan, dtype=np.float32)
-    model = model.to(device)
+    owned = not session
+    if owned:
+        model = model.to(device)
     model.eval()
     use_bf16 = sidecar.get("amp") == "bf16" and device.type == "cuda"
     center = float(sidecar["target_center"])
     scale = float(sidecar["target_scale"])
     try:
         with torch.no_grad():
-            for start in range(0, chosen.size, 256):
-                batch = chosen[start : start + 256]
-                packed = pack_rows(
-                    windows, batch, names, roles, stats, CONTEXT_STEPS
+            if chosen.size:
+                raw = _score_hybrid(
+                    model,
+                    windows,
+                    chosen,
+                    names,
+                    roles,
+                    stats,
+                    tabular,
+                    tab_stats,
+                    device,
+                    use_bf16,
+                    transform,
                 )
-                if transform is not None:
-                    packed = transform(packed)
-                tab = _pack_tabular(tabular, batch, tab_stats)
-                xb = torch.from_numpy(np.ascontiguousarray(packed)).to(device)
-                tb = torch.from_numpy(np.ascontiguousarray(tab)).to(device)
-                with torch.autocast(
-                    device_type="cuda",
-                    dtype=torch.bfloat16,
-                    enabled=use_bf16,
-                ):
-                    out = model(xb, tb).float().cpu().numpy()
-                restored = out.astype(np.float64) * scale + center
-                stop = start + batch.size
-                quantiles[start:stop] = restored.astype(np.float32)
-                median[start:stop] = restored[:, :, 1].astype(np.float32)
+                restored = raw.astype(np.float64) * scale + center
+                quantiles[:] = restored.astype(np.float32)
+                median[:] = restored[:, :, 1].astype(np.float32)
     finally:
-        model.to("cpu")
-        release_gpu()
+        if owned:
+            model.to("cpu")
+            release_gpu()
     return median, quantiles
+
+
+def _indexed_batches(
+    windows: Any,
+    names: tuple[str, ...],
+    roles: tuple[Any, ...],
+    stats: list[dict[str, Any]],
+    fit_rows: np.ndarray,
+    val_rows: np.ndarray,
+) -> Any:
+    needed = np.concatenate(
+        [
+            np.asarray(fit_rows, dtype=np.int64),
+            np.asarray(val_rows, dtype=np.int64),
+        ]
+    )
+    materialized = materialize_packs(
+        windows, needed, names, roles, stats, CONTEXT_STEPS
+    )
+    if materialized is None:
+        return lambda rows: pack_rows(
+            windows, rows, names, roles, stats, CONTEXT_STEPS
+        )
+    return materialized.take
+
+
+def _indexed_tabular(
+    tabular: np.ndarray,
+    stats: list[dict[str, float]],
+    fit_rows: np.ndarray,
+    val_rows: np.ndarray,
+) -> Any:
+    needed = np.unique(
+        np.concatenate(
+            [
+                np.asarray(fit_rows, dtype=np.int64),
+                np.asarray(val_rows, dtype=np.int64),
+            ]
+        )
+    )
+    packed = _pack_tabular(tabular, needed, stats)
+    stored = PackedRows(needed, packed)
+
+    def _take(rows: np.ndarray) -> np.ndarray:
+        return stored.take(rows)
+
+    return _take
+
+
+def _score_windows(
+    model: torch.nn.Module,
+    windows: Any,
+    rows: np.ndarray,
+    names: tuple[str, ...],
+    roles: tuple[Any, ...],
+    stats: list[dict[str, Any]],
+    device: torch.device,
+    use_bf16: bool,
+    transform: Any,
+) -> np.ndarray:
+    return _score_prepared(
+        model,
+        windows,
+        rows,
+        names,
+        roles,
+        stats,
+        device,
+        use_bf16,
+        transform,
+        None,
+    )
+
+
+def _score_hybrid(
+    model: torch.nn.Module,
+    windows: Any,
+    rows: np.ndarray,
+    names: tuple[str, ...],
+    roles: tuple[Any, ...],
+    stats: list[dict[str, Any]],
+    tabular: np.ndarray,
+    tab_stats: list[dict[str, float]],
+    device: torch.device,
+    use_bf16: bool,
+    transform: Any,
+) -> np.ndarray:
+    tabular_rows = _indexed_tabular(tabular, tab_stats, rows, rows[:0])
+    return _score_prepared(
+        model,
+        windows,
+        rows,
+        names,
+        roles,
+        stats,
+        device,
+        use_bf16,
+        transform,
+        tabular_rows,
+    )
+
+
+def _score_prepared(
+    model: torch.nn.Module,
+    windows: Any,
+    rows: np.ndarray,
+    names: tuple[str, ...],
+    roles: tuple[Any, ...],
+    stats: list[dict[str, Any]],
+    device: torch.device,
+    use_bf16: bool,
+    transform: Any,
+    tabular_rows: Any,
+) -> np.ndarray:
+    materialized = materialize_packs(
+        windows, rows, names, roles, stats, CONTEXT_STEPS
+    )
+    if materialized is not None:
+        packed = materialized.take(rows)
+        if transform is not None:
+            packed = transform(packed)
+        tabular = None if tabular_rows is None else tabular_rows(rows)
+        return _score_packed(model, packed, device, use_bf16, tabular)
+    parts: list[np.ndarray] = []
+    for start in range(0, int(rows.shape[0]), 256):
+        batch = rows[start : start + 256]
+        packed = pack_rows(
+            windows, batch, names, roles, stats, CONTEXT_STEPS
+        )
+        if transform is not None:
+            packed = transform(packed)
+        tabular = None if tabular_rows is None else tabular_rows(batch)
+        parts.append(_score_packed(model, packed, device, use_bf16, tabular))
+    return np.concatenate(parts, axis=0)
+
+
+def _score_packed(
+    model: torch.nn.Module,
+    packed: np.ndarray,
+    device: torch.device,
+    use_bf16: bool,
+    tabular: np.ndarray | None,
+) -> np.ndarray:
+    raw, _size, _measured = predict_matching_reference(
+        model,
+        packed,
+        device,
+        use_bf16=use_bf16,
+        tabular=tabular,
+        probe_key=id(model),
+    )
+    return raw
 
 
 def _sidecar(
