@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import polars as pl
 
-PARSER_VERSION = "phase116.glooko_importer.v1"
+PARSER_VERSION = "phase116.glooko_importer.v2"
 SCHEMA_VERSION = "apple_health_glooko_v1"
 DEFAULT_ARCHIVE_NAME = "export_Ryan_Aguiar_MASTER_2022-09-20_to_2026-11-27.zip"
 
@@ -84,19 +84,20 @@ def discover_glooko_archive(
     return None
 
 
-def _read_glooko_csv_member(
-    zf: zipfile.ZipFile, member: str
+def _read_glooko_csv_bytes(
+    raw_bytes: bytes, member: str
 ) -> tuple[list[str], list[dict[str, Any]], bytes]:
-    raw_bytes = zf.read(member)
     text = raw_bytes.decode("utf-8-sig", errors="replace")
     lines = text.splitlines()
     if not lines:
         raise ValueError(f"Glooko CSV member is empty: {member}")
 
-    # Glooko exports typically begin with a preamble line (e.g. Name:...)
+    # Glooko exports begin with a metadata preamble (Name:...,Date Range:...)
     start_idx = 0
-    if len(lines) >= 2 and (
-        "timestamp" not in lines[0].lower() and "date" not in lines[0].lower()
+    if (
+        len(lines) >= 2
+        and "timestamp" not in lines[0].lower()
+        and not lines[0].lower().startswith("date,")
     ):
         start_idx = 1
     reader = csv.DictReader(io.StringIO("\n".join(lines[start_idx:])))
@@ -139,66 +140,78 @@ def _deduplicate_exact(
     return canon, dup_removed, same_ts_extra
 
 
-def parse_glooko_zip(
-    zip_path: Path, cache_dir: Path | None = None
+def _parse_glooko_members(
+    source_name: str,
+    source_sha: str,
+    members: list[tuple[str, bytes]],
+    cache_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Parse Glooko ZIP archive with content-addressed caching."""
-    zp = Path(zip_path).resolve()
-    if not zp.is_file():
-        raise FileNotFoundError(f"Glooko archive not found: {zp}")
-    archive_sha = _sha256_file(zp)
-
+    """Parse Glooko CSV members with content-addressed caching."""
     if cache_dir is not None:
-        cdir = Path(cache_dir) / f"{archive_sha[:16]}"
+        cdir = Path(cache_dir) / f"{source_sha[:16]}"
         man_p = cdir / "glooko_source_manifest.json"
         if man_p.is_file():
             man = json.loads(man_p.read_text(encoding="utf-8"))
             if (
-                man.get("archive_sha256") == archive_sha
+                man.get("archive_sha256") == source_sha
                 and man.get("parser_version") == PARSER_VERSION
                 and man.get("schema_version") == SCHEMA_VERSION
             ):
-                return {"manifest": man, "cache_dir": str(cdir), "cached": True}
+                tables: dict[str, pl.DataFrame] = {}
+                for tname in (
+                    "cgm",
+                    "bolus",
+                    "basal_scheduled",
+                    "basal_suspend",
+                    "daily_totals",
+                ):
+                    pq_p = cdir / f"{tname}.parquet"
+                    tables[tname] = (
+                        pl.read_parquet(pq_p)
+                        if pq_p.is_file()
+                        else pl.DataFrame()
+                    )
+                return {
+                    "manifest": man,
+                    "cache_dir": str(cdir),
+                    "cached": True,
+                    "tables": tables,
+                }
 
     csv_hashes: dict[str, str] = {}
     inventory: dict[str, dict[str, Any]] = {}
     parsed_tables: dict[str, list[dict[str, Any]]] = {}
 
-    with zipfile.ZipFile(zp, "r") as zf:
-        csv_members = sorted(
-            m for m in zf.namelist() if m.lower().endswith(".csv")
+    for member, raw_b in sorted(members, key=lambda x: x[0]):
+        headers, rows, _ = _read_glooko_csv_bytes(raw_b, member)
+        csv_hashes[member] = _sha256_bytes(raw_b)
+        ts_col = next(
+            (
+                h
+                for h in headers
+                if "timestamp" in h.lower() or h.lower() == "date"
+            ),
+            headers[0],
         )
-        for member in csv_members:
-            headers, rows, raw_b = _read_glooko_csv_member(zf, member)
-            csv_hashes[member] = _sha256_bytes(raw_b)
-            ts_col = next(
-                (
-                    h
-                    for h in headers
-                    if "timestamp" in h.lower() or h.lower() == "date"
-                ),
-                headers[0],
-            )
-            dev_col = next(
-                (
-                    h
-                    for h in headers
-                    if "serial" in h.lower() or "device" in h.lower()
-                ),
-                "",
-            )
-            key_cols = (ts_col, dev_col) if dev_col else (ts_col,)
-            canon, dup_rm, same_ts = _deduplicate_exact(rows, key_cols)
-            inventory[member] = {
-                "raw_rows": len(rows),
-                "canonical_rows": len(canon),
-                "exact_duplicates_removed": dup_rm,
-                "same_timestamp_additional_rows": same_ts,
-                "headers": headers,
-            }
-            parsed_tables[member] = canon
+        dev_col = next(
+            (
+                h
+                for h in headers
+                if "serial" in h.lower() or "device" in h.lower()
+            ),
+            "",
+        )
+        key_cols = (ts_col, dev_col) if dev_col else (ts_col,)
+        canon, dup_rm, same_ts = _deduplicate_exact(rows, key_cols)
+        inventory[member] = {
+            "raw_rows": len(rows),
+            "canonical_rows": len(canon),
+            "exact_duplicates_removed": dup_rm,
+            "same_timestamp_additional_rows": same_ts,
+            "headers": headers,
+        }
+        parsed_tables[member] = canon
 
-    # Build canonical typed tables
     bolus_rows = _extract_bolus(parsed_tables)
     basal_sched, basal_susp = _extract_basal(parsed_tables)
     daily_rows = _extract_daily_totals(parsed_tables)
@@ -212,8 +225,8 @@ def parse_glooko_zip(
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "parser_version": PARSER_VERSION,
-        "archive_name": zp.name,
-        "archive_sha256": archive_sha,
+        "archive_name": source_name,
+        "archive_sha256": source_sha,
         "csv_count": len(csv_hashes),
         "csv_hashes": csv_hashes,
         "inventory": inventory,
@@ -246,13 +259,61 @@ def parse_glooko_zip(
     }
 
     if cache_dir is not None:
-        cdir = Path(cache_dir) / f"{archive_sha[:16]}"
+        cdir = Path(cache_dir) / f"{source_sha[:16]}"
         for tname, df in out["tables"].items():
             if not df.is_empty():
                 _atomic_write_parquet(df, cdir / f"{tname}.parquet")
         _atomic_write_json(cdir / "glooko_source_manifest.json", manifest)
         out["cache_dir"] = str(cdir)
     return out
+
+
+def parse_glooko_zip(
+    zip_path: Path, cache_dir: Path | None = None
+) -> dict[str, Any]:
+    """Parse Glooko ZIP archive with content-addressed caching."""
+    zp = Path(zip_path).resolve()
+    if not zp.is_file():
+        raise FileNotFoundError(f"Glooko archive not found: {zp}")
+    archive_sha = _sha256_file(zp)
+    with zipfile.ZipFile(zp, "r") as zf:
+        members = [
+            (m, zf.read(m))
+            for m in sorted(zf.namelist())
+            if m.lower().endswith(".csv")
+        ]
+    return _parse_glooko_members(zp.name, archive_sha, members, cache_dir)
+
+
+def parse_glooko_directory(
+    dir_path: Path, cache_dir: Path | None = None
+) -> dict[str, Any]:
+    """Parse unzipped Glooko export directory with content-addressed caching."""
+    dp = Path(dir_path).resolve()
+    if not dp.is_dir():
+        raise FileNotFoundError(f"Glooko directory not found: {dp}")
+    csv_paths = sorted(dp.rglob("*.csv"))
+    if not csv_paths:
+        raise FileNotFoundError(f"No CSV files in Glooko directory: {dp}")
+    h = hashlib.sha256()
+    members: list[tuple[str, bytes]] = []
+    for p in csv_paths:
+        rel = p.relative_to(dp).as_posix()
+        raw = p.read_bytes()
+        h.update(rel.encode("utf-8"))
+        h.update(_sha256_bytes(raw).encode("utf-8"))
+        members.append((rel, raw))
+    return _parse_glooko_members(dp.name, h.hexdigest(), members, cache_dir)
+
+
+def parse_glooko_source(
+    source_path: Path, cache_dir: Path | None = None
+) -> dict[str, Any]:
+    """Parse either a Glooko ZIP archive or an unzipped directory."""
+    sp = Path(source_path).resolve()
+    if sp.is_dir():
+        return parse_glooko_directory(sp, cache_dir=cache_dir)
+    return parse_glooko_zip(sp, cache_dir=cache_dir)
 
 
 def _find_member(
@@ -610,8 +671,11 @@ def build_apple_health_glooko_v1(
             gb_utc.append(-1 if t0 != t1 else t0)
         gb_utc_arr = np.asarray(gb_utc, dtype=np.int64)
         ap_bol = ins_ap.filter(pl.col("delivery_reason") == "bolus")
+        ins_ts_col = (
+            "start_utc" if "start_utc" in ins_ap.columns else "event_utc"
+        )
         rec = reconcile_bolus_cross_source(
-            ap_bol["event_utc"].to_numpy()
+            ap_bol[ins_ts_col].to_numpy()
             if not ap_bol.is_empty()
             else np.array([], dtype=np.int64),
             ap_bol["units"].to_numpy()
@@ -637,7 +701,7 @@ def build_apple_health_glooko_v1(
             )
             ap_norm = ins_ap.select(
                 [
-                    pl.col("event_utc").cast(pl.Int64),
+                    pl.col(ins_ts_col).cast(pl.Int64).alias("event_utc"),
                     pl.col("available_utc").cast(pl.Int64),
                     pl.col("units").cast(pl.Float64),
                     pl.col("delivery_reason").cast(pl.Utf8),

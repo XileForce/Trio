@@ -37,5 +37,5 @@
 | **C** | Frozen Uncertainty Calibration | Marginal conformal offsets + pads | `RETAINED` (`equal_weight_baseline.npz`) | — |
 | **D** | Disagreement Reliability Estimator | Offline adaptive interval scaling | `FROZEN_RESEARCH_CANDIDATE` (`RESEARCH_ONLY`) | Gate 1C prospective validation |
 | **E** | Contextual / Hybrid Challengers | Masked-feature tabular/LSTM challengers | `ARCHIVED` (not promoted) | Missing historical insulin/carb context |
-| **F** | `apple_health_glooko_v1` Dataset | Enriched Glooko + Apple Health dataset | `READY_TO_BUILD` | Missing `glooko_export/*.zip` on disk |
-| **G** | Context-Enriched Forecasting Exp. | 3-arm bolus-context comparison | `PROPOSED` (not executed) | Blocked on (F) Glooko archive ingestion |
+| **F** | `apple_health_glooko_v1` Dataset | Enriched Glooko + Apple Health dataset | `PROCESSED` (`data_local/processed_glooko_v1/`) | Missing automated Omnipod 5 basal delivery |
+| **G** | Context-Enriched Forecasting Exp. | 3-arm bolus-context comparison | `PROPOSED` (not executed) | Ready for next explicit research phase |
