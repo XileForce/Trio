@@ -329,7 +329,11 @@ def test_local_history_sample_matches_the_reference() -> None:
         def _digest(index: dict) -> str:
             digest = hashlib.sha256()
             for key in sorted(index):
-                starts, ends, avails, values, lookback = index[key]
+                packed = index[key]
+                if not isinstance(packed, tuple) or len(packed) != 5:
+                    continue
+                starts, ends, avails, values, lookback = packed
+                digest.update(key.encode("utf-8"))
                 digest.update(np.asarray(starts, dtype=np.int64).tobytes())
                 digest.update(np.asarray(ends, dtype=np.int64).tobytes())
                 digest.update(np.asarray(avails, dtype=np.int64).tobytes())
@@ -338,3 +342,6 @@ def test_local_history_sample_matches_the_reference() -> None:
             return digest.hexdigest()
 
         assert _digest(left) == _digest(right)
+        assert list(left.get("sl_category") or []) == list(
+            right.get("sl_category") or []
+        )

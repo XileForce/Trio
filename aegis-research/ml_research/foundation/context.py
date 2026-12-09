@@ -496,15 +496,39 @@ def _preindex_wearables(
     ends = wear.get("end_utc", starts)
     avails = wear.get("available_utc", [])
     values = wear.get("value", [])
-    for rt, s, e, a, v in zip(records, starts, ends, avails, values):
+    categories = wear.get("category")
+    sleep_starts: list[int] = []
+    sleep_categories: list[str] = []
+    for index, (rt, s, e, a, v) in enumerate(
+        zip(records, starts, ends, avails, values)
+    ):
         key = key_map.get(rt)
         if key is None or int(a) < 0:
             continue
-        raw[key][0].append(int(s))
-        raw[key][1].append(int(e) if int(e) >= int(s) else int(s))
+        start_i = int(s)
+        end_i = int(e) if int(e) >= start_i else start_i
+        raw[key][0].append(start_i)
+        raw[key][1].append(end_i)
         raw[key][2].append(int(a))
         raw[key][3].append(float(v))
-    return {key: _ordered_stream(*stream) for key, stream in raw.items()}
+        if key == "sl" and categories is not None:
+            sleep_starts.append(start_i)
+            label = ""
+            if index < len(categories) and categories[index] is not None:
+                label = str(categories[index])
+            sleep_categories.append(label)
+    indexed: dict[str, Any] = {
+        key: _ordered_stream(*stream) for key, stream in raw.items()
+    }
+    if categories is not None:
+        from ml_research.phase19.sleep_fix import (
+            order_categories_with_starts,
+        )
+
+        indexed["sl_category"] = order_categories_with_starts(
+            sleep_starts, sleep_categories
+        )
+    return indexed
 
 
 def _preindex_workouts(
@@ -738,16 +762,31 @@ def build_chronos_input_window(
         )
     if "sleep_min" in passed and wear is not None:
         st, en, av, vv, look = wear["sl"]
-        past_cov["sleep_min"] = _prorate_interval_totals(
-            st,
-            en,
-            av,
-            vv,
-            grid_past,
-            cutoff_t,
-            require_complete=True,
-            max_lookback_sec=look,
-        )
+        categories = wear.get("sl_category")
+        if categories is not None:
+            from ml_research.phase19.sleep_fix import prorate_asleep_minutes
+
+            past_cov["sleep_min"] = prorate_asleep_minutes(
+                st,
+                en,
+                av,
+                categories,
+                grid_past,
+                cutoff_t,
+                require_complete=True,
+                max_lookback_sec=look,
+            ).astype(np.float32)
+        else:
+            past_cov["sleep_min"] = _prorate_interval_totals(
+                st,
+                en,
+                av,
+                vv,
+                grid_past,
+                cutoff_t,
+                require_complete=True,
+                max_lookback_sec=look,
+            )
 
     if any(name in passed for name in _WORKOUT):
         work = preindexed_workouts

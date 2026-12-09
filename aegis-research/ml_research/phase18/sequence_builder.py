@@ -96,10 +96,25 @@ def fast_preindex_wearables(
     ends = np.asarray(ends_raw[:count], dtype=np.int64)
     avails = np.asarray(avails_raw[:count], dtype=np.int64)
     values = np.asarray(values_raw[:count], dtype=np.float64)
+    categories_raw = wear.get("category")
     for label, key in key_map.items():
         mask = (labels == label) & (avails >= 0)
         grouped[key] = _pack_stream(
             starts[mask], ends[mask], avails[mask], values[mask]
+        )
+    if categories_raw is not None:
+        from ml_research.phase19.sleep_fix import (
+            categories_for_packed_starts,
+        )
+
+        mask = (labels == _SLEEP_TYPE) & (avails >= 0)
+        cat_count = min(count, len(categories_raw))
+        padded = [""] * count
+        for index in range(cat_count):
+            item = categories_raw[index]
+            padded[index] = "" if item is None else str(item)
+        grouped["sl_category"] = categories_for_packed_starts(
+            starts[mask], np.asarray(padded, dtype=object)[mask]
         )
     return grouped
 
