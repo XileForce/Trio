@@ -290,8 +290,31 @@ def test_actual_restoration_when_the_baseline_epoch_is_published() -> None:
     assert body["rejected_challengers"]["adopted"] is False
     from ml_research.phase19.restoration import verify_actual_restoration
 
+    epoch = ROOT / "models_local" / BASELINE_EPOCH
+    before = tree_digest(epoch)
     result = verify_actual_restoration(ROOT)
+    assert tree_digest(epoch) == before
     assert result["weight_class"] == "actual_personalized"
     assert result["refit"] is False
     assert result["replacement_weights"] is False
     assert result["max_abs_mgdl"] == 0.0
+    expected = {
+        "morning",
+        "afternoon",
+        "overnight",
+        "sensor_gap",
+        "timezone_shift",
+        "insulin_gap",
+        "workouts_absent",
+        "wearables_absent",
+        "meals_absent",
+        "insulin_absent",
+        "manual_context_absent",
+        "short_cgm_context",
+    }
+    found = {row["name"] for row in result["scenarios"]}
+    assert found == expected
+    assert result["n_origins"] == len(expected)
+    assert all(row["refit"] is False for row in result["scenarios"])
+    assert all(row["n_origins"] == 1 for row in result["scenarios"])
+    assert all(row["max_abs_mgdl"] == 0.0 for row in result["scenarios"])
