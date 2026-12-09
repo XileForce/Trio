@@ -27,3 +27,7 @@
 ---
 - [x] **Track: Phase 1.12 & 2I — Incremental Data Intelligence and Research Pipeline Verification**
   *Link: [./tracks/phase1_12_2i_incremental_20261209/index.md](./tracks/phase1_12_2i_incremental_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.13 & 2J — Research Reliability and Predictive Intelligence**
+  *Link: [./tracks/phase1_13_2j_reliability_20261209/index.md](./tracks/phase1_13_2j_reliability_20261209/index.md)*

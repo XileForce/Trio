@@ -1,0 +1,8 @@
+# Specification — Phase 1.13 & 2J
+
+- Recover and consolidate existing research evidence (previous historical evaluation, updated unseen window, short-horizon LightGBM, extended LightGBM, contextual LSTM, equal-weight & calibrated ensembles, repaired hybrid, persistence) and explain the <2-day eligible new-window coverage vs ~3-day export extension.
+- Close remaining correctness gaps: bind stage planning/reuse to verified content identities, fail-closed `verify_sealed_epoch()`, component prediction caching (`incumbent_components` via strict `PredictionCache`), integrate dedicated short-horizon LightGBM + restoration parity, and enforce real Gate 1A acceptance semantics.
+- Harden snapshot reconciliation (composite-key collisions, null/NaN equality, all-field comparison, parser/manual-context/source-priority verification) and conservative affected-origin reuse without unnecessary full-history rebuilds.
+- Compute predictive intelligence scorecard (30/60/120/240m, directional accuracy, turning-point intelligence, circadian performance, uncertainty risk-coverage, internal LightGBM/LSTM complementarity, and repaired hybrid disposition) using existing forecasts without retraining.
+- Harden `phase111/trio_complementarity.py` (archive digest verification, strict evidence-class isolation, per-target outcome availability, required native generation timestamps, complete duplicate payload comparison, matched-cell gating).
+- Benchmark actual recurring workloads, verify same-hardware CUDA reference vs optimized `_run_loop` parity, check optional ONNX export status, run full acceptance, commit public-safe aggregate reports, and push `aegis` to `origin`.

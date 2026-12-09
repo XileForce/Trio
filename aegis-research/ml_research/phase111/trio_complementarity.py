@@ -11,7 +11,9 @@ If no authorized real native forecast archive exists, callers must report
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import asdict, dataclass
 from typing import Any, Sequence
 
 import numpy as np
@@ -60,6 +62,8 @@ def validate_record_provenance(
         return False, "missing_artifact_identity"
     if rec.forecast_generated_utc < rec.origin_utc:
         return False, "generated_before_origin"
+    if not rec.synthetic and rec.native_forecast_generated_utc is None:
+        return False, "missing_native_forecast_generated_utc"
     if (
         rec.native_forecast_generated_utc is not None
         and rec.native_forecast_generated_utc < rec.origin_utc
@@ -113,6 +117,17 @@ def validate_record_provenance(
     return True, None
 
 
+def compute_archive_sha256(
+    records: Sequence[ComparativeForecastRecord],
+) -> str:
+    """Deterministic SHA-256 over canonicalized ComparativeForecastRecord."""
+    payload = [asdict(r) for r in records]
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(raw).hexdigest()
+
+
 def _authorization_valid(
     auth: dict[str, Any] | None, records: Sequence[ComparativeForecastRecord]
 ) -> bool:
@@ -123,6 +138,8 @@ def _authorization_valid(
     if auth.get("consent") != "granted_for_observational_research_only":
         return False
     if not records or any(r.synthetic for r in records):
+        return False
+    if str(auth["archive_sha256"]) != compute_archive_sha256(records):
         return False
     return True
 
@@ -190,12 +207,7 @@ def evaluate_complementarity(
     for key, group in sorted(buckets.items()):
         if len(group) > 1:
             first = group[0]
-            same = all(
-                r.aegis_point == first.aegis_point
-                and r.observed_outcome == first.observed_outcome
-                and r.native_point == first.native_point
-                for r in group[1:]
-            )
+            same = all(asdict(r) == asdict(first) for r in group[1:])
             if not same:
                 conflicts_quarantined += 1
                 excluded.append(
@@ -212,13 +224,17 @@ def evaluate_complementarity(
         by_scenario[chosen.native_scenario].append(chosen)
 
     if len(evidence_classes_seen) > 1:
-        excluded.append(
-            {
-                "origin_utc": None,
-                "scenario": None,
-                "reason": "mixed_evidence_classes_detected",
-            }
-        )
+        return {
+            "contract_version": CONTRACT_VERSION,
+            "status": NOT_MEASURED_STATUS,
+            "real_trio_complementarity": NOT_MEASURED_STATUS,
+            "reason": "mixed_evidence_classes_refused",
+            "evidence_classes": sorted(evidence_classes_seen),
+            "n_conflicts_quarantined": conflicts_quarantined,
+            "n_excluded_records": len(excluded),
+            "excluded_reasons": excluded,
+            "scenarios": {},
+        }
 
     scenarios_out: dict[str, Any] = {}
     for scenario in NATIVE_SCENARIOS:
@@ -230,7 +246,12 @@ def evaluate_complementarity(
         )
 
     valid_count = sum(len(v) for v in by_scenario.values())
-    if is_real_authorized_archive and valid_count == 0:
+    total_matched_cells = sum(
+        int(v.get("shared_cell_count", 0)) for v in scenarios_out.values()
+    )
+    if is_real_authorized_archive and (
+        valid_count == 0 or total_matched_cells == 0
+    ):
         return {
             "contract_version": CONTRACT_VERSION,
             "status": NOT_MEASURED_STATUS,
@@ -238,7 +259,7 @@ def evaluate_complementarity(
             "n_conflicts_quarantined": conflicts_quarantined,
             "n_excluded_records": len(excluded),
             "excluded_reasons": excluded,
-            "scenarios": {},
+            "scenarios": scenarios_out,
         }
 
     return {
@@ -297,9 +318,17 @@ def _score_scenario(
                 aegis_missing_cells += 1
             if not n_ok:
                 native_missing_cells += 1
+            out_avail_ok = True
+            if rec.outcome_available_utc is not None:
+                avail_h = rec.outcome_available_utc[h]
+                cutoff_h = max(
+                    rec.forecast_generated_utc, rec.forecast_available_utc
+                )
+                out_avail_ok = avail_h is not None and avail_h > cutoff_h
             if (
                 a_ok
                 and n_ok
+                and out_avail_ok
                 and rec.matured_mask[h]
                 and np.isfinite(rec.observed_outcome[h])
             ):

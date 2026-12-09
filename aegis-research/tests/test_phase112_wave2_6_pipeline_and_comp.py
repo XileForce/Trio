@@ -9,6 +9,7 @@ import pytest
 from ml_research.phase111.trio_complementarity import (
     NOT_MEASURED_STATUS,
     ComparativeForecastRecord,
+    compute_archive_sha256,
     evaluate_complementarity,
     validate_record_provenance,
 )
@@ -53,6 +54,7 @@ def _comp_rec(**overrides: object) -> ComparativeForecastRecord:
         aegis_abstain=(False, False),
         synthetic=False,
         artifact_sha256="a" * 64,
+        native_forecast_generated_utc=t0 + 5,
     )
     base.update(overrides)
     return ComparativeForecastRecord(**base)  # type: ignore[arg-type]
@@ -80,7 +82,7 @@ def test_hardened_complementarity_rejects_unverified_auth_and_bad_records() -> (
     auth = {
         "study_id": "obs_1",
         "consent": "granted_for_observational_research_only",
-        "archive_sha256": "b" * 64,
+        "archive_sha256": compute_archive_sha256([rec, conflict]),
     }
     res = evaluate_complementarity(
         [rec, conflict],

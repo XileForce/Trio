@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 
 from ml_research.config import Phase1Config
@@ -168,12 +169,27 @@ def _reconcile_table(
     # Deduplicate by composite key deterministically for comparison while
     # counting intra-export duplicates.
     curr_dups = int(curr_df.height - curr_df.unique(subset=keys).height)
+    # Detect conflicting same-key rows (same composite key, differing values)
+    conflict_count = 0
+    if curr_dups > 0:
+        non_key = [c for c in curr_df.columns if c not in keys]
+        if non_key:
+            n_distinct_full = int(curr_df.unique().height)
+            n_distinct_keys = int(curr_df.unique(subset=keys).height)
+            conflict_count = max(0, n_distinct_full - n_distinct_keys)
     curr_u = curr_df.unique(subset=keys, keep="first")
     prev_u = prev_df.unique(subset=keys, keep="first")
 
-    avail_vals = [
-        c for c in val_cols if c in curr_u.columns and c in prev_u.columns
+    all_non_key = [
+        c for c in curr_u.columns if c not in keys and c in prev_u.columns
     ]
+    avail_vals = (
+        all_non_key
+        if all_non_key
+        else [
+            c for c in val_cols if c in curr_u.columns and c in prev_u.columns
+        ]
+    )
     curr_flagged = curr_u.with_columns(pl.lit(True).alias("_in_curr"))
     prev_flagged = prev_u.select(keys + avail_vals).with_columns(
         pl.lit(True).alias("_in_prev")
@@ -196,12 +212,18 @@ def _reconcile_table(
         c_new = merged[col]
         c_old = merged[f"{col}_prev"]
         if c_new.dtype in (pl.Float32, pl.Float64):
-            neq = (c_new.is_nan() != c_old.is_nan()) | (
-                ~c_new.is_nan() & ((c_new - c_old).abs() > 1e-6)
+            neq = (c_new.is_null() != c_old.is_null()) | (
+                (~c_new.is_null() & ~c_old.is_null())
+                & (
+                    (c_new.is_nan() != c_old.is_nan())
+                    | (~c_new.is_nan() & ((c_new - c_old).abs() > 1e-6))
+                )
             )
         else:
-            neq = c_new != c_old
-        diff_expr = diff_expr | neq.fill_null(True)
+            neq = (c_new.is_null() != c_old.is_null()) | (
+                (~c_new.is_null() & ~c_old.is_null()) & (c_new != c_old)
+            )
+        diff_expr = diff_expr | neq.fill_null(False)
 
     is_modified = both & diff_expr
     is_unchanged = both & ~diff_expr
@@ -228,6 +250,7 @@ def _reconcile_table(
         "modified_rows": n_mod,
         "missing_from_new_export": n_miss,
         "duplicate_keys_in_new": curr_dups,
+        "conflicting_key_collisions": conflict_count,
         "affected_min_utc": aff_min,
         "affected_max_utc": aff_max,
     }
@@ -325,23 +348,50 @@ def incremental_ingest_export(
             "output_dir": str(out_dir),
         }
 
-    # Fast-path: identical XML & valid previous snapshot
+    # Fast-path: identical XML, parser config, manual context, and valid tables
+    cfg_sig = {
+        "respect_hk_creation_on_cgm": bool(cfg.respect_hk_creation_on_cgm),
+        "cgm_source_priority": list(cfg.cgm_source_priority),
+        "schema_hash": _schema_hash(),
+    }
+    m_csv = (
+        Path(manual_csv_path)
+        if manual_csv_path is not None
+        else in_path.parent.parent / "manual_context.csv"
+    )
+    manual_sha = sha256_file(m_csv) if m_csv.is_file() else "none"
+    snap_manifest_p = prev_dir / "snapshot_manifest.json" if prev_dir else None
     if (
         prev_dir is not None
         and prev_xml_sha is not None
         and prev_xml_sha == xml_sha
         and (prev_dir / "ingestion_manifest.json").is_file()
+        and snap_manifest_p is not None
+        and snap_manifest_p.is_file()
         and out_dir == prev_dir
     ):
-        existing = json.loads(
-            (prev_dir / "ingestion_manifest.json").read_text(encoding="utf-8")
+        snap_old = json.loads(snap_manifest_p.read_text(encoding="utf-8"))
+        tables_ok = all(
+            (prev_dir / name).is_file()
+            and sha256_file(prev_dir / name) == digest
+            for name, digest in (snap_old.get("table_hashes") or {}).items()
         )
-        return {
-            "reused_identical_snapshot": True,
-            "xml_sha256": xml_sha,
-            "manifest": existing,
-            "elapsed_sec": round(time.perf_counter() - t0, 4),
-        }
+        if (
+            tables_ok
+            and snap_old.get("config_sig") == cfg_sig
+            and snap_old.get("manual_sha256") == manual_sha
+        ):
+            existing = json.loads(
+                (prev_dir / "ingestion_manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            return {
+                "reused_identical_snapshot": True,
+                "xml_sha256": xml_sha,
+                "manifest": existing,
+                "elapsed_sec": round(time.perf_counter() - t0, 4),
+            }
 
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     staging = out_dir.parent / f".{out_dir.name}.staging.{os.getpid()}"
@@ -376,17 +426,20 @@ def incremental_ingest_export(
             snapshot_id=snapshot_id or f"snap_{xml_sha[:12]}",
             respect_hk_creation_on_cgm=cfg.respect_hk_creation_on_cgm,
         )
+        snap_dict = snap.to_dict()
+        snap_dict["config_sig"] = cfg_sig
+        snap_dict["manual_sha256"] = manual_sha
         report = {
             "version": INCREMENTAL_VERSION,
             "xml_sha256": xml_sha,
             "previous_xml_sha256": prev_xml_sha,
-            "snapshot": snap.to_dict(),
+            "snapshot": snap_dict,
             "reconciliation": reconciliation,
             "invalidation": invalidation,
             "elapsed_sec": round(time.perf_counter() - t0, 4),
         }
         (staging / "snapshot_manifest.json").write_text(
-            json.dumps(snap.to_dict(), indent=2), encoding="utf-8"
+            json.dumps(snap_dict, indent=2), encoding="utf-8"
         )
         (staging / "reconciliation_report.json").write_text(
             json.dumps(report, indent=2), encoding="utf-8"
@@ -409,3 +462,87 @@ def incremental_ingest_export(
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
         raise
+
+
+def classify_affected_origins(
+    origins_utc: np.ndarray,
+    invalidation: dict[str, Any],
+    *,
+    has_cumulative_features: bool = False,
+) -> dict[str, np.ndarray]:
+    """Partition origins into input-affected vs reusable and outcome."""
+    _np = np
+
+    cuts = _np.asarray(origins_utc, dtype=_np.int64)
+    n = int(cuts.size)
+    if has_cumulative_features:
+        input_affected = _np.ones(n, dtype=bool)
+    else:
+        input_affected = _np.zeros(n, dtype=bool)
+        ranges = (
+            invalidation.get("input_feature_invalidation") or {}
+        ).values()
+        for rng in ranges:
+            if not isinstance(rng, dict):
+                continue
+            lo = int(rng["min_origin_utc"])
+            hi = int(rng["max_origin_utc"])
+            input_affected |= (cuts >= lo) & (cuts <= hi)
+
+    outcome_affected = _np.zeros(n, dtype=bool)
+    out_rng = invalidation.get("outcome_label_invalidation")
+    if isinstance(out_rng, dict):
+        lo = int(out_rng["min_origin_utc"])
+        hi = int(out_rng["max_origin_utc"])
+        outcome_affected |= (cuts >= lo) & (cuts <= hi)
+
+    return {
+        "input_affected_mask": input_affected,
+        "input_reusable_mask": ~input_affected,
+        "outcome_affected_mask": outcome_affected,
+    }
+
+
+def incremental_reuse_arrays(
+    prev_origins: np.ndarray,
+    prev_values: np.ndarray,
+    curr_origins: np.ndarray,
+    recompute_fn: Any,
+    invalidation: dict[str, Any],
+    *,
+    has_cumulative_features: bool = False,
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Reuse unaffected origin rows from prev_values; recompute affected."""
+    _np = np
+
+    prev_o = _np.asarray(prev_origins, dtype=_np.int64)
+    curr_o = _np.asarray(curr_origins, dtype=_np.int64)
+    prev_v = _np.asarray(prev_values)
+    masks = classify_affected_origins(
+        curr_o, invalidation, has_cumulative_features=has_cumulative_features
+    )
+    reusable_mask = masks["input_reusable_mask"]
+    prev_map = {int(o): idx for idx, o in enumerate(prev_o)}
+
+    recompute_mask = _np.ones(curr_o.size, dtype=bool)
+    reused_idx: list[tuple[int, int]] = []
+    for i, orig in enumerate(curr_o):
+        if reusable_mask[i] and int(orig) in prev_map:
+            recompute_mask[i] = False
+            reused_idx.append((i, prev_map[int(orig)]))
+
+    out_shape = (curr_o.size,) + prev_v.shape[1:]
+    out = _np.empty(out_shape, dtype=prev_v.dtype)
+    for dst_i, src_i in reused_idx:
+        out[dst_i] = prev_v[src_i]
+
+    recompute_positions = _np.flatnonzero(recompute_mask)
+    if recompute_positions.size > 0:
+        fresh = recompute_fn(curr_o[recompute_positions])
+        out[recompute_positions] = fresh
+
+    return out, {
+        "total_origins": int(curr_o.size),
+        "reused_origins": int(len(reused_idx)),
+        "recomputed_origins": int(recompute_positions.size),
+    }

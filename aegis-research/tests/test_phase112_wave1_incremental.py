@@ -98,7 +98,7 @@ def test_incremental_ingest_parity_and_reconciliation(tmp_path: Path) -> None:
     xml_v2 = _write_xml(
         tmp_path / "export_v2.xml",
         [
-            _bg(20, 130.0, tz_hours=-5),
+            _bg(200, 130.0, tz_hours=-5),
             _bg(0, 110.0),
             _bg(0, 110.0),
             _bg(5, 118.0),
