@@ -52,7 +52,6 @@ from ml_research.phase16.tier4_metrics import (
     apply_independent_interval,
     apply_weight_state,
     dev_selection_calibration,
-    distillation_gate,
     endpoint_table,
     fit_independent_interval,
     fit_weight_bank,
@@ -72,10 +71,9 @@ REJECTED = (
     "amazon/chronos-2-120m-lora",
     "google/timesfm-2.5-200m-pytorch",
 )
-DISTILLATION_LICENSES = {
-    "amazon/chronos-2": "Apache-2.0",
-    "autogluon/chronos-2-small": "Apache-2.0",
-}
+# License decisions are read from verified checkpoint metadata in
+# ``phase17.teacher_registry``. A name that is missing from an old
+# allowlist is not treated as ineligible.
 ENSEMBLE_COMPONENTS = (
     "patchtst_compact",
     "lstm_compact",
@@ -1073,44 +1071,45 @@ def distillation_decision(scored: dict[str, Any]) -> dict[str, Any]:
     ) or {}
     light = board.get(scored["incumbent"]) or {}
     patch = board.get("patchtst_compact") or {}
+    from ml_research.phase17.distillation import (
+        ensemble_gate_row,
+        teacher_gate_row,
+    )
+
     checks = []
-    singles = {
-        "chronos2_small_full": "autogluon/chronos-2-small",
-        "chronos2_120m": "amazon/chronos-2",
-        "chronos3_tiny": None,
-    }
-    for name, teacher in singles.items():
+    for name in (
+        "chronos2_small_full",
+        "chronos2_120m",
+        "chronos3_tiny",
+        "chronos3_mini_contextual",
+    ):
         if name not in board:
             continue
         skills = (scored.get("skills") or {}).get(name) or {}
-        license_id = DISTILLATION_LICENSES.get(teacher or "")
         checks.append(
-            distillation_gate(
+            teacher_gate_row(
                 name,
                 board[name],
                 light,
                 patch,
                 skills.get("vs_incumbent") or {},
                 skills.get("vs_patchtst") or {},
-                license_id=license_id,
-                license_allows_distillation=bool(license_id),
             )
         )
     for group, payload in (scored.get("ensembles") or {}).items():
+        members = list(payload.get("members") or [])
         for scheme in ("mae", "mse", "regularized", "equal"):
             block = payload.get(scheme) or {}
             ends = (block.get("endpoints") or {}).get("overlap") or {}
-            allowed = "chronos3_tiny" not in (payload.get("members") or [])
             checks.append(
-                distillation_gate(
+                ensemble_gate_row(
                     f"{group}_{scheme}",
+                    members,
                     ends,
                     light,
                     patch,
                     block.get("skill_vs_incumbent") or {},
                     block.get("skill_vs_patchtst") or {},
-                    license_id="Apache-2.0" if allowed else None,
-                    license_allows_distillation=allowed,
                 )
             )
     opened = [row for row in checks if row.get("run")]
@@ -1139,12 +1138,10 @@ def run_distillation_if_open(
         decision["skipped"] = True
         return decision
     teacher = decision["opened"][0]["candidate"]
-    if teacher not in DISTILLATION_LICENSES and not teacher.startswith(
-        "diverse"
-    ):
+    if not decision["opened"][0].get("license"):
         decision["run"] = False
         decision["reason"] = (
-            "teacher license is not on the distillation allowlist"
+            "teacher license is not eligible in checkpoint metadata"
         )
         decision["skipped"] = True
         return decision

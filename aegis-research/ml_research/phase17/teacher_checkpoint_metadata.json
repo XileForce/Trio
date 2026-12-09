@@ -1,0 +1,39 @@
+{
+  "source": "huggingface_model_card",
+  "field": "cardData.license",
+  "note": "Local config.json files do not carry a license field. Eligibility is read from this verified card metadata, matched on revision, and never from a name allowlist that omits a repo.",
+  "models": {
+    "amazon/chronos-3-tiny": {
+      "revision": "2e83f1493447bff4ff28c9e810298afca3d52273",
+      "license": "apache-2.0"
+    },
+    "amazon/chronos-3-mini": {
+      "revision": "5cb6b99d5bc3d8c2817dd54045e683835aba4746",
+      "license": "apache-2.0"
+    },
+    "amazon/chronos-3-small": {
+      "revision": "807c03969daac1d7048aa2af2b7dadcee11d4747",
+      "license": "apache-2.0"
+    },
+    "amazon/chronos-3-base": {
+      "revision": "82143e8cca0640097599f53020829e66423e1f20",
+      "license": "apache-2.0"
+    },
+    "amazon/chronos-3-large": {
+      "revision": "7145d9f8c5e26d06b13dd03a26cb3276e22be9f6",
+      "license": "apache-2.0"
+    },
+    "autogluon/chronos-2-small": {
+      "revision": "ddec01313e50b6bc58ebaa92ede81bc24a3d9f9a",
+      "license": "apache-2.0"
+    },
+    "amazon/chronos-2": {
+      "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c",
+      "license": "apache-2.0"
+    },
+    "google/timesfm-2.5-200m-pytorch": {
+      "revision": "1d952420fba87f3c6dee4f240de0f1a0fbc790e3",
+      "license": "apache-2.0"
+    }
+  }
+}

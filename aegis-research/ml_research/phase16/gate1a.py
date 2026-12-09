@@ -143,6 +143,7 @@ def domain_commands() -> dict[str, list[str]]:
                 "tests/test_phase17_sequence_contract.py",
                 "tests/test_phase17_chronos_personalization.py",
                 "tests/test_phase17_wave2b.py",
+                "tests/test_phase17_wave3.py",
             ],
         ),
         "cache_correctness": _pytest(
