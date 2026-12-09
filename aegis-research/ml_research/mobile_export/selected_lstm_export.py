@@ -1,9 +1,11 @@
 """ONNX and Core ML export of the selected contextual LSTM.
 
 Weights are synthetic. The graph is ``TypedLSTM`` / ``lstm_typed_step_v1``:
-context 144, 19 typed channels packed to width 38, hidden 64, one layer,
-and a ``batch x 48 x 3`` quantile head. Channel scales are the published
-Wave 2B sidecar. They are not re-estimated from the synthetic input.
+the Phase 1.8 context-288 window, 19 typed channels plus 19 observation
+masks packed to width 38, hidden 64, one layer, 31,177 parameters, and a
+``batch x 48 x 3`` quantile head. Context 144 is the retired export and
+is rejected. Channel scales are the published Wave 2B sidecar. They are
+not re-estimated from the synthetic input.
 """
 
 from __future__ import annotations
@@ -17,10 +19,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from ml_research.mobile_export.conversion_status import (
-    blocked_report,
-    missing_conversion_packages,
-)
+from ml_research.mobile_export.conversion_status import blocked_report
 from ml_research.phase17.sequence_contract import CONTEXTUAL_CHANNELS
 from ml_research.phase17.typed_channels import (
     ModelSpec,
@@ -37,7 +36,11 @@ PUBLISHED_WEIGHT_SHA256 = (
 )
 TARGET_CENTER = 174.8958537818625
 TARGET_SCALE = 61.61469826965501
-CONTEXT = 144
+CONTEXT = 288
+REJECTED_CONTEXT = 144
+CHANNELS = 19
+PACKED_WIDTH = CHANNELS * 2
+PARAMETERS = 31177
 HIDDEN = 64
 LAYERS = 1
 HORIZON = 48
@@ -154,7 +157,7 @@ def scaling_sidecar() -> dict[str, Any]:
         "scales_reestimated": False,
         "published_weight_sha256_not_used": PUBLISHED_WEIGHT_SHA256,
         "input_layout": "packed_values_observed",
-        "input_shape": ["batch", CONTEXT, 38],
+        "input_shape": ["batch", CONTEXT, PACKED_WIDTH],
         "output_shape": ["batch", HORIZON, 3],
         "quantile_levels": list(QUANTILES),
         "median_index": 1,
@@ -187,12 +190,34 @@ def synthetic_weight_sha256(model: torch.nn.Module) -> str:
     return digest.hexdigest()
 
 
+def contract_facts() -> dict[str, Any]:
+    """Selected Phase 1.8 export contract. Context length is 288."""
+    count = parameter_count(selected_lstm_spec())
+    return {
+        "architecture_id": ARCHITECTURE_ID,
+        "context_length": CONTEXT,
+        "rejected_context_length": REJECTED_CONTEXT,
+        "channels": CHANNELS,
+        "observation_masks": CHANNELS,
+        "packed_width": PACKED_WIDTH,
+        "input_shape": ["batch", CONTEXT, PACKED_WIDTH],
+        "output_shape": ["batch", HORIZON, len(QUANTILES)],
+        "parameters": count,
+        "parameters_expected": PARAMETERS,
+        "hidden": HIDDEN,
+        "n_layers": LAYERS,
+        "weights": "synthetic",
+        "not_a_trained_checkpoint": True,
+        "not_personal_health_data": True,
+    }
+
+
 def example_features(batch: int, seed: int = SYNTHETIC_SEED) -> torch.Tensor:
-    """Packed ``(batch, 144, 38)`` input with some unobserved value slots."""
+    """Packed ``(batch, 288, 38)`` input with some unobserved value slots."""
     generator = torch.Generator()
     generator.manual_seed(seed)
-    values = torch.randn(batch, CONTEXT, 19, generator=generator)
-    observed = torch.ones(batch, CONTEXT, 19)
+    values = torch.randn(batch, CONTEXT, CHANNELS, generator=generator)
+    observed = torch.ones(batch, CONTEXT, CHANNELS)
     observed[:, ::5, 0] = 0.0
     observed[:, 3::7, 4] = 0.0
     values = values * observed
@@ -253,10 +278,18 @@ def _load_failures(
 ) -> dict[str, Any]:
     """Reject missing, truncated, corrupt, and wrong-shape loads."""
     valid_feeds = {
-        "features": np.zeros((1, CONTEXT, 38), dtype=np.float32),
+        "features": np.zeros((1, CONTEXT, PACKED_WIDTH), dtype=np.float32),
     }
-    bad_shape = {"features": np.zeros((1, 10, 38), dtype=np.float32)}
+    bad_shape = {
+        "features": np.zeros((1, 10, PACKED_WIDTH), dtype=np.float32),
+    }
+    legacy = {
+        "features": np.zeros(
+            (1, REJECTED_CONTEXT, PACKED_WIDTH), dtype=np.float32
+        ),
+    }
     bad = _session_result(onnx_path, bad_shape)
+    legacy_result = _session_result(onnx_path, legacy)
     blob = onnx_path.read_bytes()
     truncated = onnx_path.with_name("truncated.onnx")
     truncated.write_bytes(blob[:32])
@@ -288,6 +321,8 @@ def _load_failures(
     return {
         "bad_input_shape_fails": bad["failed"],
         "bad_input_shape_error": bad["error"],
+        "rejected_context_144_fails": legacy_result["failed"],
+        "rejected_context_144_error": legacy_result["error"],
         "truncated_fails": truncated_result["failed"],
         "truncated_error": truncated_result["error"],
         "corrupted_load_failed": corrupt_result["failed"],
@@ -345,9 +380,11 @@ def _coreml_packages(
     try:
         import coremltools as ct
     except Exception as exc:  # noqa: BLE001
-        body = _failure(exc)
-        body["outcome"] = "MOBILE_EXPORT_BLOCKED"
-        return body
+        return _coreml_unavailable(
+            f"Core ML conversion did not start: {type(exc).__name__}: {exc}"[
+                :500
+            ]
+        )
     inputs = [
         ct.TensorType(
             name="features", shape=tuple(int(dim) for dim in example.shape)
@@ -459,6 +496,15 @@ def _coreml_packages(
     converted = bool(fp32.get("stages", {}).get("converted")) and bool(
         fp16.get("stages", {}).get("converted")
     )
+    import platform
+
+    # Linux can attempt conversion. It still has no Apple MLModel runtime.
+    # A Mac that fails conversion is blocked. A non-Mac host stays
+    # NATIVE_VALIDATION_REQUIRED either way.
+    if converted or platform.system() != "Darwin":
+        outcome = "NATIVE_VALIDATION_REQUIRED"
+    else:
+        outcome = "MOBILE_EXPORT_BLOCKED"
     return {
         "fp32": fp32,
         "fp16": fp16,
@@ -469,21 +515,54 @@ def _coreml_packages(
             if fp32.get("bytes") is None or fp16.get("bytes") is None
             else int(fp16["bytes"]) - int(fp32["bytes"])
         ),
-        "outcome": (
-            "NATIVE_VALIDATION_REQUIRED"
-            if converted
-            else "MOBILE_EXPORT_BLOCKED"
-        ),
+        "outcome": outcome,
         "native_execution": "NATIVE_VALIDATION_REQUIRED",
         "fp16_numerical_parity": "NATIVE_VALIDATION_REQUIRED",
         "iphone_compatibility_claimed": False,
     }
 
 
+def onnx_runtime_missing() -> list[str]:
+    """ONNX packages this graph executes. Sklearn converters are separate."""
+    import importlib.util
+
+    missing: list[str] = []
+    for name in ("onnx", "onnxruntime"):
+        if importlib.util.find_spec(name) is None:
+            missing.append(name)
+    return missing
+
+
+def _input_dims(loaded: Any) -> list[Any]:
+    dims: list[Any] = []
+    shape = loaded.graph.input[0].type.tensor_type.shape
+    for dim in shape.dim:
+        if dim.HasField("dim_value"):
+            dims.append(int(dim.dim_value))
+        elif dim.HasField("dim_param"):
+            dims.append(str(dim.dim_param))
+        else:
+            dims.append(None)
+    return dims
+
+
+def _coreml_unavailable(reason: str) -> dict[str, Any]:
+    absent = {"ok": False, "present": False}
+    return {
+        "fp32": dict(absent),
+        "fp16": dict(absent),
+        "outcome": "NATIVE_VALIDATION_REQUIRED",
+        "native_execution": "NATIVE_VALIDATION_REQUIRED",
+        "fp16_numerical_parity": "NATIVE_VALIDATION_REQUIRED",
+        "iphone_compatibility_claimed": False,
+        "reason": reason,
+    }
+
+
 def export_selected_contextual_lstm(
     out_dir: str | Path, *, seed: int = SYNTHETIC_SEED
 ) -> dict[str, Any]:
-    """Export the selected LSTM, or return ``BLOCKED`` without converters.
+    """Export the selected LSTM, or return ``BLOCKED`` without ONNX.
 
     Args:
         out_dir: Directory for the ONNX file, sidecar, and ML Programs.
@@ -494,12 +573,19 @@ def export_selected_contextual_lstm(
         are absent. A blocked report is not a pass and does not claim an
         iPhone result.
     """
-    missing = missing_conversion_packages()
+    missing = onnx_runtime_missing()
     sidecar = scaling_sidecar()
+    facts = contract_facts()
+    if facts["parameters"] != PARAMETERS or CONTEXT != 288:
+        raise RuntimeError(
+            "selected LSTM contract is not the Phase 1.8 context-288 graph"
+        )
     if missing:
         report = blocked_report(missing, kind="phase17_selected_lstm")
         report["architecture_id"] = ARCHITECTURE_ID
         report["sidecar"] = sidecar
+        report["contract"] = facts
+        report["context_length"] = CONTEXT
         report["iphone_compatibility_claimed"] = False
         return report
     import onnx
@@ -516,7 +602,7 @@ def export_selected_contextual_lstm(
     weight_sha = synthetic_weight_sha256(model)
     if weight_sha == PUBLISHED_WEIGHT_SHA256:
         raise RuntimeError("synthetic weights matched the published checkpoint")
-    parameters = parameter_count(selected_lstm_spec())
+    parameters = int(facts["parameters"])
     example = example_features(1, seed)
     batch2 = example_features(2, seed + 1)
     with torch.no_grad():
@@ -566,7 +652,15 @@ def export_selected_contextual_lstm(
         feeds=feeds,
     )
     failures = _load_failures(onnx_path, external, external.parent / data_name)
-    coreml = _coreml_packages(model, example, destination)
+    import importlib.util
+
+    if importlib.util.find_spec("coremltools") is None:
+        coreml = _coreml_unavailable(
+            "coremltools is not installed. ONNX measurement is not "
+            "Core ML execution and is not an iPhone result."
+        )
+    else:
+        coreml = _coreml_packages(model, example, destination)
     sidecar_path = destination / "lstm_typed_step_v1.sidecar.json"
     import json
 
@@ -585,8 +679,11 @@ def export_selected_contextual_lstm(
         "published_weight_sha256_not_used": PUBLISHED_WEIGHT_SHA256,
         "parameters": parameters,
         "context_length": CONTEXT,
-        "packed_width": 38,
-        "n_channels": 19,
+        "rejected_context_length": REJECTED_CONTEXT,
+        "packed_width": PACKED_WIDTH,
+        "n_channels": CHANNELS,
+        "observation_masks": CHANNELS,
+        "contract": facts,
         "hidden": HIDDEN,
         "n_layers": LAYERS,
         "output_shape": list(eager.shape),
@@ -596,6 +693,7 @@ def export_selected_contextual_lstm(
         "onnx": {
             "ok": True,
             "opset": int(loaded.opset_import[0].version),
+            "input_dims": _input_dims(loaded),
             "operators": operators,
             "unsupported_operators": [],
             "embedded_bytes": embedded,

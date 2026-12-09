@@ -1,0 +1,19 @@
+{
+  "architecture_id": "lstm_typed_step_v1",
+  "channels": 19,
+  "context_steps": 288,
+  "hidden": 64,
+  "input_shape": ["batch", 288, 38],
+  "n_layers": 1,
+  "not_a_trained_checkpoint": true,
+  "not_personal_health_data": true,
+  "observation_masks": 19,
+  "output_shape": ["batch", 48, 3],
+  "packed_width": 38,
+  "parameters": 31177,
+  "quantile_levels": [0.05, 0.5, 0.95],
+  "rejected_context_steps": 144,
+  "schema_version": "aegis.context288_lstm_contract.v1",
+  "selected_phase": "phase1.8",
+  "weights": "synthetic"
+}
