@@ -130,6 +130,6 @@ Commands run from `aegis-research` with `.venv\Scripts\python.exe`.
 | Prior epochs | Content-hash pass, hashes unchanged by publication |
 | Privacy pre-commit check | Pass on the staged acceptance files |
 | Full `pytest` | 261 passed, 5 skipped, 266 collected |
-| Gate 1A | Run on the clean tree of this commit. The follow-up commit records the seven domain results |
+| Gate 1A | PASS on `3e04adbe6c3550bb93bbdcbb16f652db3d174733`. All seven domains passed: privacy enforcement, leakage tests, cache correctness, insulin quality, manifest validation, artifact roundtrip, and Trio isolation |
 
 Gate 1A evidence is written under `data_local/reports/phase16_gate1a/` and is not committed.
