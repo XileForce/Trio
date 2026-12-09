@@ -62,9 +62,7 @@ def materialize_packs(
     """Pack unique rows when the result fits in RAM or in ``directory``."""
     unique = np.unique(np.asarray(rows, dtype=np.int64))
     if unique.size == 0:
-        empty = pack_rows(
-            source, unique, names, roles, stats, context_len
-        )
+        empty = pack_rows(source, unique, names, roles, stats, context_len)
         return PackedRows(unique, empty)
     probe = pack_rows(source, unique[:1], names, roles, stats, context_len)
     nbytes = int(unique.size) * int(probe[0].nbytes)

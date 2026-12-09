@@ -99,7 +99,9 @@ class PredictionIdentity:
                 "quantiles": [float(item) for item in self.quantiles],
             },
             "allow_missing": bool(self.allow_missing),
-            "median_is_calibrated_point": bool(self.median_is_calibrated_point),
+            "median_is_calibrated_point": bool(
+                self.median_is_calibrated_point
+            ),
         }
 
 
@@ -136,8 +138,7 @@ def make_identity(
     if not isinstance(norm, str):
         norm = _canonical(norm)
     pairs = (
-        (str(key), str(value))
-        for key, value in dependency_versions.items()
+        (str(key), str(value)) for key, value in dependency_versions.items()
     )
     versions = tuple(sorted(pairs))
     return PredictionIdentity(
@@ -273,7 +274,9 @@ class PredictionCache:
                 )
                 continue
             try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest = json.loads(
+                    manifest_path.read_text(encoding="utf-8")
+                )
                 _require_checksum_fields(manifest)
                 _verify_files(child, manifest)
                 rows.append(
@@ -441,7 +444,9 @@ def _check_shapes(
     if median.ndim != 2 or quantiles.ndim != 3:
         raise ValueError("Median is (rows, horizon); quantiles add levels.")
     if median.shape[0] != int(identity.ordered_origins_count):
-        raise ValueError("Row count disagrees with declared ordered_origins_count.")
+        raise ValueError(
+            "Row count disagrees with declared ordered_origins_count."
+        )
     rows_match = median.shape[0] == quantiles.shape[0]
     horizons_match = median.shape[1] == quantiles.shape[1]
     if not rows_match or not horizons_match:
@@ -456,7 +461,9 @@ def _check_shapes(
     q_nan = np.isnan(quantiles)
     if not identity.allow_missing:
         if med_nan.any() or q_nan.any():
-            raise ValueError("Missing/NaN predictions require allow_missing=True.")
+            raise ValueError(
+                "Missing/NaN predictions require allow_missing=True."
+            )
     else:
         for q_idx in range(quantiles.shape[2]):
             if not np.array_equal(med_nan, q_nan[..., q_idx]):
@@ -476,10 +483,14 @@ def _check_shapes(
                 q_med = quantiles[..., q_idx]
                 both_finite = np.isfinite(median) & np.isfinite(q_med)
                 if not np.allclose(
-                    median[both_finite], q_med[both_finite], rtol=1e-4, atol=1e-4
+                    median[both_finite],
+                    q_med[both_finite],
+                    rtol=1e-4,
+                    atol=1e-4,
                 ):
                     raise ValueError(
-                        "Median disagrees with 0.5 quantile without calibrated-point flag."
+                        "Median disagrees with 0.5 quantile without "
+                        "calibrated-point flag."
                     )
                 break
 

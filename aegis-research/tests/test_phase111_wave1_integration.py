@@ -1,4 +1,4 @@
-"""Wave 1 tests: real research StageGraph, artifact validation, and strict cache."""
+"""Wave 1 tests: real StageGraph, artifact validation, and strict cache."""
 
 from __future__ import annotations
 
@@ -46,7 +46,9 @@ def test_metadata_hook_rejected_in_research_mode(tmp_path: Path) -> None:
         graph.execute()
 
 
-def test_real_stage_graph_incremental_reuse_and_recovery(tmp_path: Path) -> None:
+def test_real_stage_graph_incremental_reuse_and_recovery(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "run"
     cfg = _base_config()
     graph, hooks = build_research_graph(root, cfg, allow_acceptance=False)

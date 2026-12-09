@@ -95,9 +95,7 @@ def classify_record(
             )
     stated = record.get("record_class")
     if stated is not None and str(stated) != inferred:
-        raise FutureEvalError(
-            "Record class does not match its timestamps."
-        )
+        raise FutureEvalError("Record class does not match its timestamps.")
     if inferred not in RECORD_CLASSES:
         raise FutureEvalError(f"Unknown record class: {inferred}")
     return inferred
@@ -132,7 +130,9 @@ def _future_class(
         return "unverifiable"
     if cell_instants is not None:
         recording = _as_int(record.get("recording_utc"))
-        cutoff_ts = max(generated, recording) if recording is not None else generated
+        cutoff_ts = (
+            max(generated, recording) if recording is not None else generated
+        )
         any_prospective = any(
             inst is not None and inst > cutoff_ts for inst in cell_instants
         )
@@ -158,7 +158,7 @@ def _future_class(
 def _cell_maturity_instants(
     record: dict[str, Any],
 ) -> tuple[list[int | None] | None, bool, bool]:
-    """Return per-target maturity instants, length consistency, and order validity."""
+    """Return per-target maturity instants, length and order validity."""
     avail_raw = record.get("outcome_available_utc")
     mat_raw = record.get("outcome_matured_utc")
     targets = record.get("target_utc")
@@ -173,8 +173,10 @@ def _cell_maturity_instants(
             if last_target is not None and instant < last_target:
                 return None, True, False
         return None, True, True
-    ref_len = len(targets) if isinstance(targets, list) else (
-        len(avail_raw) if isinstance(avail_raw, list) else len(mat_raw)
+    ref_len = (
+        len(targets)
+        if isinstance(targets, list)
+        else (len(avail_raw) if isinstance(avail_raw, list) else len(mat_raw))
     )
     if isinstance(avail_raw, list) and len(avail_raw) != ref_len:
         return None, False, False
@@ -184,8 +186,16 @@ def _cell_maturity_instants(
         return None, False, False
     instants: list[int | None] = []
     for idx in range(ref_len):
-        a_val = _as_int(avail_raw[idx]) if isinstance(avail_raw, list) else _as_int(avail_raw)
-        m_val = _as_int(mat_raw[idx]) if isinstance(mat_raw, list) else _as_int(mat_raw)
+        a_val = (
+            _as_int(avail_raw[idx])
+            if isinstance(avail_raw, list)
+            else _as_int(avail_raw)
+        )
+        m_val = (
+            _as_int(mat_raw[idx])
+            if isinstance(mat_raw, list)
+            else _as_int(mat_raw)
+        )
         if a_val is not None and m_val is not None and a_val != m_val:
             return None, True, False
         inst = a_val if a_val is not None else m_val
@@ -466,7 +476,9 @@ def _score_rows(records: list[dict[str, Any]], width: int) -> dict[str, Any]:
     matured_rows = int(np.sum(np.any(np.isfinite(outcome), axis=1)))
     matured_cells = int(np.sum(np.isfinite(outcome)))
     eligible_rows = int(
-        np.sum(np.any(np.isfinite(outcome) & np.isfinite(scored_point), axis=1))
+        np.sum(
+            np.any(np.isfinite(outcome) & np.isfinite(scored_point), axis=1)
+        )
     )
     report: dict[str, Any] = {
         "n_records": n,
@@ -552,9 +564,7 @@ def _stored_interval(
     return parsed
 
 
-def _matured_outcome(
-    record: dict[str, Any], width: int
-) -> list[float] | None:
+def _matured_outcome(record: dict[str, Any], width: int) -> list[float] | None:
     """Return attested cells. Finite glucose by itself is not maturity."""
     outcome = record.get("outcome")
     if not isinstance(outcome, list) or not outcome:
@@ -603,7 +613,11 @@ def _maturity_attested(record: dict[str, Any]) -> bool:
     if cell_instants is not None:
         if generated is not None:
             recording = _as_int(record.get("recording_utc"))
-            cutoff_ts = max(generated, recording) if recording is not None else generated
+            cutoff_ts = (
+                max(generated, recording)
+                if recording is not None
+                else generated
+            )
             return any(
                 inst is not None and inst > cutoff_ts for inst in cell_instants
             )
@@ -739,7 +753,7 @@ def evaluate_frozen(
     epoch_dir: str | Path,
     archive: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Read one sealed epoch, verify its full artifact tree, and score an optional archive."""
+    """Read sealed epoch, verify full artifact tree, and score archive."""
     from ml_research.phase17.freeze import hash_tree
 
     root = Path(epoch_dir)

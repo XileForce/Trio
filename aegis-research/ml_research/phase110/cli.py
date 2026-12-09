@@ -46,15 +46,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         _emit(payload)
         return 0
     if args.inspect and not args.stage and not args.acceptance:
-        graph = _graph(
-            root, allow_acceptance=args.tier == "D", mode=args.mode
-        )
+        graph = _graph(root, allow_acceptance=args.tier == "D", mode=args.mode)
         _emit(graph.inspect())
         return 0
     if args.stage or args.resume or args.dry_run or args.cold:
-        graph = _graph(
-            root, allow_acceptance=args.tier == "D", mode=args.mode
-        )
+        graph = _graph(root, allow_acceptance=args.tier == "D", mode=args.mode)
         result = graph.execute(
             only=args.stage,
             downstream=args.downstream,
@@ -91,7 +87,9 @@ def _graph(
             root, config, allow_acceptance=allow_acceptance
         )
         return graph
-    return StageGraph(root, config, allow_acceptance=allow_acceptance, mode=mode)
+    return StageGraph(
+        root, config, allow_acceptance=allow_acceptance, mode=mode
+    )
 
 
 def _emit(payload: dict[str, Any]) -> None:

@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-
 from sklearn.linear_model import Ridge
+
 from ml_research.phase110.prediction_cache import (
     PredictionCache,
     PredictionIdentity,
@@ -43,7 +43,9 @@ def _sha256_file(path: Path) -> str:
 def _write_json(path: Path, payload: Any) -> dict[str, str]:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    tmp.write_text(
+        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
+    )
     tmp.replace(path)
     return {"path": str(path), "sha256": _sha256_file(path)}
 
@@ -109,9 +111,7 @@ class RealResearchHooks:
         horizon = int(snap_cfg.get("horizon", 4))
         seed = int(snap_cfg.get("seed", 42))
         if self.source_dir is not None and self.source_dir.is_dir():
-            files = sorted(
-                p for p in self.source_dir.iterdir() if p.is_file()
-            )
+            files = sorted(p for p in self.source_dir.iterdir() if p.is_file())
             file_hashes = [
                 {
                     "name": p.name,
@@ -125,9 +125,7 @@ class RealResearchHooks:
             file_hashes = []
             source_kind = "synthetic_research"
         rng = np.random.default_rng(seed)
-        origins = (
-            np.arange(n_rows, dtype=np.int64) * 300 + 1_700_000_000
-        )
+        origins = np.arange(n_rows, dtype=np.int64) * 300 + 1_700_000_000
         glucose = (
             120.0
             + 20.0 * np.sin(np.linspace(0.0, 8.0 * np.pi, n_rows))
@@ -210,7 +208,9 @@ class RealResearchHooks:
             if idx > 0:
                 feats[:idx, idx] = glucose[0]
         feats[:, lags] = feats[:, 0] - feats[:, 1]
-        feats[:, lags + 1] = np.sin(2.0 * np.pi * ((origins % 86400) / 86400.0))
+        feats[:, lags + 1] = np.sin(
+            2.0 * np.pi * ((origins % 86400) / 86400.0)
+        )
         art = _write_npz(
             self.artifacts_dir / "features_sequences.npz",
             origins=origins,
@@ -282,7 +282,9 @@ class RealResearchHooks:
                     "family": "ridge_ar",
                     "alpha": alpha,
                     "coef": [float(x) for x in model.coef_.ravel()],
-                    "intercept": float(np.asarray(model.intercept_).ravel()[0]),
+                    "intercept": float(
+                        np.asarray(model.intercept_).ravel()[0]
+                    ),
                 },
             )
             out["incumbent"] = {
@@ -302,7 +304,9 @@ class RealResearchHooks:
                     "family": "ridge_ar_challenger",
                     "alpha": alpha,
                     "coef": [float(x) for x in model.coef_.ravel()],
-                    "intercept": float(np.asarray(model.intercept_).ravel()[0]),
+                    "intercept": float(
+                        np.asarray(model.intercept_).ravel()[0]
+                    ),
                 },
             )
             out["challenger"] = {
@@ -331,7 +335,9 @@ class RealResearchHooks:
             architecture=str(model_data["family"]),
             ordered_contract=tuple(f"f{i}" for i in range(features.shape[1])),
             data_fingerprint=data_fp,
-            preprocessing_id=str(pred_cfg.get("preprocessing_id", "phase111_v1")),
+            preprocessing_id=str(
+                pred_cfg.get("preprocessing_id", "phase111_v1")
+            ),
             normalization="none",
             ordered_origins=origins,
             partition="holdout",
@@ -355,7 +361,9 @@ class RealResearchHooks:
             coef = np.asarray(model_data["coef"], dtype=np.float64)
             intercept = float(model_data["intercept"])
             base = features.astype(np.float64) @ coef + intercept
-            median = np.repeat(base[:, None], horizon, axis=1).astype(np.float32)
+            median = np.repeat(base[:, None], horizon, axis=1).astype(
+                np.float32
+            )
             spread = np.linspace(4.0, 10.0, horizon, dtype=np.float32)[None, :]
             quantiles = np.stack(
                 [median - spread, median, median + spread], axis=-1
@@ -401,7 +409,9 @@ class RealResearchHooks:
                 )
         return out
 
-    def _load_cached_prediction(self, slot: str) -> tuple[np.ndarray, np.ndarray]:
+    def _load_cached_prediction(
+        self, slot: str
+    ) -> tuple[np.ndarray, np.ndarray]:
         ref = json.loads(
             (self.artifacts_dir / f"predictions_{slot}.json").read_text(
                 encoding="utf-8"
@@ -489,7 +499,9 @@ class RealResearchHooks:
             }
         if actions.get("report") == "run":
             metrics = json.loads(
-                (self.artifacts_dir / "metrics.json").read_text(encoding="utf-8")
+                (self.artifacts_dir / "metrics.json").read_text(
+                    encoding="utf-8"
+                )
             )
             title = str(
                 (config.get("report") or {}).get(

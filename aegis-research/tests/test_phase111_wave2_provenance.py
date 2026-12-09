@@ -1,4 +1,4 @@
-"""Wave 2 adversarial tests: per-cell prospective provenance & sealed epoch verification."""
+"""Wave 2 adversarial tests: per-cell provenance & sealed epoch tree."""
 
 from __future__ import annotations
 
@@ -6,17 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 
 from ml_research.phase17.freeze import hash_tree
-from ml_research.phase110.archive_contract import GENERATION_DELAY_POLICY
 from ml_research.phase19.future_eval import (
     FutureEvalError,
     classify_record,
     evaluate_archive,
     evaluate_frozen,
 )
+from ml_research.phase110.archive_contract import GENERATION_DELAY_POLICY
 
 
 def _rec(**overrides: Any) -> dict[str, Any]:
@@ -63,7 +62,9 @@ def test_adversarial_per_cell_prospective_provenance() -> None:
     r_late_rec = _rec(recording_utc=origin + 700)
     assert (
         classify_record(
-            r_late_rec, last_inspected_origin_utc=boundary, freeze_utc=freeze_utc
+            r_late_rec,
+            last_inspected_origin_utc=boundary,
+            freeze_utc=freeze_utc,
         )
         == "post_freeze_replay"
     )
@@ -160,7 +161,7 @@ def test_evaluate_frozen_verifies_sealed_artifact_tree(tmp_path: Path) -> None:
     ok = evaluate_frozen(epoch)
     assert ok["artifact_tree_verified"] is True
 
-    # Tamper with sealed weights while keeping epoch_id intact -> must fail closed
+    # Tamper with sealed weights while keeping epoch_id -> must fail closed
     weights.write_text('{"w": [9, 9, 9]}', encoding="utf-8")
     with pytest.raises(FutureEvalError, match="integrity verification"):
         evaluate_frozen(epoch)

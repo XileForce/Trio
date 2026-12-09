@@ -357,9 +357,7 @@ def _decide(
     return "reuse", None
 
 
-def _artifacts_valid(
-    artifacts: Any, *, root: Path | None = None
-) -> bool:
+def _artifacts_valid(artifacts: Any, *, root: Path | None = None) -> bool:
     if not artifacts:
         return True
     if not isinstance(artifacts, list):
@@ -392,9 +390,7 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _require_research_payload(
-    stage: str, slot: str, payload: Any
-) -> None:
+def _require_research_payload(stage: str, slot: str, payload: Any) -> None:
     if not isinstance(payload, dict):
         raise RuntimeError(
             f"{stage}.{slot} research stage must return a dict payload."
@@ -405,7 +401,8 @@ def _require_research_payload(
         )
     if not payload.get("content_sha256") and not payload.get("artifacts"):
         raise RuntimeError(
-            f"{stage}.{slot} research stage must declare artifacts or content_sha256."
+            f"{stage}.{slot} research stage must declare artifacts or "
+            "content_sha256."
         )
 
 
@@ -418,7 +415,9 @@ def _slot_hash(
     if any(value is None for value in dep_ids.values()):
         return None
     body = {
-        "config": {key: config.get(key) for key in _CONFIG_KEYS[(stage, slot)]},
+        "config": {
+            key: config.get(key) for key in _CONFIG_KEYS[(stage, slot)]
+        },
         "deps": dep_ids,
     }
     return _sha(body)

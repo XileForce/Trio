@@ -196,9 +196,7 @@ def train_hybrid(
             np.arange(min(8, windows.shape[0]), dtype=np.int64),
         )
         return {"model": model, "sidecar": sidecar, "directory": dest}
-    stats = channel_stats_chunked(
-        windows, pretrain_fit, roles, CONTEXT_STEPS
-    )
+    stats = channel_stats_chunked(windows, pretrain_fit, roles, CONTEXT_STEPS)
     tab_stats = _tabular_stats(tabular, pretrain_fit)
     center, scale = _target_scale(targets, pretrain_fit)
     model = HybridLSTM(int(tabular.shape[1]))
@@ -513,9 +511,7 @@ def _fit_hybrid(
     sequence_fn = _indexed_batches(
         windows, names, roles, stats, fit_rows, val_rows
     )
-    tabular_fn = _indexed_tabular(
-        tabular, tab_stats, fit_rows, val_rows
-    )
+    tabular_fn = _indexed_tabular(tabular, tab_stats, fit_rows, val_rows)
 
     def _batch(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return sequence_fn(rows), tabular_fn(rows)
@@ -577,7 +573,9 @@ def _run_loop(
             ]
             total_t = torch.zeros((), dtype=torch.float64, device=device)
             count = 0
-            for step_idx, start in enumerate(range(0, len(ids), config.batch_size)):
+            for step_idx, start in enumerate(
+                range(0, len(ids), config.batch_size)
+            ):
                 chosen = ids[start : start + config.batch_size]
                 packed, tab = _as_pair(batch_fn(chosen))
                 loss_t, seen = _step(
@@ -598,7 +596,9 @@ def _run_loop(
                 count += seen
             total = float(total_t.item())
             if not np.isfinite(total):
-                raise RuntimeError(f"{label} produced non-finite training loss.")
+                raise RuntimeError(
+                    f"{label} produced non-finite training loss."
+                )
             val_loss = _validate(
                 model,
                 forward,
@@ -989,9 +989,7 @@ def _score_prepared(
     parts: list[np.ndarray] = []
     for start in range(0, int(rows.shape[0]), 256):
         batch = rows[start : start + 256]
-        packed = pack_rows(
-            windows, batch, names, roles, stats, CONTEXT_STEPS
-        )
+        packed = pack_rows(windows, batch, names, roles, stats, CONTEXT_STEPS)
         if transform is not None:
             packed = transform(packed)
         tabular = None if tabular_rows is None else tabular_rows(batch)
@@ -1153,4 +1151,3 @@ def _require_reload(
     load_checkpoint(path, other)
     rows = np.arange(min(8, windows.shape[0]), dtype=np.int64)
     _forward_parity(model, other, windows, names, roles, sidecar, rows)
-
