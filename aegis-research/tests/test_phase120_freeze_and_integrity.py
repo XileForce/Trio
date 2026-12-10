@@ -299,10 +299,13 @@ def test_eval_history_registry_and_new_export_eval_synthetic(
         mode="evaluate",
         registry=reg_real,
         out_dir=tmp_path / "new_eval_out",
+        is_synthetic=True,
+        persist_registry=False,
     )
-    assert rep["status"] == "EVALUATED_RETROSPECTIVE_REPLAY"
+    assert rep["status"] == "INSUFFICIENT_OBSERVATION_DURATION"
+    assert rep["evidence_classification"] == "synthetic_fixture"
     assert rep["prospective_claim_permitted"] is False
     assert rep["fits"] == 0
     assert rep["recalibrations"] == 0
-    assert rep["n_new_origins"] > 0
+    assert rep["maturity"]["n_origins"] > 0
     assert "30m" in rep["by_horizon"] and "60m" in rep["by_horizon"]

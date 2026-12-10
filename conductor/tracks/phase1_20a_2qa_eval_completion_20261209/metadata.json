@@ -1,0 +1,8 @@
+{
+  "track_id": "phase1_20a_2qa_eval_completion_20261209",
+  "type": "feature",
+  "status": "completed",
+  "created_at": "2026-12-09T16:36:00Z",
+  "updated_at": "2026-12-09T16:43:00Z",
+  "description": "Phase 1.20A & 2QA: Separate immutable freeze creation from read-only verification, complete freeze identities, extend new_export_eval.py to all retained/research candidates (broad, recent, parent, LSTM, raw/cal ensemble, dedicated short, Arm B, Arm C status, Method C), 48-step targets & maturity gating, reconciled persistent EvaluationHistoryRegistry, provenance distinction, and E2E synthetic tests."
+}

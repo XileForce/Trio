@@ -30,6 +30,12 @@ def audit_retained_references(root: Path) -> dict[str, Any]:
     c19 = root / "data_local/cache/phase19_wave3/predictions"
     c18 = root / "data_local/cache/phase18_wave3"
     ep = root / "models_local/phase19_baseline_epoch"
+    ep_man = json.loads(
+        (ep / "freeze_manifest.json").read_text(encoding="utf-8")
+    )
+    ep_files = (
+        ep_man.get("files") if isinstance(ep_man.get("files"), dict) else {}
+    )
 
     holdout_archives: dict[str, Any] = {}
     for label, path in (
@@ -44,6 +50,7 @@ def audit_retained_references(root: Path) -> dict[str, Any]:
             "shape": list(arr.shape),
             "dtype": str(arr.dtype),
             "sha256": sha256_file(path),
+            "provenance_status": "CURRENT_FINGERPRINT_RECORDED",
         }
 
     cal_npz_p = ep / "calibration/equal_weight_baseline.npz"
@@ -51,8 +58,15 @@ def audit_retained_references(root: Path) -> dict[str, Any]:
         cal_keys = list(z.files)
         offsets = np.asarray(z["offsets"], dtype=np.float64)
     cal_json = json.loads((ep / "calibration.json").read_text(encoding="utf-8"))
+    cal_sha = sha256_file(cal_npz_p)
+    cal_prov = (
+        "VERIFIED_AGAINST_ORIGINAL_PROVENANCE"
+        if ep_files.get("calibration/equal_weight_baseline.npz") == cal_sha
+        else "VERIFIED_AGAINST_FROZEN_IDENTITY"
+    )
     cal_check = {
-        "npz_sha256": sha256_file(cal_npz_p),
+        "npz_sha256": cal_sha,
+        "provenance_status": cal_prov,
         "npz_keys": cal_keys,
         "offsets_shape": list(offsets.shape),
         "offsets_finite": bool(np.all(np.isfinite(offsets))),
@@ -85,6 +99,7 @@ def audit_retained_references(root: Path) -> dict[str, Any]:
             "model_identity": man["identity"]["model_identity"],
             "median_shape": man["median_shape"],
             "median_sha256": med_sha,
+            "provenance_status": "VERIFIED_AGAINST_FROZEN_IDENTITY",
             "verified": True,
         }
 

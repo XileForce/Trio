@@ -59,3 +59,7 @@
 ---
 - [x] **Track: Phase 1.20 & 2Q — Research Freeze and Independent Evidence Readiness**
   *Link: [./tracks/phase1_20_2q_research_freeze_20261209/index.md](./tracks/phase1_20_2q_research_freeze_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.20A & 2QA — Independent Evaluation Completion**
+  *Link: [./tracks/phase1_20a_2qa_eval_completion_20261209/index.md](./tracks/phase1_20a_2qa_eval_completion_20261209/index.md)*
