@@ -28,4 +28,4 @@ Compared against `aegis-observational/Sources/AegisObservationalCore/SyntheticIn
 
 - **Cached Scorecard (`COMPLETE_VERIFIED_BUNDLE`):** Scratch evaluation on 32 workspace origins + `targets_48_manifest.json` + `embed_origins=True` matched `_compute_full_scorecard()` exactly (`by_horizon_exact_match: true`, `uncertainty_exact_match: true`, `fits: 0`, `recalibrations: 0`, `inference_calls: 0`).
 - **Phase 1.25 Archive Compatibility:** Verified `1` record round-trip and confirmed conflicting duplicate scenario record IDs (`"ordinary"`) are rejected (`repeated_scenario_id_conflict_rejected: true`).
-- **Independent Evaluation Readiness (`--mode check` on `processed_v2`):** `READY_AWAITING_NEW_OBSERVATIONS` (`freeze_verified: true`, `min_independent_origin_utc: 1796973600`, `n_origins: 0`).
+- **Independent Evaluation Readiness (`--mode check` on `processed_v2`):** `READY_AWAITING_NEW_OBSERVATIONS` (`freeze_verified: true`, `evaluation_registry_present: true`, `min_independent_origin_utc: <redacted_local_boundary>`, `n_origins: 0`). *(Exact boundary timestamp redacted in Phase 1.27; prior Git history is unchanged.)*

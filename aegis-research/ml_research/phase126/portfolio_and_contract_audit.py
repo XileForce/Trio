@@ -59,15 +59,28 @@ from ml_research.phase121.shadow_archive import (
 )
 
 
-def _parity(a: np.ndarray, b: np.ndarray) -> dict[str, Any]:
+def _parity(
+    a: np.ndarray, b: np.ndarray, *, min_finite_coverage: float = 0.99
+) -> dict[str, Any]:
     fa, fb = np.isfinite(a), np.isfinite(b)
     mm = int(np.sum(fa != fb))
     both = fa & fb
-    mad = float(np.max(np.abs(a[both] - b[both]))) if np.any(both) else 0.0
+    n_both = int(np.sum(both))
+    cov = float(n_both / a.size) if a.size > 0 else 0.0
+    mad = (
+        float(np.max(np.abs(a[both] - b[both]))) if n_both > 0 else float("inf")
+    )
     return {
         "mask_mismatches": mm,
-        "max_abs_diff": round(mad, 6),
-        "parity_ok": (mm == 0 and mad <= 1e-4),
+        "n_finite_both": n_both,
+        "finite_coverage_ratio": round(cov, 6),
+        "max_abs_diff": round(mad, 6) if np.isfinite(mad) else None,
+        "parity_ok": (
+            mm == 0
+            and n_both > 0
+            and cov >= min_finite_coverage
+            and mad <= 1e-4
+        ),
     }
 
 
@@ -127,16 +140,10 @@ def collect_env_inventory(aegis_root: Path) -> dict[str, Any]:
             )
             if (root / d).is_dir()
         ],
-        "registry_min_independent_origin_utc": (
-            int(
-                reg["previously_inspected_target_cells"][
-                    "last_inspected_outcome_utc"
-                ]
-            )
-            + int(reg.get("purge_sec", 300))
-            if "previously_inspected_target_cells" in reg
-            else None
+        "evaluation_registry_present": bool(
+            "previously_inspected_target_cells" in reg
         ),
+        "private_boundary_redacted": True,
     }
 
 
@@ -327,11 +334,16 @@ def audit_restoration_and_contracts(
         "calibrated_point": _parity(cal_48, cal_ref["point"][:n_origins]),
         "calibrated_low": _parity(cal_lo, cal_ref["low"][:n_origins]),
         "calibrated_high": _parity(cal_hi, cal_ref["high"][:n_origins]),
-        "method_c_valid_cells": int(np.sum(mc_out["valid_mask"])),
-        "method_c_ordered_bounds": bool(
-            np.all(mc_lo <= cal_48) and np.all(cal_48 <= mc_hi)
-        ),
-        "frozen_floor_positive": bool(np.all(cal_npz["floor"] > 0)),
+        "method_c_bounds_validation": {
+            "valid_cells": int(np.sum(mc_out["valid_mask"])),
+            "ordered_bounds": bool(
+                np.all(mc_lo <= cal_48) and np.all(cal_48 <= mc_hi)
+            ),
+            "frozen_floor_positive": bool(np.all(cal_npz["floor"] > 0)),
+        },
+        "method_c_historical_parity": {
+            "status": "NO_HISTORICAL_REFERENCE_ARRAY_AVAILABLE",
+        },
     }
 
     # Verify LSTM checkpoint parameter count & architecture contract
@@ -366,6 +378,9 @@ def audit_restoration_and_contracts(
         "arm_b_direct_125": len(arm_b_meta["feature_names"]),
         "arm_c_bolus_132": len(arm_c_meta["feature_names"]),
         "bolus_addon_7_match": len(BOLUS_FEATURE_NAMES) == 7,
+        "bolus_addon_7_exact_order": (
+            arm_c_meta["feature_names"][125:] == list(BOLUS_FEATURE_NAMES)
+        ),
         "x_125_matches_arm_b": (
             x_125.shape == (n_origins, 125)
             and arm_c_meta["feature_names"][:125] == arm_b_meta["feature_names"]
@@ -546,6 +561,7 @@ def audit_restoration_and_contracts(
             root, mode="evaluate-cached", out_dir=out, persist_registry=False
         )
         cached_parity = {
+            "scope": "scratch_reproducibility_replay",
             "bundle_completeness": cached["bundle_completeness"],
             "fits": cached["fits"],
             "recalibrations": cached["recalibrations"],
@@ -590,7 +606,23 @@ def audit_restoration_and_contracts(
             compress=False,
         )
         loaded_p125 = verify_shadow_archive(adir)
-        r1_conflict = dict(r1, ml_forecasts={"30m": 116.0, "60m": 120.0})
+        r1_conflict = dict(
+            r1,
+            ml_forecasts={"30m": 116.0, "60m": 120.0},
+            uncertainty={
+                "30m": {"low": 101.0, "point": 116.0, "high": 131.0},
+                "60m": {"low": 105.0, "point": 120.0, "high": 135.0},
+            },
+        )
+        adir_c = Path(tmpa) / "p125_valid_alt"
+        export_shadow_archive(
+            adir_c,
+            [r1_conflict],
+            snapshot_id="p125_alt",
+            schema_version=SHADOW_ARCHIVE_SCHEMA_V2,
+            compress=False,
+        )
+        alt_valid = len(verify_shadow_archive(adir_c)) == 1
         conflict_rejected = False
         try:
             export_shadow_archive(
@@ -610,14 +642,16 @@ def audit_restoration_and_contracts(
         "cached_scorecard_parity": cached_parity,
         "phase125_archive_compat": {
             "verified_count": len(loaded_p125),
+            "conflict_record_individually_valid": alt_valid,
             "repeated_scenario_id_conflict_rejected": conflict_rejected,
         },
         "new_export_readiness": {
             "status": readiness["status"],
             "freeze_verified": readiness["freeze_verified"],
-            "min_independent_origin_utc": readiness[
-                "min_independent_origin_utc"
-            ],
+            "evaluation_registry_present": bool(
+                readiness.get("min_independent_origin_utc") is not None
+            ),
+            "private_boundary_redacted": True,
             "maturity": readiness["maturity"],
         },
     }

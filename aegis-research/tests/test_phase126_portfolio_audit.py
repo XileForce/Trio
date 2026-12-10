@@ -40,8 +40,13 @@ def test_phase126_freeze_inventory_and_restoration_parity() -> None:
     ):
         assert rest[key]["parity_ok"] is True
         assert rest[key]["mask_mismatches"] == 0
-    assert rest["method_c_ordered_bounds"] is True
-    assert rest["frozen_floor_positive"] is True
+    mc_bounds = rest["method_c_bounds_validation"]
+    assert mc_bounds["ordered_bounds"] is True
+    assert mc_bounds["frozen_floor_positive"] is True
+    assert (
+        rest["method_c_historical_parity"]["status"]
+        == "NO_HISTORICAL_REFERENCE_ARRAY_AVAILABLE"
+    )
 
     con = res["contracts"]
     assert con["short_horizon_44"] == 44
@@ -49,6 +54,7 @@ def test_phase126_freeze_inventory_and_restoration_parity() -> None:
     assert con["arm_b_direct_125"] == 125
     assert con["arm_c_bolus_132"] == 132
     assert con["bolus_addon_7_match"] is True
+    assert con["bolus_addon_7_exact_order"] is True
     assert con["x_125_matches_arm_b"] is True
     assert con["lstm_context_length"] == 288
     assert con["lstm_n_channels"] == 19
@@ -57,6 +63,7 @@ def test_phase126_freeze_inventory_and_restoration_parity() -> None:
     assert con["lstm_horizon_steps"] == 48
 
     sc = res["cached_scorecard_parity"]
+    assert sc["scope"] == "scratch_reproducibility_replay"
     assert sc["bundle_completeness"] == "COMPLETE_VERIFIED_BUNDLE"
     assert sc["fits"] == 0
     assert sc["recalibrations"] == 0
@@ -66,4 +73,5 @@ def test_phase126_freeze_inventory_and_restoration_parity() -> None:
 
     arch = res["phase125_archive_compat"]
     assert arch["verified_count"] == 1
+    assert arch["conflict_record_individually_valid"] is True
     assert arch["repeated_scenario_id_conflict_rejected"] is True

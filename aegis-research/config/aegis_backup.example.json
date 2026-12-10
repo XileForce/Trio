@@ -1,0 +1,16 @@
+{
+  "schema_version": "aegis_backup_config_v1",
+  "backend": "restic",
+  "default_profile": "frozen_portfolio",
+  "repository_path": "<LOCAL_BACKUP_REPO_PATH>",
+  "password_file": "<LOCAL_RESTIC_PASSWORD_FILE_PATH>",
+  "staging_root": "<LOCAL_STAGING_DIR_PATH>",
+  "authorize_remote": false,
+  "include_regenerable_cache": false,
+  "min_free_margin_bytes": 1073741824,
+  "notes": [
+    "Copy to a gitignored *.local.json path outside Git before customizing.",
+    "Never commit passwords, actual backup destinations, or personal paths.",
+    "Loss of the Restic repository password permanently prevents restoration."
+  ]
+}

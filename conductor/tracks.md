@@ -83,3 +83,7 @@
 ---
 - [x] **Track: Phase 1.26 & 2W — Frozen Portfolio Verification and Native Contract Audit**
   *Link: [./tracks/phase1_26_2w_frozen_verification_audit_20261210/index.md](./tracks/phase1_26_2w_frozen_verification_audit_20261210/index.md)*
+
+---
+- [x] **Track: Phase 1.27 & 2X — Research Artifact Portability and Verified Workspace Restoration**
+  *Link: [./tracks/phase1_27_2x_artifact_portability_20261210/index.md](./tracks/phase1_27_2x_artifact_portability_20261210/index.md)*

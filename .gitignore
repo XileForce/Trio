@@ -136,4 +136,12 @@ aegis-research/data_local/
 aegis-research/models_local/
 aegis_shadow_export/
 aegis-research/aegis_shadow_export/
+backup_local/
+restic_repo/
+*.restic-pass
+*.restic-key
+.aegis_backup.local.json
+aegis-research/config/*.local.json
+aegis-research/backup_local/
+aegis-research/data_local/phase127_*/
 

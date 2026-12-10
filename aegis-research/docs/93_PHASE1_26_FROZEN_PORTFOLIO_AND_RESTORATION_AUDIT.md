@@ -11,7 +11,7 @@
 - **Packages:** `numpy 2.5.5`, `lightgbm 4.7.0`, `torch 2.11.0+cu128`, `polars 2.2.0`, `pyarrow 26.0.1`, `scikit-learn 1.9.1`
 - **Processed Datasets:** `data_local/processed`, `data_local/processed_v2`
 - **Prediction Archives:** `data_local/phase114_real_eval`, `data_local/phase119_predictions`
-- **Evaluation Registry:** `min_independent_origin_utc: 1796973600`
+- **Evaluation Registry:** `evaluation_registry_present: true`, `min_independent_origin_utc: <redacted_local_boundary>` *(exact boundary timestamp redacted in Phase 1.27; editing this file does not rewrite prior Git history)*
 
 ## 2. Complete Freeze & 11-Component Inventory
 
