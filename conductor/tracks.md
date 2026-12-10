@@ -55,3 +55,7 @@
 ---
 - [x] **Track: Phase 1.19 & 2P — Training Integrity and Horizon-Specialized Forecasting**
   *Link: [./tracks/phase1_19_2p_training_integrity_20261209/index.md](./tracks/phase1_19_2p_training_integrity_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.20 & 2Q — Research Freeze and Independent Evidence Readiness**
+  *Link: [./tracks/phase1_20_2q_research_freeze_20261209/index.md](./tracks/phase1_20_2q_research_freeze_20261209/index.md)*

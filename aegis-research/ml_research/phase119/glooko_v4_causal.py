@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -99,24 +100,39 @@ def verify_glooko_cache_integrity_v4(cache_dir: Path) -> dict[str, Any]:
 def regenerate_verified_glooko_cache_v4(
     glooko_source: Path, cache_dir: Path
 ) -> dict[str, Any]:
-    """Parse immutable Glooko source and stamp fail-closed table SHA-256."""
+    """Parse immutable Glooko source into a fresh dir & stamp SHA-256."""
     cdir = Path(cache_dir).resolve()
-    parsed = parse_glooko_source(glooko_source, cache_dir=cdir)
-    parsed_dir = Path(parsed["cache_dir"]).resolve()
-    man_p = parsed_dir / "glooko_source_manifest.json"
-    man = json.loads(man_p.read_text(encoding="utf-8"))
-    hashes = {
-        tname: _sha256_file(parsed_dir / f"{tname}.parquet")
-        for tname in CANONICAL_GLOOKO_TABLES
-    }
-    man["table_parquet_sha256"] = hashes
-    man["schema_version"] = "glooko_canonical_v4_verified"
-    tmp_m = parsed_dir / "glooko_source_manifest.json.tmp"
-    tmp_m.write_text(
-        json.dumps(man, indent=2, sort_keys=True), encoding="utf-8"
-    )
-    os.replace(tmp_m, man_p)
-    return verify_glooko_cache_integrity_v4(parsed_dir)
+    staging_root = cdir / "_fresh_parse"
+    if staging_root.exists():
+        shutil.rmtree(staging_root)
+    staging_root.mkdir(parents=True, exist_ok=True)
+    try:
+        parsed = parse_glooko_source(glooko_source, cache_dir=staging_root)
+        parsed_dir = Path(parsed["cache_dir"]).resolve()
+        man_p = parsed_dir / "glooko_source_manifest.json"
+        man = json.loads(man_p.read_text(encoding="utf-8"))
+        if not man.get("archive_sha256"):
+            raise ValueError("Parsed Glooko manifest missing archive_sha256")
+        hashes = {
+            tname: _sha256_file(parsed_dir / f"{tname}.parquet")
+            for tname in CANONICAL_GLOOKO_TABLES
+        }
+        man["table_parquet_sha256"] = hashes
+        man["schema_version"] = "glooko_canonical_v4_verified"
+        tmp_m = parsed_dir / "glooko_source_manifest.json.tmp"
+        tmp_m.write_text(
+            json.dumps(man, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        os.replace(tmp_m, man_p)
+        verify_glooko_cache_integrity_v4(parsed_dir)
+        final_dir = cdir / parsed_dir.name
+        if final_dir.exists():
+            shutil.rmtree(final_dir)
+        os.replace(parsed_dir, final_dir)
+        return verify_glooko_cache_integrity_v4(final_dir)
+    finally:
+        if staging_root.exists():
+            shutil.rmtree(staging_root, ignore_errors=True)
 
 
 def _subtract_interval(

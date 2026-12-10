@@ -58,6 +58,20 @@ def _dep_versions() -> dict[str, str]:
     return {"lightgbm": lgb.__version__, "numpy": np.__version__}
 
 
+_DEFAULT_TRAINING_PARAMS: dict[str, Any] = {
+    "objective": "regression",
+    "n_estimators": 500,
+    "learning_rate": 0.04,
+    "num_leaves": 31,
+    "min_child_samples": 80,
+    "subsample": 0.8,
+    "subsample_freq": 1,
+    "colsample_bytree": 0.8,
+    "random_state": 42,
+    "early_stopping_rounds": 50,
+}
+
+
 def _save_or_load_arm_model_v2(
     model_dir: Path,
     arm_name: str,
@@ -73,13 +87,19 @@ def _save_or_load_arm_model_v2(
     avail_semantics: str,
     source_impl: dict[str, str],
     *,
+    training_params: dict[str, Any] | None = None,
     fit_if_missing: bool = True,
+    allow_legacy_v1_metadata: bool = False,
 ) -> tuple[lgb.Booster, dict[str, Any], bool]:
     """Persist or reload LightGBM model bound to complete training inputs."""
     mdir = Path(model_dir) / hname
     mdir.mkdir(parents=True, exist_ok=True)
     txt_p = mdir / "model.txt"
     meta_p = mdir / "metadata.json"
+
+    t_cfg = dict(_DEFAULT_TRAINING_PARAMS)
+    if training_params:
+        t_cfg.update(training_params)
 
     m_tr = np.isfinite(y_tr)
     m_va = np.isfinite(y_va)
@@ -90,7 +110,7 @@ def _save_or_load_arm_model_v2(
     y_va_f = np.ascontiguousarray(y_va[m_va], dtype=np.float64)
     o_va_f = np.ascontiguousarray(o_va[m_va], dtype=np.int64)
 
-    expected_binding = {
+    base_binding = {
         "arm": arm_name,
         "horizon": hname,
         "feature_names": feature_names,
@@ -107,13 +127,23 @@ def _save_or_load_arm_model_v2(
         "n_train": int(x_tr_f.shape[0]),
         "n_val": int(x_va_f.shape[0]),
     }
+    strict_binding = {
+        **base_binding,
+        "training_params": t_cfg,
+        "runner_version": RUNNER_VERSION,
+    }
 
     if txt_p.is_file() and meta_p.is_file():
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
         raw = txt_p.read_bytes()
-        matches = all(meta.get(k) == v for k, v in expected_binding.items())
+        strict_ok = all(meta.get(k) == v for k, v in strict_binding.items())
+        legacy_ok = (
+            allow_legacy_v1_metadata
+            and "training_params" not in meta
+            and all(meta.get(k) == v for k, v in base_binding.items())
+        )
         if (
-            matches
+            (strict_ok or legacy_ok)
             and meta.get("model_sha256") == _sha256_bytes(raw)
             and meta.get("research_only") is True
             and meta.get("prohibited_for_treatment") is True
@@ -124,14 +154,15 @@ def _save_or_load_arm_model_v2(
         raise FileNotFoundError(f"Missing/invalid model cache: {mdir}")
 
     reg = lgb.LGBMRegressor(
-        n_estimators=500,
-        learning_rate=0.04,
-        num_leaves=31,
-        min_child_samples=80,
-        subsample=0.8,
-        subsample_freq=1,
-        colsample_bytree=0.8,
-        random_state=42,
+        objective=str(t_cfg["objective"]),
+        n_estimators=int(t_cfg["n_estimators"]),
+        learning_rate=float(t_cfg["learning_rate"]),
+        num_leaves=int(t_cfg["num_leaves"]),
+        min_child_samples=int(t_cfg["min_child_samples"]),
+        subsample=float(t_cfg["subsample"]),
+        subsample_freq=int(t_cfg["subsample_freq"]),
+        colsample_bytree=float(t_cfg["colsample_bytree"]),
+        random_state=int(t_cfg["random_state"]),
         n_jobs=8,
         verbose=-1,
     )
@@ -139,7 +170,11 @@ def _save_or_load_arm_model_v2(
         x_tr_f,
         y_tr_f,
         eval_set=[(x_va_f, y_va_f)],
-        callbacks=[lgb.early_stopping(50, verbose=False)],
+        callbacks=[
+            lgb.early_stopping(
+                int(t_cfg["early_stopping_rounds"]), verbose=False
+            )
+        ],
     )
     booster = reg.booster_
     tmp_txt = mdir / "model.txt.tmp"
@@ -147,7 +182,7 @@ def _save_or_load_arm_model_v2(
     os.replace(tmp_txt, txt_p)
     raw = txt_p.read_bytes()
     meta = {
-        **expected_binding,
+        **strict_binding,
         "best_iteration": int(reg.best_iteration_),
         "params": reg.get_params(),
         "model_sha256": _sha256_bytes(raw),
@@ -199,7 +234,16 @@ def _save_pred(
 
 
 def _load_verified_pred(
-    pred_dir: Path, model_id: str, split: str, hname: str, origins: np.ndarray
+    pred_dir: Path,
+    model_id: str,
+    split: str,
+    hname: str,
+    origins: np.ndarray,
+    *,
+    expected_model_sha: str | None = None,
+    expected_horizon: str | None = None,
+    expected_split: str | None = None,
+    expected_n_rows: int | None = None,
 ) -> np.ndarray:
     out_dir = Path(pred_dir) / model_id / split
     man_p = out_dir / f"{hname}.manifest.json"
@@ -207,12 +251,41 @@ def _load_verified_pred(
     if not man_p.is_file() or not npz_p.is_file():
         raise FileNotFoundError(f"Missing prediction bundle: {out_dir}/{hname}")
     man = json.loads(man_p.read_text(encoding="utf-8"))
+    exp_h = expected_horizon or hname
+    exp_s = expected_split or split
+    exp_n = (
+        expected_n_rows if expected_n_rows is not None else int(origins.size)
+    )
+    if man.get("horizon") != exp_h:
+        raise ValueError(
+            f"Horizon mismatch in {model_id}/{split}/{hname}: "
+            f"{man.get('horizon')} != {exp_h}"
+        )
+    if man.get("split") != exp_s:
+        raise ValueError(
+            f"Split mismatch in {model_id}/{split}/{hname}: "
+            f"{man.get('split')} != {exp_s}"
+        )
+    if man.get("n_rows") != exp_n:
+        raise ValueError(
+            f"Row count mismatch in {model_id}/{split}/{hname}: "
+            f"{man.get('n_rows')} != {exp_n}"
+        )
+    if (
+        expected_model_sha is not None
+        and man.get("model_sha256") != expected_model_sha
+    ):
+        raise ValueError(f"Model SHA mismatch in {model_id}/{split}/{hname}")
     if man.get("origins_sha256") != _sha256_array(origins):
         raise ValueError(
             f"Origin mismatch in prediction bundle {model_id}/{split}/{hname}"
         )
     with np.load(npz_p) as z:
         arr = np.asarray(z["pred"], dtype=np.float32)
+    if arr.shape != (exp_n,):
+        raise ValueError(
+            f"Shape mismatch in {model_id}/{split}/{hname}: {arr.shape}"
+        )
     if man.get("pred_sha256") != _sha256_array(arr):
         raise ValueError(
             f"Checksum mismatch in prediction bundle {model_id}/{split}/{hname}"
@@ -372,9 +445,34 @@ def _prepare_stage(root: Path) -> dict[str, Any]:
 
 def _load_prepared(root: Path) -> dict[str, Any]:
     cdir = root / "data_local/phase119_cache"
-    man = json.loads(
-        (cdir / "prepare_manifest.json").read_text(encoding="utf-8")
+    man_p = cdir / "prepare_manifest.json"
+    if not man_p.is_file():
+        raise FileNotFoundError(f"Missing prepare_manifest.json: {man_p}")
+    man = json.loads(man_p.read_text(encoding="utf-8"))
+
+    # Verify current source, contract, and implementation bindings
+    v4_man_p = (
+        root / "data_local/processed_glooko_v4/enrichment_v4_manifest.json"
     )
+    v4_man = json.loads(v4_man_p.read_text(encoding="utf-8"))
+    sc_p = root / "data_local/cache/phase19_wave2/selected_contract.json"
+    sc = json.loads(sc_p.read_text(encoding="utf-8"))
+    sc_sha = hashlib.sha256(
+        json.dumps(list(sc["selected_names"])).encode("utf-8")
+    ).hexdigest()
+    v2_cgm_sha = _sha256_file(root / "data_local/processed_v2/cgm.parquet")
+    checks = (
+        ("feature_builder_version", FEATURE_BUILDER_VERSION),
+        ("v4_impl_version", V4_IMPL_VERSION),
+        ("v2_cgm_sha256", v2_cgm_sha),
+        ("bolus_unified_v4_sha256", v4_man.get("bolus_unified_sha256")),
+        ("selected_contract_sha256", sc_sha),
+        ("dependency_versions", _dep_versions()),
+    )
+    for k, expected in checks:
+        if man.get(k) != expected:
+            raise ValueError(f"Prepared cache stale/mismatch on {k}")
+
     with np.load(cdir / "x_b_560.npz") as z:
         x_b_560 = np.asarray(z["x"], dtype=np.float32)
     with np.load(cdir / "bolus_v4_features.npz") as z:
@@ -383,10 +481,15 @@ def _load_prepared(root: Path) -> dict[str, Any]:
         bol_560 = np.asarray(z["bol_560"], dtype=np.float32)
     with np.load(cdir / "materialized_mask.npz") as z:
         mat_mask = np.asarray(z["mask"], dtype=bool)
-    if _sha256_array(x_b_560) != man["x_b_560_sha256"]:
-        raise ValueError("Prepared x_b_560 checksum mismatch")
-    if _sha256_array(bol_0) != man["bol_0_sha256"]:
-        raise ValueError("Prepared bol_0 checksum mismatch")
+    for arr, key in (
+        (x_b_560, "x_b_560_sha256"),
+        (bol_0, "bol_0_sha256"),
+        (bol_300, "bol_300_sha256"),
+        (bol_560, "bol_560_sha256"),
+        (mat_mask, "mat_mask_sha256"),
+    ):
+        if _sha256_array(arr) != man.get(key):
+            raise ValueError(f"Prepared {key} checksum mismatch")
     return {
         "manifest": man,
         "x_b_560": x_b_560,
@@ -543,6 +646,7 @@ def _fit_stage(root: Path) -> dict[str, Any]:
                 sem,
                 src_impl,
                 fit_if_missing=True,
+                allow_legacy_v1_metadata=True,
             )
             hits += int(hit)
             fits += int(not hit)
@@ -613,6 +717,7 @@ def _predict_stage(root: Path) -> dict[str, Any]:
             "materialized_base_125",
             src_impl,
             fit_if_missing=False,
+            allow_legacy_v1_metadata=True,
         )
         mc, meta_c, _ = _save_or_load_arm_model_v2(
             root / "data_local/models/phase119_arm_c_v1",
@@ -629,6 +734,7 @@ def _predict_stage(root: Path) -> dict[str, Any]:
             "glooko_v4_causal_7_bolus",
             src_impl,
             fit_if_missing=False,
+            allow_legacy_v1_metadata=True,
         )
         mn, meta_n, _ = _save_or_load_arm_model_v2(
             root / "data_local/models/phase119_arm_n_v1",
@@ -645,6 +751,7 @@ def _predict_stage(root: Path) -> dict[str, Any]:
             "glooko_v4_avail_preserving_perm",
             src_impl,
             fit_if_missing=False,
+            allow_legacy_v1_metadata=True,
         )
 
         _save_pred(
@@ -845,10 +952,38 @@ def _evaluate_stage(root: Path) -> dict[str, Any]:
     paired_vs_refs: dict[str, Any] = {"holdout": {}, "recent_560": {}}
     diversity_ho: dict[str, Any] = {}
 
+    def _exp_model_sha(arm_dir: str, hname: str) -> str:
+        mp = root / "data_local/models" / arm_dir / hname / "metadata.json"
+        return str(json.loads(mp.read_text(encoding="utf-8"))["model_sha256"])
+
     for hname, step in HORIZONS:
-        pb_ho = _load_verified_pred(pred_dir, "Arm_B", "holdout", hname, o_ho)
-        pc_ho = _load_verified_pred(pred_dir, "Arm_C", "holdout", hname, o_ho)
-        pn_ho = _load_verified_pred(pred_dir, "Arm_N", "holdout", hname, o_ho)
+        mb_sha = _exp_model_sha("phase119_arm_b_v1", hname)
+        mc_sha = _exp_model_sha("phase119_arm_c_v1", hname)
+        mn_sha = _exp_model_sha("phase119_arm_n_v1", hname)
+        pb_ho = _load_verified_pred(
+            pred_dir,
+            "Arm_B",
+            "holdout",
+            hname,
+            o_ho,
+            expected_model_sha=mb_sha,
+        )
+        pc_ho = _load_verified_pred(
+            pred_dir,
+            "Arm_C",
+            "holdout",
+            hname,
+            o_ho,
+            expected_model_sha=mc_sha,
+        )
+        pn_ho = _load_verified_pred(
+            pred_dir,
+            "Arm_N",
+            "holdout",
+            hname,
+            o_ho,
+            expected_model_sha=mn_sha,
+        )
 
         models_ho: dict[str, np.ndarray] = {
             "broad_lgbm": broad_ho[:, step],
@@ -927,13 +1062,28 @@ def _evaluate_stage(root: Path) -> dict[str, Any]:
 
         # recent_560
         pb_560 = _load_verified_pred(
-            pred_dir, "Arm_B", "recent_560", hname, o_560
+            pred_dir,
+            "Arm_B",
+            "recent_560",
+            hname,
+            o_560,
+            expected_model_sha=mb_sha,
         )
         pc_560 = _load_verified_pred(
-            pred_dir, "Arm_C", "recent_560", hname, o_560
+            pred_dir,
+            "Arm_C",
+            "recent_560",
+            hname,
+            o_560,
+            expected_model_sha=mc_sha,
         )
         pn_560 = _load_verified_pred(
-            pred_dir, "Arm_N", "recent_560", hname, o_560
+            pred_dir,
+            "Arm_N",
+            "recent_560",
+            hname,
+            o_560,
+            expected_model_sha=mn_sha,
         )
         models_560: dict[str, np.ndarray] = {
             "broad_lgbm": broad_560[:, step],

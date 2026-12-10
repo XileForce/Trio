@@ -1,0 +1,8 @@
+{
+  "track_id": "phase1_20_2q_research_freeze_20261209",
+  "type": "feature",
+  "status": "completed",
+  "created_at": "2026-12-09T16:22:00Z",
+  "updated_at": "2026-12-09T16:29:00Z",
+  "description": "Phase 1.20 & 2Q: Reconcile bolus-context disposition, complete prepared/model/prediction/source cache integrity, audit retained references, Glooko 548 CGM-only days, and reliability fitting cohort (cal_rows[sel]), create consolidated research freeze manifest and evaluation-history registry, build reusable new-export runner, and validate zero-fit/zero-redundant-inference readiness."
+}
