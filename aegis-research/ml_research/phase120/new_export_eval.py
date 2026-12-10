@@ -101,6 +101,101 @@ def _select_new_origins(
     return grid, ev, val
 
 
+def _compute_full_scorecard(
+    full_preds_48: dict[str, np.ndarray],
+    arm_b_preds: dict[str, np.ndarray],
+    short_preds: dict[str, np.ndarray],
+    targets_48: np.ndarray,
+    new_origins: np.ndarray,
+    bg_now: np.ndarray,
+    cal_low_48: np.ndarray | None,
+    cal_high_48: np.ndarray | None,
+    mc_low_48: np.ndarray | None,
+    mc_high_48: np.ndarray | None,
+    mc_err_hat: np.ndarray | None,
+    n_outcome_blocks_6h: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Shared verified scorecard for both live and cached evaluations."""
+    by_horizon: dict[str, Any] = {}
+    for hname, step in HORIZONS:
+        models_h: dict[str, np.ndarray] = {
+            k: v[:, step] for k, v in full_preds_48.items()
+        }
+        if hname in arm_b_preds:
+            models_h["Arm_B_direct"] = arm_b_preds[hname]
+        if hname in short_preds:
+            models_h["dedicated_short_lgbm"] = short_preds[hname]
+        if not models_h:
+            continue
+        h_res = _evaluate_horizon_models(models_h, targets_48[:, step], bg_now)
+        paired_h: dict[str, Any] = {}
+        if n_outcome_blocks_6h >= 5 and "Arm_B_direct" in models_h:
+            for ref_n in (
+                "dedicated_short_lgbm",
+                "parent_lgbm",
+                "calibrated_ensemble",
+                "contextual_lstm",
+            ):
+                if ref_n in models_h:
+                    paired_h[f"ArmB_minus_{ref_n}"] = {
+                        f"{bh}h": fast_block_mae_diff_ci(
+                            new_origins,
+                            targets_48[:, step],
+                            models_h[ref_n],
+                            models_h["Arm_B_direct"],
+                            block_hours=bh,
+                        )
+                        for bh in (6, 12, 24)
+                    }
+        h_res["paired_comparisons"] = (
+            paired_h if paired_h else "INSUFFICIENT_BLOCKS"
+        )
+        by_horizon[hname] = h_res
+
+    uncertainty_eval: dict[str, Any] = {}
+    if (
+        "calibrated_ensemble" in full_preds_48
+        and "parent_lgbm" in full_preds_48
+        and "contextual_lstm" in full_preds_48
+        and cal_low_48 is not None
+        and cal_high_48 is not None
+    ):
+        uncertainty_eval["calibrated_ensemble_frozen"] = (
+            evaluate_uncertainty_method(
+                "calibrated_ensemble_frozen",
+                targets_48,
+                full_preds_48["calibrated_ensemble"],
+                cal_low_48,
+                cal_high_48,
+                full_preds_48["parent_lgbm"],
+                full_preds_48["contextual_lstm"],
+                bg_now,
+            )
+        )
+    if (
+        "calibrated_ensemble" in full_preds_48
+        and "parent_lgbm" in full_preds_48
+        and "contextual_lstm" in full_preds_48
+        and mc_low_48 is not None
+        and mc_high_48 is not None
+        and mc_err_hat is not None
+    ):
+        uncertainty_eval["Method_C_reliability_v2"] = (
+            evaluate_uncertainty_method(
+                "Method_C_reliability_v2",
+                targets_48,
+                full_preds_48["calibrated_ensemble"],
+                mc_low_48,
+                mc_high_48,
+                full_preds_48["parent_lgbm"],
+                full_preds_48["contextual_lstm"],
+                bg_now,
+                err_hat=mc_err_hat,
+            )
+        )
+    return by_horizon, uncertainty_eval
+
+
 def run_new_export_evaluation(
     aegis_root: Path,
     *,
@@ -229,64 +324,122 @@ def run_new_export_evaluation(
             raise ValueError("No verified cached prediction bundles found")
 
         tgt_p = pred_root / "targets_48.npz"
-        if tgt_p.is_file():
-            t48 = np.load(tgt_p)["targets_48"]
-            recalc: dict[str, Any] = {}
-            for hname, step_idx in HORIZONS:
-                y_h = t48[:, step_idx]
-                h_row: dict[str, Any] = {}
-                for comp in (
-                    "broad_lgbm",
-                    "recent_lgbm",
-                    "parent_lgbm",
-                    "contextual_lstm",
-                    "raw_ensemble",
-                    "calibrated_ensemble",
-                ):
-                    if comp in cached_arrays:
-                        p_h = cached_arrays[comp][:, step_idx]
-                        m = np.isfinite(y_h) & np.isfinite(p_h)
-                        err = p_h[m] - y_h[m]
-                        h_row[comp] = {
-                            "n": int(np.sum(m)),
-                            "mae": round(float(np.mean(np.abs(err))), 4)
-                            if np.any(m)
-                            else None,
-                            "rmse": round(float(np.sqrt(np.mean(err**2))), 4)
-                            if np.any(m)
-                            else None,
-                        }
-                ab_k = f"Arm_B_direct_{hname}"
-                if ab_k in cached_arrays:
-                    p_h = cached_arrays[ab_k]
-                    m = np.isfinite(y_h) & np.isfinite(p_h)
-                    err = p_h[m] - y_h[m]
-                    h_row["Arm_B_direct"] = {
-                        "n": int(np.sum(m)),
-                        "mae": round(float(np.mean(np.abs(err))), 4)
-                        if np.any(m)
-                        else None,
-                        "rmse": round(float(np.sqrt(np.mean(err**2))), 4)
-                        if np.any(m)
-                        else None,
-                    }
-                sh_k = f"dedicated_short_{hname}"
-                if sh_k in cached_arrays:
-                    p_h = cached_arrays[sh_k]
-                    m = np.isfinite(y_h) & np.isfinite(p_h)
-                    err = p_h[m] - y_h[m]
-                    h_row["dedicated_short_lgbm"] = {
-                        "n": int(np.sum(m)),
-                        "mae": round(float(np.mean(np.abs(err))), 4)
-                        if np.any(m)
-                        else None,
-                        "rmse": round(float(np.sqrt(np.mean(err**2))), 4)
-                        if np.any(m)
-                        else None,
-                    }
-                recalc[hname] = h_row
-            prev["recalculated_by_horizon"] = recalc
+        tman_p = pred_root / "targets_48_manifest.json"
+        if not tgt_p.is_file():
+            raise FileNotFoundError(
+                f"Missing target array for evaluate-cached: {tgt_p}"
+            )
+        t_npz = np.load(tgt_p)
+        t48 = t_npz["targets_48"]
+        orig_arr = (
+            t_npz["origins"]
+            if "origins" in t_npz
+            else np.arange(t48.shape[0], dtype=np.int64)
+        )
+        bg_arr = (
+            t_npz["bg_now"]
+            if "bg_now" in t_npz
+            else np.full(t48.shape[0], 120.0, dtype=np.float64)
+        )
+        if tman_p.is_file():
+            tman = json.loads(tman_p.read_text(encoding="utf-8"))
+            if (
+                tman.get("freeze_receipt_sha256")
+                != freeze_ver["freeze_receipt_sha256"]
+            ):
+                raise ValueError("targets_48_manifest freeze mismatch")
+            if _sha256_array(t48) != tman.get("targets_sha256"):
+                raise ValueError("targets_48.npz targets_sha256 mismatch")
+            if "origins" in t_npz and (
+                _sha256_array(orig_arr) != tman.get("origins_sha256")
+            ):
+                raise ValueError("targets_48.npz origins_sha256 mismatch")
+            if "bg_now" in t_npz and (
+                _sha256_array(bg_arr) != tman.get("bg_now_sha256")
+            ):
+                raise ValueError("targets_48.npz bg_now_sha256 mismatch")
 
+        full_c = {
+            k: v
+            for k, v in cached_arrays.items()
+            if k
+            in {
+                "broad_lgbm",
+                "recent_lgbm",
+                "parent_lgbm",
+                "contextual_lstm",
+                "raw_ensemble",
+                "calibrated_ensemble",
+            }
+        }
+        ab_c = {
+            hname: cached_arrays[f"Arm_B_direct_{hname}"]
+            for hname, _ in HORIZONS
+            if f"Arm_B_direct_{hname}" in cached_arrays
+        }
+        sh_c = {
+            hname: cached_arrays[f"dedicated_short_{hname}"]
+            for hname in ("30m", "60m")
+            if f"dedicated_short_{hname}" in cached_arrays
+        }
+        iv_p = (
+            pred_root
+            / "predictions/calibrated_ensemble/new_export/intervals_48.npz"
+        )
+        mc_p = pred_root / "predictions/Method_C_uncertainty_48.npz"
+        cal_lo = cal_hi = mc_lo = mc_hi = mc_eh = None
+        if iv_p.is_file():
+            iv_z = np.load(iv_p)
+            cal_lo, cal_hi = iv_z["low"], iv_z["high"]
+        if mc_p.is_file():
+            mc_z = np.load(mc_p)
+            mc_lo, mc_hi, mc_eh = mc_z["low"], mc_z["high"], mc_z["err_hat"]
+
+        has_60 = np.isfinite(t48[:, 11])
+        n_blocks = (
+            int(np.unique(orig_arr[has_60] // (6 * 3600)).size)
+            if np.any(has_60)
+            else 0
+        )
+        by_h_recalc, unc_recalc = _compute_full_scorecard(
+            full_c,
+            ab_c,
+            sh_c,
+            t48,
+            orig_arr,
+            bg_arr,
+            cal_lo,
+            cal_hi,
+            mc_lo,
+            mc_hi,
+            mc_eh,
+            n_blocks,
+        )
+        expected_set = {
+            "broad_lgbm",
+            "recent_lgbm",
+            "parent_lgbm",
+            "contextual_lstm",
+            "raw_ensemble",
+            "calibrated_ensemble",
+            "Arm_B_direct:30m",
+            "Arm_B_direct:60m",
+            "Arm_B_direct:120m",
+            "Arm_B_direct:240m",
+            "dedicated_short:30m",
+            "dedicated_short:60m",
+        }
+        is_complete = (
+            expected_set.issubset(set(verified_bundles))
+            and tman_p.is_file()
+            and iv_p.is_file()
+            and mc_p.is_file()
+        )
+        prev["by_horizon"] = by_h_recalc
+        prev["recalculated_by_horizon"] = by_h_recalc
+        prev["uncertainty_evaluation"] = unc_recalc
+        prev["bundle_completeness"] = "COMPLETE" if is_complete else "PARTIAL"
+        prev["scorecard_recalculated"] = True
         prev["verified_cached_bundles"] = verified_bundles
         prev["fits"] = 0
         prev["recalibrations"] = 0
@@ -520,29 +673,6 @@ def run_new_export_evaluation(
     )
     mc_low_48 = cal_48 - mc_out["half_width"]
     mc_high_48 = cal_48 + mc_out["half_width"]
-    uncertainty_eval = {
-        "calibrated_ensemble_frozen": evaluate_uncertainty_method(
-            "calibrated_ensemble_frozen",
-            targets_48,
-            cal_48,
-            cal_low_48,
-            cal_high_48,
-            parent_48,
-            lstm_48,
-            bg_now,
-        ),
-        "Method_C_reliability_v2": evaluate_uncertainty_method(
-            "Method_C_reliability_v2",
-            targets_48,
-            cal_48,
-            mc_low_48,
-            mc_high_48,
-            parent_48,
-            lstm_48,
-            bg_now,
-            err_hat=mc_out["err_hat"],
-        ),
-    }
     candidate_status["Method_C_uncertainty"] = "EVALUATED"
 
     # Persist ALL 48-step ensemble, component & Method C bundles
@@ -584,39 +714,20 @@ def run_new_export_evaluation(
         and n_outcome_blocks_6h >= RETRO_MIN_BLOCKS_6H
     )
 
-    # Build prespecified horizon scorecard (30m, 60m, 120m, 240m)
-    by_horizon: dict[str, Any] = {}
-    for hname, step in HORIZONS:
-        models_h: dict[str, np.ndarray] = {
-            k: v[:, step] for k, v in full_preds_48.items()
-        }
-        models_h["Arm_B_direct"] = arm_b_preds[hname]
-        if hname in short_preds:
-            models_h["dedicated_short_lgbm"] = short_preds[hname]
-        h_res = _evaluate_horizon_models(models_h, targets_48[:, step], bg_now)
-        paired_h: dict[str, Any] = {}
-        if n_outcome_blocks_6h >= 5:
-            for ref_n in (
-                "dedicated_short_lgbm",
-                "parent_lgbm",
-                "calibrated_ensemble",
-                "contextual_lstm",
-            ):
-                if ref_n in models_h:
-                    paired_h[f"ArmB_minus_{ref_n}"] = {
-                        f"{bh}h": fast_block_mae_diff_ci(
-                            new_origins,
-                            targets_48[:, step],
-                            models_h[ref_n],
-                            arm_b_preds[hname],
-                            block_hours=bh,
-                        )
-                        for bh in (6, 12, 24)
-                    }
-        h_res["paired_comparisons"] = (
-            paired_h if paired_h else "INSUFFICIENT_BLOCKS"
-        )
-        by_horizon[hname] = h_res
+    by_horizon, uncertainty_eval = _compute_full_scorecard(
+        full_preds_48,
+        arm_b_preds,
+        short_preds,
+        targets_48,
+        new_origins,
+        bg_now,
+        cal_low_48,
+        cal_high_48,
+        mc_low_48,
+        mc_high_48,
+        mc_out["err_hat"],
+        n_outcome_blocks_6h,
+    )
 
     ev_class = (
         "synthetic_fixture"
@@ -664,9 +775,30 @@ def run_new_export_evaluation(
         ),
     }
 
+    t48_f32 = targets_48.astype(np.float32)
+    orig_i64 = new_origins.astype(np.int64)
+    bg_f64 = bg_now.astype(np.float64)
     np.savez(
         pred_root / "targets_48.npz",
-        targets_48=targets_48.astype(np.float32),
+        targets_48=t48_f32,
+        origins=orig_i64,
+        bg_now=bg_f64,
+    )
+    (pred_root / "targets_48_manifest.json").write_text(
+        json.dumps(
+            {
+                "targets_sha256": _sha256_array(t48_f32),
+                "origins_sha256": _sha256_array(orig_i64),
+                "bg_now_sha256": _sha256_array(bg_f64),
+                "freeze_receipt_sha256": freeze_ver["freeze_receipt_sha256"],
+                "evaluation_protocol_id": freeze_ver["evaluation_protocol_id"],
+                "evidence_classification": ev_class,
+                "snapshot_id": snap.name,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
     )
 
     # Write durable report BEFORE advancing evaluation registry

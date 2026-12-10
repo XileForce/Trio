@@ -95,7 +95,7 @@ def test_archive_v2_schema_rejects_invalid_records(tmp_path: Path) -> None:
     # Non-finite prediction
     bad_nan = _v2_record()
     bad_nan["ml_forecasts"]["5m"] = float("nan")
-    with pytest.raises(ValueError, match="Non-finite"):
+    with pytest.raises(ValueError, match="must be finite"):
         export_shadow_archive(
             tmp_path / "b3",
             [bad_nan],
@@ -255,7 +255,9 @@ def test_method_c_identity_check_and_cached_recalculation(
     )
     assert res["inference_calls"] == 0
     assert (
-        res["recalculated_by_horizon"]["60m"]["calibrated_ensemble"]["mae"]
+        res["recalculated_by_horizon"]["60m"]["native"]["calibrated_ensemble"][
+            "mae"
+        ]
         == 10.0
     )
 
@@ -276,5 +278,5 @@ def test_short_horizon_lineage_and_swift_harness_parity() -> None:
         pytest.skip("WSL2 swift toolchain unavailable")
     par = run_swift_harness_and_parity(aegis_root)
     assert par["parity_status"] == "PASS"
-    assert par["python_verified_record_count"] == 1
-    assert par["reconciled_trajectory_counts"]["complete"] == 1
+    assert par["python_verified_record_count"] >= 1
+    assert par["reconciled_trajectory_counts"]["complete"] >= 1

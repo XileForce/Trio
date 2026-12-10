@@ -116,138 +116,87 @@ private func canonicalJSON(_ value: Any) throws -> Data {
     return try JSONSerialization.data(withJSONObject: value, options: opts)
 }
 
-private func run() throws {
-    let (fixturesDir, outDir, reps) = parseArgs()
-    let fm = FileManager.default
-    try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
+private struct StepForecast {
+    let point: Double?
+    let low: Double?
+    let high: Double?
+    let available: Bool
+}
 
-    // 1. Load and verify fixture manifest + SHA-256
-    let manURL = fixturesDir.appendingPathComponent("lightweight_fixtures_manifest_v1.json")
-    let man = try JSONDecoder().decode(HarnessManifest.self, from: Data(contentsOf: manURL))
-    let ensName = "representative_trajectory_ensemble_v1.json"
-    let ensBytes = try Data(contentsOf: fixturesDir.appendingPathComponent(ensName))
-    guard let ensRec = man.files[ensName],
-          ensBytes.count == ensRec.bytes,
-          SHA256Digest.hex(ensBytes) == ensRec.sha256
-    else {
-        throw NSError(domain: "AegisSyntheticHarness", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "Fixture SHA-256 verification failed",
-        ])
-    }
-
-    // 2. Verify Context-288 LSTM contract (rejects 144; native Apple Core ML blocked on Linux)
-    let ctxURL = fixturesDir.appendingPathComponent("context288_lstm_contract_v1.json")
-    let ctxDoc = try JSONDecoder().decode(Context288Contract.self, from: Data(contentsOf: ctxURL))
-    guard ctxDoc.contextSteps == 288,
-          ctxDoc.rejectedContextSteps == 144,
-          ctxDoc.channels == 19,
-          ctxDoc.observationMasks == 19,
-          ctxDoc.packedWidth == 38,
-          ctxDoc.parameters == 31177
-    else {
-        throw NSError(domain: "AegisSyntheticHarness", code: 2, userInfo: [
-            NSLocalizedDescriptionKey: "Invalid Context-288 contract",
-        ])
-    }
-
-    let doc = try JSONDecoder().decode(HarnessEnsembleDoc.self, from: ensBytes)
-    let clock = ContinuousClock()
-
-    // 3. Cold initialization
-    let tCold0 = clock.now
-    guard let indArt = doc.members["independent_horizon"],
-          let condArt = doc.members["horizon_conditioned"],
-          let resArt = doc.members["statistical_residual"]
-    else {
-        throw NSError(domain: "AegisSyntheticHarness", code: 3, userInfo: [
-            NSLocalizedDescriptionKey: "Missing ensemble member in fixture",
-        ])
-    }
-    let indModel = try CompiledLightweightModel(artifact: indArt)
-    let condModel = try CompiledLightweightModel(artifact: condArt)
-    let resModel = try CompiledLightweightModel(artifact: resArt)
-    let coldMs = ms(clock.now - tCold0)
-
-    // 4. Warm single-origin latency (reps iterations)
-    let evalContext = EvaluationContext(
-        inputSchemaVersion: doc.context.inputSchemaVersion,
-        dataAgeSeconds: doc.context.dataAgeSeconds,
-        observationStalenessSeconds: doc.context.observationStalenessSeconds,
-        eligibilityFlags: Set(doc.context.eligibilityFlags)
-    )
-    let firstCase = doc.cases[0]
-    var singleLat: [Double] = []
-    singleLat.reserveCapacity(reps)
-    for _ in 0..<reps {
-        let t0 = clock.now
-        _ = try indModel.predict(firstCase.features, context: evalContext)
-        _ = try condModel.predict(firstCase.conditionedFeatures, context: evalContext)
-        _ = try resModel.predict(firstCase.features, context: evalContext)
-        singleLat.append(ms(clock.now - t0))
-    }
-    let singleSorted = singleLat.sorted()
-
-    // 5. Warm 48-step trajectory batch latency (20 reps) & output capture
-    var batchLat: [Double] = []
-    var finalPoints: [Double] = []
-    var finalLow: [Double] = []
-    var finalHigh: [Double] = []
-    for rep in 0..<20 {
-        let t0 = clock.now
-        var pts: [Double] = []
-        var los: [Double] = []
-        var his: [Double] = []
-        for sample in doc.cases {
-            let p1 = try indModel.predict(sample.features, context: evalContext)
-            let p2 = try condModel.predict(sample.conditionedFeatures, context: evalContext)
-            let p3 = try resModel.predict(sample.features, context: evalContext)
-            let pt = sample.weights[0] * (p1.pointMgDl ?? 0)
-                + sample.weights[1] * (p2.pointMgDl ?? 0)
-                + sample.weights[2] * (p3.pointMgDl ?? 0)
-            let lo = sample.weights[0] * (p1.q05 ?? 0)
-                + sample.weights[1] * (p2.q05 ?? 0)
-                + sample.weights[2] * (p3.q05 ?? 0)
-            let hi = sample.weights[0] * (p1.q95 ?? 0)
-                + sample.weights[1] * (p2.q95 ?? 0)
-                + sample.weights[2] * (p3.q95 ?? 0)
-            pts.append(pt)
-            los.append(lo)
-            his.append(hi)
+private func evaluateTrajectory(
+    cases: [HarnessEnsembleDoc.CaseRow],
+    indModel: CompiledLightweightModel,
+    condModel: CompiledLightweightModel,
+    resModel: CompiledLightweightModel,
+    contextForStep: (Int) -> EvaluationContext
+) throws -> [StepForecast] {
+    var out: [StepForecast] = []
+    out.reserveCapacity(cases.count)
+    for (idx, sample) in cases.enumerated() {
+        let ctx = contextForStep(idx)
+        let p1 = try indModel.predict(sample.features, context: ctx)
+        let p2 = try condModel.predict(sample.conditionedFeatures, context: ctx)
+        let p3 = try resModel.predict(sample.features, context: ctx)
+        guard !p1.abstained, !p2.abstained, !p3.abstained,
+              let pt1 = p1.pointMgDl, pt1.isFinite,
+              let pt2 = p2.pointMgDl, pt2.isFinite,
+              let pt3 = p3.pointMgDl, pt3.isFinite
+        else {
+            out.append(StepForecast(point: nil, low: nil, high: nil, available: false))
+            continue
         }
-        batchLat.append(ms(clock.now - t0))
-        if rep == 19 {
-            finalPoints = pts
-            finalLow = los
-            finalHigh = his
+        let pt = sample.weights[0] * pt1 + sample.weights[1] * pt2 + sample.weights[2] * pt3
+        if let l1 = p1.q05, let l2 = p2.q05, let l3 = p3.q05,
+           let h1 = p1.q95, let h2 = p2.q95, let h3 = p3.q95,
+           l1.isFinite, l2.isFinite, l3.isFinite,
+           h1.isFinite, h2.isFinite, h3.isFinite
+        {
+            let lo = sample.weights[0] * l1 + sample.weights[1] * l2 + sample.weights[2] * l3
+            let hi = sample.weights[0] * h1 + sample.weights[1] * h2 + sample.weights[2] * h3
+            if lo <= pt, pt <= hi {
+                out.append(StepForecast(point: pt, low: lo, high: hi, available: true))
+                continue
+            }
         }
+        out.append(StepForecast(point: pt, low: nil, high: nil, available: true))
     }
-    let batchSorted = batchLat.sorted()
+    return out
+}
 
-    // 6. Build and write aegis_shadow_archive_v2 record
-    let tSer0 = clock.now
-    let horizons = Array(stride(from: 5, through: 240, by: 5))
-    var mlForecasts: [String: Double] = [:]
+private func buildV2Record(
+    recordID: String,
+    originUTC: Int,
+    modelIdentity: String,
+    freezeSHA: String,
+    horizons: [Int],
+    steps: [StepForecast],
+    perfMs: Double
+) -> [String: Any] {
+    var mlForecasts: [String: Any] = [:]
     var availMap: [String: Bool] = [:]
     var uncMap: [String: [String: Double]] = [:]
     for (idx, h) in horizons.enumerated() {
         let key = "\(h)m"
-        mlForecasts[key] = finalPoints[idx]
-        availMap[key] = true
-        uncMap[key] = [
-            "low": finalLow[idx],
-            "point": finalPoints[idx],
-            "high": finalHigh[idx],
-        ]
+        let st = steps[idx]
+        if st.available, let pt = st.point, pt.isFinite {
+            mlForecasts[key] = pt
+            availMap[key] = true
+            if let lo = st.low, let hi = st.high, lo.isFinite, hi.isFinite {
+                uncMap[key] = ["low": lo, "point": pt, "high": hi]
+            }
+        } else {
+            mlForecasts[key] = NSNull()
+            availMap[key] = false
+        }
     }
-    let originUTC = 1_800_000_000
-    let record: [String: Any] = [
-        "record_id": "swift_synth_001",
+    return [
+        "record_id": recordID,
         "origin_utc": originUTC,
         "input_cutoff_utc": originUTC,
         "generated_utc": originUTC + 1,
         "recorded_utc": originUTC + 2,
-        "model_identity": "synthetic_representative_ensemble_v1",
-        "freeze_receipt_sha256": ensRec.sha256,
+        "model_identity": modelIdentity,
+        "freeze_receipt_sha256": freezeSHA,
         "feature_contract_id": "synthetic_60f_context288_contract_v1",
         "calibration_identity": "synthetic_quantile_weighted_v1",
         "supported_horizons_min": horizons,
@@ -266,21 +215,178 @@ private func run() throws {
             "contextual_lstm_288": false,
             "contextual_lstm_reason": "UNAVAILABLE_HOST_FRAMEWORK_BLOCKED",
         ],
-        "inference_perf_ms": quantile(singleSorted, 0.5),
+        "inference_perf_ms": perfMs,
         "evidence_classification": "synthetic_fixture",
     ]
-    let recData = try canonicalJSON(record)
-    let recDigest = SHA256Digest.hex(recData)
-    let jsonlData = recData + Data([0x0A])
+}
+
+private func run() throws {
+    let (fixturesDir, outDir, reps) = parseArgs()
+    let fm = FileManager.default
+    try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+    let manURL = fixturesDir.appendingPathComponent("lightweight_fixtures_manifest_v1.json")
+    let man = try JSONDecoder().decode(HarnessManifest.self, from: Data(contentsOf: manURL))
+    let ensName = "representative_trajectory_ensemble_v1.json"
+    let ensBytes = try Data(contentsOf: fixturesDir.appendingPathComponent(ensName))
+    guard let ensRec = man.files[ensName],
+          ensBytes.count == ensRec.bytes,
+          SHA256Digest.hex(ensBytes) == ensRec.sha256
+    else {
+        throw NSError(domain: "AegisSyntheticHarness", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Fixture SHA-256 verification failed",
+        ])
+    }
+
+    let ctxURL = fixturesDir.appendingPathComponent("context288_lstm_contract_v1.json")
+    let ctxDoc = try JSONDecoder().decode(Context288Contract.self, from: Data(contentsOf: ctxURL))
+    guard ctxDoc.contextSteps == 288,
+          ctxDoc.rejectedContextSteps == 144,
+          ctxDoc.channels == 19,
+          ctxDoc.observationMasks == 19,
+          ctxDoc.packedWidth == 38,
+          ctxDoc.parameters == 31177
+    else {
+        throw NSError(domain: "AegisSyntheticHarness", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "Invalid Context-288 contract",
+        ])
+    }
+
+    let doc = try JSONDecoder().decode(HarnessEnsembleDoc.self, from: ensBytes)
+    let clock = ContinuousClock()
+
+    let tCold0 = clock.now
+    guard let indArt = doc.members["independent_horizon"],
+          let condArt = doc.members["horizon_conditioned"],
+          let resArt = doc.members["statistical_residual"]
+    else {
+        throw NSError(domain: "AegisSyntheticHarness", code: 3, userInfo: [
+            NSLocalizedDescriptionKey: "Missing ensemble member in fixture",
+        ])
+    }
+    let indModel = try CompiledLightweightModel(artifact: indArt)
+    let condModel = try CompiledLightweightModel(artifact: condArt)
+    let resModel = try CompiledLightweightModel(artifact: resArt)
+    let coldMs = ms(clock.now - tCold0)
+
+    let evalContext = EvaluationContext(
+        inputSchemaVersion: doc.context.inputSchemaVersion,
+        dataAgeSeconds: doc.context.dataAgeSeconds,
+        observationStalenessSeconds: doc.context.observationStalenessSeconds,
+        eligibilityFlags: Set(doc.context.eligibilityFlags)
+    )
+    let firstCase = doc.cases[0]
+    var singleLat: [Double] = []
+    singleLat.reserveCapacity(reps)
+    for _ in 0..<reps {
+        let t0 = clock.now
+        _ = try indModel.predict(firstCase.features, context: evalContext)
+        _ = try condModel.predict(firstCase.conditionedFeatures, context: evalContext)
+        _ = try resModel.predict(firstCase.features, context: evalContext)
+        singleLat.append(ms(clock.now - t0))
+    }
+    let singleSorted = singleLat.sorted()
+
+    var batchLat: [Double] = []
+    var fullSteps: [StepForecast] = []
+    for rep in 0..<20 {
+        let t0 = clock.now
+        let steps = try evaluateTrajectory(
+            cases: doc.cases,
+            indModel: indModel,
+            condModel: condModel,
+            resModel: resModel,
+            contextForStep: { _ in evalContext }
+        )
+        batchLat.append(ms(clock.now - t0))
+        if rep == 19 {
+            fullSteps = steps
+        }
+    }
+    let batchSorted = batchLat.sorted()
+
+    // Synthetic Method C arithmetic check on horizons 5m..240m
+    let methodC = SyntheticMethodCReliability(
+        intercepts: Array(repeating: 4.0, count: 48),
+        disagreementSlopes: Array(repeating: 0.25, count: 48),
+        conformalMultipliers: Array(repeating: 1.5, count: 48),
+        forecastComponentIDs: ["lgbm": "lgbm_parent", "lstm": "contextual_lstm"],
+        normalizationID: "sealed_epoch_sidecar"
+    )
+    let ptsOpt = fullSteps.map(\.point)
+    let mcRes = try methodC.predictUncertainty(
+        lgbmPred: ptsOpt,
+        lstmPred: ptsOpt.map { $0.map { $0 + 2.0 } },
+        pointForecast: ptsOpt,
+        forecastComponentIDs: ["lgbm": "lgbm_parent", "lstm": "contextual_lstm"],
+        normalizationID: "sealed_epoch_sidecar"
+    )
+    guard mcRes.validMask.allSatisfy({ $0 }) else {
+        throw NSError(domain: "AegisSyntheticHarness", code: 4, userInfo: [
+            NSLocalizedDescriptionKey: "Method C check failed on complete trajectory",
+        ])
+    }
+
+    // Record 2: Partial availability via forced abstention on steps >= 24 (no zero substitution)
+    let partialSteps = try evaluateTrajectory(
+        cases: doc.cases,
+        indModel: indModel,
+        condModel: condModel,
+        resModel: resModel,
+        contextForStep: { idx in idx < 24 ? evalContext : .unspecified }
+    )
+
+    let tSer0 = clock.now
+    let horizons48 = Array(stride(from: 5, through: 240, by: 5))
+    let perfMed = quantile(singleSorted, 0.5)
+    let rec1 = buildV2Record(
+        recordID: "swift_synth_001",
+        originUTC: 1_800_000_000,
+        modelIdentity: "synthetic_representative_ensemble_v1",
+        freezeSHA: ensRec.sha256,
+        horizons: horizons48,
+        steps: fullSteps,
+        perfMs: perfMed
+    )
+    let rec2 = buildV2Record(
+        recordID: "swift_synth_002",
+        originUTC: 1_800_000_300,
+        modelIdentity: "synthetic_representative_ensemble_v1",
+        freezeSHA: ensRec.sha256,
+        horizons: horizons48,
+        steps: partialSteps,
+        perfMs: perfMed
+    )
+    // Record 3: Short-horizon [30, 60] (step indices 5 and 11)
+    let rec3 = buildV2Record(
+        recordID: "swift_synth_003",
+        originUTC: 1_800_000_600,
+        modelIdentity: "synthetic_short_horizon_v1",
+        freezeSHA: ensRec.sha256,
+        horizons: [30, 60],
+        steps: [fullSteps[5], fullSteps[11]],
+        perfMs: perfMed
+    )
+
+    let allRecords = [rec1, rec2, rec3]
+    var digests: [String: String] = [:]
+    var jsonlData = Data()
+    for rec in allRecords {
+        let rd = try canonicalJSON(rec)
+        let rid = rec["record_id"] as! String
+        digests[rid] = SHA256Digest.hex(rd)
+        jsonlData.append(rd)
+        jsonlData.append(0x0A)
+    }
     let jsonlURL = outDir.appendingPathComponent("shadow_forecasts.jsonl")
     try jsonlData.write(to: jsonlURL, options: .atomic)
     let archSHA = SHA256Digest.hex(jsonlData)
 
     let manifest: [String: Any] = [
         "schema_version": "aegis_shadow_archive_v2",
-        "snapshot_id": "swift_synth_demo_v1",
-        "record_count": 1,
-        "record_digests": ["swift_synth_001": recDigest],
+        "snapshot_id": "swift_synth_demo_v2",
+        "record_count": allRecords.count,
+        "record_digests": digests,
         "archive_sha256": archSHA,
         "healthkit_write_prohibited": true,
         "treatment_authority": false,
@@ -292,16 +398,17 @@ private func run() throws {
 
     let summary: [String: Any] = [
         "status": "OK",
+        "record_count": allRecords.count,
         "cold_init_ms": (coldMs * 1000).rounded() / 1000,
         "single_origin_reps": reps,
-        "single_origin_median_ms": (quantile(singleSorted, 0.5) * 1000).rounded() / 1000,
+        "single_origin_median_ms": (perfMed * 1000).rounded() / 1000,
         "single_origin_p95_ms": (quantile(singleSorted, 0.95) * 1000).rounded() / 1000,
         "batch_48_median_ms": (quantile(batchSorted, 0.5) * 1000).rounded() / 1000,
         "batch_48_p95_ms": (quantile(batchSorted, 0.95) * 1000).rounded() / 1000,
         "archive_serialization_ms": (serMs * 1000).rounded() / 1000,
+        "method_c_synthetic_valid": mcRes.validMask.filter { $0 }.count,
         "contextual_lstm_status": "UNAVAILABLE_HOST_FRAMEWORK_BLOCKED",
         "archive_sha256": archSHA,
-        "record_digest": recDigest,
         "out_dir": outDir.path,
     ]
     let outData = try canonicalJSON(summary)

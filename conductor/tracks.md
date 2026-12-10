@@ -71,3 +71,7 @@
 ---
 - [x] **Track: Phase 1.22 & 2S — Native Research Harness and Cross-Platform Archive Parity**
   *Link: [./tracks/phase1_22_2s_native_harness_archive_20261209/index.md](./tracks/phase1_22_2s_native_harness_archive_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.23 & 2T — Native Portfolio Completion and Disconnected Validation Readiness**
+  *Link: [./tracks/phase1_23_2t_native_portfolio_handoff_20261209/index.md](./tracks/phase1_23_2t_native_portfolio_handoff_20261209/index.md)*
