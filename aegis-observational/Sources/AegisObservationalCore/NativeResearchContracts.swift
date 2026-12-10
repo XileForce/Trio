@@ -33,13 +33,15 @@ public struct CausalResearchGlucose: Decodable, Sendable {
     public let localHour: Double
     public let day: Int
     public let timeZoneShift: Bool
+    public let offset: Int?
 }
 
 public enum NativeCausalResearchFeatures {
-    public static func visible(_ records: [CausalResearchGlucose], cutoff: Int) -> [CausalResearchGlucose] {
+    public static func visible(_ records: [CausalResearchGlucose], cutoff: Int,
+                               window: Int = 86_400) -> [CausalResearchGlucose] {
         let ordered = records.enumerated().filter {
             let row = $0.element
-            return (cutoff - 86_400...cutoff).contains(row.event) && row.available >= 0 && row.available <= cutoff
+            return (cutoff - window...cutoff).contains(row.event) && row.available >= 0 && row.available <= cutoff
         }.sorted { ($0.element.event, $0.offset) < ($1.element.event, $1.offset) }
         var result: [CausalResearchGlucose] = []
         for (_, row) in ordered {

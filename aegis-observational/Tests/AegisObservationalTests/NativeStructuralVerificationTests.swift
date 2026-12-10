@@ -18,10 +18,9 @@ final class NativeStructuralVerificationTests: XCTestCase {
 
     #if canImport(CoreML)
     func testPythonReferenceStructuralPipeline() throws {
-        guard let directory = ProcessInfo.processInfo.environment["AEGIS_INTEGRATED_FIXTURES"] else {
+        guard let fixtures = Self.stagedFixtures else {
             throw XCTSkip("Verified synthetic Core ML packages not staged; standalone simulator runs the same verifier")
         }
-        let fixtures = URL(fileURLWithPath: directory)
         let engine = try SyntheticIntegratedResearch(fixtures: fixtures)
         let reference = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/native_contract_phase128_v1.json")
@@ -31,6 +30,13 @@ final class NativeStructuralVerificationTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         print("PHASE128_NATIVE \(String(decoding: try encoder.encode(report), as: UTF8.self))")
+    }
+
+    static var stagedFixtures: URL? {
+        if let directory = ProcessInfo.processInfo.environment["AEGIS_INTEGRATED_FIXTURES"] {
+            return URL(fileURLWithPath: directory)
+        }
+        return Bundle(for: Self.self).url(forResource: "SyntheticFixtures", withExtension: nil)
     }
     #endif
 }

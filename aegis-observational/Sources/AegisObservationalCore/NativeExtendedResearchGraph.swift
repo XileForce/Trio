@@ -53,7 +53,8 @@ public struct NativeExtendedResearchGraph: Sendable {
         let indices = keep.indices.filter { keep[$0] }
         guard names.count == 72, keep.count == names.count, !indices.isEmpty,
               independent.count == 48, residual.count == 48, weights.count == 48,
-              weights.allSatisfy({ $0.count == 3 && $0.allSatisfy(\.isFinite) }),
+              weights.allSatisfy({ $0.count == 3 && $0.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 } &&
+                  abs($0.reduce(0, +) - 1) <= 1e-12 }),
               independent.compactMap({ $0 }).allSatisfy({ $0.artifact.featureNames == names }),
               conditioned.map({ $0.artifact.featureNames == names + ["horizon_minutes"] }) ?? true,
               residual.compactMap({ $0 }).allSatisfy({ $0.booster.artifact.featureNames == indices.map { names[$0] } }) else {
@@ -113,7 +114,9 @@ public enum ResearchComposition {
     }
 
     public static func calibrated(_ point: [Double?], offsets: [Double?], pads: [Double?]) throws -> Calibration {
-        guard point.count == 48, offsets.count == 48, pads.count == 48 else {
+        guard point.count == 48, offsets.count == 48, pads.count == 48,
+              offsets.compactMap({ $0 }).allSatisfy(\.isFinite),
+              pads.compactMap({ $0 }).allSatisfy({ $0.isFinite && $0 >= 0 }) else {
             throw NativeResearchContractError.arithmeticShape
         }
         let center = zip(point, offsets).map { mix($0, $1, weight: [1, 1]) }

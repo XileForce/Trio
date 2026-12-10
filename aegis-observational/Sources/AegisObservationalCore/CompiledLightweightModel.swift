@@ -106,6 +106,10 @@ public final class CompiledLightweightModel: Sendable {
         return try score(requirePoint(), features)
     }
 
+    func rawResearchHeads(_ features: [Double?]) throws -> (Double, Double, Double) {
+        (try rawResearchBooster(features), try score(requireLower(), features), try score(requireUpper(), features))
+    }
+
     private func calibratedQuantiles(_ features: [Double?]) throws -> (Double, Double, Double) {
         switch artifact.modelFamily {
         case "ridge_ar":

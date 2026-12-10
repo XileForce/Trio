@@ -34,11 +34,24 @@ private actor SyntheticResearchRunner {
             _ = try SyntheticShadowArchive.republish(snapshot: original, root: root.appendingPathComponent("reexports"))
         }
         let structuralFixture = fixtures.appendingPathComponent("native_contract_phase128_v1.json")
+        let kit = fixtures.appendingPathComponent("phase130_v2")
+        let offlineFixture = kit.appendingPathComponent("integration.json")
+        let offlineReport: OfflineResearchVerification.Report?
         let structural: NativeStructuralVerification.Report?
-        if scenario == .ordinary && FileManager.default.fileExists(atPath: structuralFixture.path) {
+        if scenario == .ordinary && FileManager.default.fileExists(atPath: offlineFixture.path) {
+            offlineReport = try OfflineResearchVerification.verify(kit: kit,
+                export: benchmark ? root.appendingPathComponent("short-archives") : nil)
+            let preparation = try JSONDecoder().decode(OfflineResearchPreparation.self,
+                from: Data(contentsOf: kit.appendingPathComponent("preprocessing.json")))
+            structural = try NativeStructuralVerification.verify(fixture: offlineFixture, coreML: engine,
+                repetitions: benchmark ? 20 : 1, exportRoot: benchmark ? root.appendingPathComponent("structural-archives") : nil,
+                offline: preparation)
+        } else if scenario == .ordinary && FileManager.default.fileExists(atPath: structuralFixture.path) {
+            offlineReport = nil
             structural = try NativeStructuralVerification.verify(fixture: structuralFixture, coreML: engine,
                 repetitions: benchmark ? 20 : 1, exportRoot: benchmark ? root.appendingPathComponent("structural-archives") : nil)
         } else {
+            offlineReport = nil
             structural = nil
         }
         let repetitions = benchmark && scenario == .ordinary ? 30 : 0
@@ -50,7 +63,7 @@ private actor SyntheticResearchRunner {
         }
         return SyntheticResearchReport(result: result, parity: verified, initialization: engine.initialization,
             warmSamples: warmSamples, memoryBefore: memoryBefore, memoryAfter: SyntheticIntegratedResearch.memory(),
-            structural: structural)
+            structural: structural, offline: offlineReport)
     }
 }
 
@@ -62,6 +75,7 @@ private struct SyntheticResearchReport: Codable {
     let memoryBefore: [String: UInt64]
     let memoryAfter: [String: UInt64]
     let structural: NativeStructuralVerification.Report?
+    let offline: OfflineResearchVerification.Report?
 }
 
 public struct SyntheticResearchView: View {
@@ -230,7 +244,8 @@ public struct SyntheticResearchView: View {
                     LabeledContent("Complete workflow", value: String(format: "%.2f ms", report.result.timings["complete_ms"] ?? 0))
                     Text(report.result.contextStatus)
                     if report.structural != nil {
-                        Text("Phase 1.28 · structural fixture verified").font(.caption.weight(.semibold))
+                        Text(report.offline == nil ? "Phase 1.28 · structural fixture verified" :
+                            "Phase 1.30 · offline engine verified").font(.caption.weight(.semibold))
                     }
                 }
             }

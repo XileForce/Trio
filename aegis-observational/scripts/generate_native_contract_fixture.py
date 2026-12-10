@@ -127,7 +127,7 @@ def units(name):
     return "source-native"
 
 
-def generate(coreml_path):
+def generate(coreml_path, offline_kit=None):
     import coremltools as ct
 
     tables, records, origins = observations()
@@ -142,18 +142,36 @@ def generate(coreml_path):
     row_indices = [0, 3, 5]
     long_rows = blocks["contextual"][row_indices]
     schema = lambda identity, cols: dict(identity=identity, names=cols, units=[units(c) for c in cols])
+    batch = build_optimized_sequences(tables, origins[row_indices], context_len=288)
+    channel_names = list(batch.channel_names)
+    raw = batch.values
+    roles = roles_for(tuple(channel_names))
+    stats = [dict(center=0, scale=1, method="identity") if r.kind == "indicator" else
+             dict(center=(i % 7) + 0.25, scale=(i % 5) + 1.5, method="robust")
+             for i, r in enumerate(roles)]
+    integrated_origins = None
+    source_rev = "547dc9f2b"
+    if offline_kit is not None:
+        spec = json.loads((offline_kit / "structural_spec.json").read_text())
+        offline = json.loads((offline_kit / "preprocessing.json").read_text())
+        chosen = [1, 4, 5]
+        raw = np.asarray(offline["raw"], dtype=np.float32)[chosen]
+        channel_names = offline["contextNames"]
+        stats = offline["stats"]
+        short_names = spec["shortNames"]
+        assert spec["extendedNames"] == long_names
+        omitted = set(spec["preparedMaskedNames"]) | {"mins_since_last_carb", "insulin_coverage_code"}
+        long_rows = np.asarray(offline["featureRows"], dtype=np.float64)[chosen]
+        long_rows[:, [i for i, name in enumerate(long_names) if name in omitted]] = np.nan
+        integrated_origins = [offline["origins"][i] for i in chosen]
+        source_rev = spec["sourceRevision"]
     broad, left = graph_fixture(long_names, long_rows, 0, [6])
     recent, right = graph_fixture(long_names, long_rows, 4, [17])
     parent_weights = [[0.25 + (i % 8) / 16, 0.75 - (i % 8) / 16] for i in range(48)]
     parent = predict_blend(left, right, np.array(parent_weights))
 
-    batch = build_optimized_sequences(tables, origins[row_indices], context_len=288)
-    roles = roles_for(batch.channel_names)
-    raw = batch.values
+    roles = roles_for(tuple(channel_names))
     observed = observation_mask(raw, roles)
-    stats = [dict(center=0, scale=1, method="identity") if r.kind == "indicator" else
-             dict(center=(i % 7) + 0.25, scale=(i % 5) + 1.5, method="robust")
-             for i, r in enumerate(roles)]
     normalized = apply_channel_stats(raw, observed, roles, stats)
     packed = pack_typed(normalized, observed)
     model = ct.models.MLModel(str(coreml_path), compute_units=ct.ComputeUnit.CPU_ONLY)
@@ -174,18 +192,19 @@ def generate(coreml_path):
                                                   norm, "not_fit", "not_fit", "synthetic_no_training")
     rel = reliability.predict_uncertainty(parent, restored, forecast_component_ids=deps, normalization_id=norm)
     return dict(version="phase128_public_synthetic_v1", references=REFERENCES,
-                sourceRevision=subprocess.check_output(["git", "rev-parse", "547dc9f2b"], cwd=ROOT, text=True).strip(),
+                sourceRevision=subprocess.check_output(["git", "rev-parse", source_rev], cwd=ROOT, text=True).strip(),
+                **({"integratedOrigins": integrated_origins} if integrated_origins is not None else {}),
                 tolerance={"features": 1e-9, "packed": 0, "graph": 1e-9, "fp32": 0.001, "fp16": 0.05,
                            "restored": 0.013, "arithmetic": 0.02},
                 shapes={"short": [3, 44], "long": [3, 72], "context": [3, 288, 19], "packed": [3, 288, 38],
                         "output": [3, 48, 3]},
                 records=records, cutoffs=origins.tolist(), causalNames=CAUSAL,
                 causalExpected=finite(matrix[:, [all_names.index(n) for n in CAUSAL]]),
-                shortSchema=schema("synthetic_provisional_short44_v1", short_names),
+                shortSchema=schema("phase129_short44" if offline_kit else "synthetic_provisional_short44_v1", short_names),
                 shortRows=finite(long_rows[:, [long_names.index(n) for n in short_names]]),
                 longSchema=schema("phase18_public_masked72_v1", long_names), longRows=finite(long_rows),
                 broad=broad, recent=recent, parentWeights=parent_weights, parent=finite(parent),
-                contextNames=list(batch.channel_names), raw=finite(raw), packed=finite(packed),
+                contextNames=channel_names, raw=finite(raw), packed=finite(packed),
                 stats=stats, targetCenter=center, targetScale=scale, tensor=finite(tensor), restored=finite(restored),
                 blend=finite(blend), offsets=offsets, pads=pads, corrected=finite(corrected), low=finite(low), high=finite(high),
                 intercepts=a, slopes=b, multipliers=q, dependencies=deps, normalization=norm,
@@ -197,8 +216,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fp32_package", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--offline-kit", type=Path)
     args = parser.parse_args()
-    body = json.dumps(generate(args.fp32_package), separators=(",", ":"), sort_keys=True, allow_nan=False) + "\n"
+    body = json.dumps(generate(args.fp32_package, args.offline_kit), separators=(",", ":"), sort_keys=True, allow_nan=False) + "\n"
     with args.output.open("x") as stream:
         stream.write(body)
     print("synthetic fixture SHA-256:", hashlib.sha256(body.encode()).hexdigest())

@@ -66,6 +66,7 @@ public enum NativeStructuralVerification {
         let tolerance: [String: Double]
         let records: [CausalResearchGlucose]
         let cutoffs: [Int]
+        let integratedOrigins: [Int]?
         let causalNames: [String]
         let causalExpected: [[Double?]]
         let shortSchema: ResearchFeatureSchema
@@ -108,12 +109,15 @@ public enum NativeStructuralVerification {
     }
 
     public static func verify(fixture url: URL, coreML: SyntheticIntegratedResearch, repetitions: Int = 20,
-                              exportRoot: URL? = nil) throws -> Report {
+                              exportRoot: URL? = nil, offline: OfflineResearchPreparation? = nil) throws -> Report {
         let before = SyntheticIntegratedResearch.memory()
         let start = ContinuousClock.now
         let data = try Data(contentsOf: url)
         let digest = SHA256Digest.hex(data)
         let f = try JSONDecoder().decode(Fixture.self, from: data)
+        guard f.cutoffs.count >= 6, (f.integratedOrigins == nil) == (offline == nil),
+              f.integratedOrigins.map({ $0.count == 3 }) ?? true else { throw Error.fixture("offline inputs") }
+        let origins = f.integratedOrigins ?? [0,3,5].map { f.cutoffs[$0] }
         let short = try ResearchFeatureSchema(identity: f.shortSchema.identity, names: f.shortSchema.names, units: f.shortSchema.units)
         let long = try ResearchFeatureSchema(identity: f.longSchema.identity, names: f.longSchema.names, units: f.longSchema.units)
         guard f.version == "phase128_public_synthetic_v1", short.names.count == 44, long.names.count == 72,
@@ -152,12 +156,16 @@ public enum NativeStructuralVerification {
                 let row = NativeCausalResearchFeatures.row(f.records, cutoff: cutoff)
                 return f.causalNames.map { row[$0] }
             }
-            let provided = try f.shortRows.map { try short.validate(names: short.names, values: $0) }
-            let packed = try f.raw.map { try ResearchContext288.pack(names: f.contextNames, rows: $0, stats: f.stats) }
+            let featureRows = offline.map { preparation in origins.map { preparation.features(cutoff: $0) } }
+            let longRows = featureRows?.map { row in long.names.map { row[$0] } } ?? f.longRows
+            let shortRows = featureRows?.map { row in short.names.map { row[$0] } } ?? f.shortRows
+            let provided = try shortRows.map { try short.validate(names: short.names, values: $0) }
+            let raw = try offline.map { preparation in try origins.map { try preparation.context(cutoff: $0) } } ?? f.raw
+            let packed = try raw.map { try ResearchContext288.pack(names: f.contextNames, rows: $0, stats: f.stats) }
             mark("preprocessing", total, record: record)
             let treeStart = ContinuousClock.now
-            let l = try broad.predict(names: long.names, rows: f.longRows)
-            let r = try recent.predict(names: long.names, rows: f.longRows)
+            let l = try broad.predict(names: long.names, rows: longRows)
+            let r = try recent.predict(names: long.names, rows: longRows)
             mark("tree_inference", treeStart, record: record)
             let mlStart = ContinuousClock.now
             let tensor = try packed.map { try coreML.predictPreparedContext($0, precision: "fp32") }
@@ -176,7 +184,7 @@ public enum NativeStructuralVerification {
             if let root = exportRoot {
                 let exportStart = ContinuousClock.now
                 for index in calibration.indices {
-                    try publish(uncertainty: reliability[index], origin: f.cutoffs[[0, 3, 5][index]], digest: digest,
+                    try publish(uncertainty: reliability[index], origin: origins[index], digest: digest,
                                 featureIdentity: long.identity, elapsedMS: elapsed(total), root: root)
                 }
                 mark("structural_archive_publication", exportStart, record: record)
@@ -184,8 +192,9 @@ public enum NativeStructuralVerification {
             }
             if record { continue }
             try checkMatrix("causal", causal, f.causalExpected, "features")
-            try checkMatrix("short_schema_values", provided, f.shortRows, "packed")
-            try checkMatrix("long_schema_values", f.longRows.map { try long.validate(names: long.names, values: $0) }, f.longRows, "packed")
+            try checkMatrix("short_schema_values", provided, f.shortRows, offline == nil ? "packed" : "features")
+            try checkMatrix("long_schema_values", longRows.map { try long.validate(names: long.names, values: $0) },
+                            f.longRows, offline == nil ? "packed" : "features")
             try checkMatrix("packed", packed.map { $0.map { Double($0) } },
                 f.packed.map { $0.flatMap { $0.map { Double($0) } } }, "packed")
             for (label, graph, expected) in [("broad", l, f.broad.expected), ("recent", r, f.recent.expected)] {

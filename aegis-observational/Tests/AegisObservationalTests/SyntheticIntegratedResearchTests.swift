@@ -51,10 +51,9 @@ final class SyntheticIntegratedResearchTests: XCTestCase {
     }
 
     func testActualSyntheticParityAndMissingness() throws {
-        guard let directory = ProcessInfo.processInfo.environment["AEGIS_INTEGRATED_FIXTURES"] else {
+        guard let url = NativeStructuralVerificationTests.stagedFixtures else {
             throw XCTSkip("Phase 1.24 staged synthetic Core ML fixtures not supplied")
         }
-        let url = URL(fileURLWithPath: directory)
         let workflow = try SyntheticIntegratedResearch(fixtures: url)
         let parity = try workflow.verifyParity()
         XCTAssertEqual(parity.count, 10)

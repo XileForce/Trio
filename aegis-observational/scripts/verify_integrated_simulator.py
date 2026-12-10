@@ -142,14 +142,16 @@ def validate(output, fixtures):
             "Integrated fixture comparison failed")
     report = read(output / "forecast" / "result-ordinary.json")
     structural = report.get("structural")
-    fixture_path = fixtures / "native_contract_phase128_v1.json"
+    offline = report.get("offline")
+    offline_kit = fixtures / "phase130_v2"
+    fixture_path = offline_kit / "integration.json" if offline is not None else fixtures / "native_contract_phase128_v1.json"
     structural_archive_count = 0
     if fixture_path.is_file():
         require(structural and structural["fixtureSHA256"] == sha256_file(fixture_path) and
                 structural["repetitions"] == 20 and structural["maxDifferences"]["packed"] == 0,
                 "Measured structural app verification unavailable")
         fixture = read(fixture_path)
-        origins = [fixture["cutoffs"][i] for i in (0, 3, 5)]
+        origins = fixture.get("integratedOrigins", [fixture["cutoffs"][i] for i in (0, 3, 5)])
         snapshots = list((output / "forecast" / "structural-archives").iterdir())
         require(len(snapshots) == 63, "Structural snapshot repetitions")
         for snapshot in snapshots:
@@ -170,6 +172,21 @@ def validate(output, fixtures):
                                 fixture["tolerance"]["arithmetic"] for side, expected in
                                 (("low", "methodLow"), ("high", "methodHigh"))), "Structural archive parity")
             structural_archive_count += 1
+    short_count = 0
+    if offline is not None:
+        expected = {"synthetic_short_30_v2_frozen_phase1_3", "synthetic_short_60_v2_frozen_phase1_3"}
+        seen = set()
+        require(len(offline["coverage"]["raw"]) == 47 and len(offline["coverage"]["preparedConditional"]) == 23,
+                "Phase 1.30 offline coverage")
+        for snapshot in (output / "forecast" / "short-archives").iterdir():
+            record, = verify_shadow_archive(snapshot, allowed_model_identities=expected)
+            rid = record["record_id"]
+            require(rid not in seen and record["feature_contract_id"] == "phase129_short44" and
+                    record["freeze_receipt_sha256"] == sha256_file(offline_kit / "models.json"),
+                    "Short archive identity")
+            seen.add(rid)
+            short_count += 1
+        require(short_count == 129, "Short horizon archive sweep")
     parity = report["parity"]
     cases = {case["id"] for case in read(fixtures / "context.json")}
     precision_summary = {}
@@ -192,6 +209,7 @@ def validate(output, fixtures):
                                  "python_merged_record_count": 2, "conflicting_duplicate_rejected": True},
             "structural_verification": structural,
             "structural_archives_verified": structural_archive_count,
+            "offline_verification": offline, "short_archives_verified": short_count,
             "reference_max_abs_mgdl": max_diff, "swift_coreml": precision_summary, "swift_coreml_cases": parity,
             "initialization_ms": report["initialization"], "first_workflow_ms": report["result"]["timings"],
             "warm_repetitions": len(samples), "warm_ms": timing,
