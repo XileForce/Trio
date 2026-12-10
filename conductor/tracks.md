@@ -51,3 +51,7 @@
 ---
 - [x] **Track: Phase 1.18 & 2O — Causal Context Correction and LightGBM Portfolio Reassessment**
   *Link: [./tracks/phase1_18_2o_reassessment_20261209/index.md](./tracks/phase1_18_2o_reassessment_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.19 & 2P — Training Integrity and Horizon-Specialized Forecasting**
+  *Link: [./tracks/phase1_19_2p_training_integrity_20261209/index.md](./tracks/phase1_19_2p_training_integrity_20261209/index.md)*
