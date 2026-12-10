@@ -87,3 +87,7 @@
 ---
 - [x] **Track: Phase 1.27 & 2X — Research Artifact Portability and Verified Workspace Restoration**
   *Link: [./tracks/phase1_27_2x_artifact_portability_20261210/index.md](./tracks/phase1_27_2x_artifact_portability_20261210/index.md)*
+
+---
+- [x] **Track: Phase 1.27A — Artifact Manager Transactional Hardening**
+  *Link: [./tracks/phase1_27a_transactional_hardening_20261210/index.md](./tracks/phase1_27a_transactional_hardening_20261210/index.md)*

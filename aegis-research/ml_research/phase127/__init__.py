@@ -6,12 +6,14 @@ from typing import Any
 
 __all__ = [
     "ArtifactManagerError",
+    "BACKUP_CONFIG_SCHEMA",
     "BACKUP_PROFILES",
     "SCHEMA_VERSION",
     "backup_workspace",
     "collect_inventory",
     "doctor_check",
     "list_snapshots",
+    "load_local_config",
     "main",
     "restore_snapshot",
     "verify_repository",
