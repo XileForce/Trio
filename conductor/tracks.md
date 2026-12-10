@@ -95,3 +95,7 @@
 ---
 - [x] **Track: Phase 1.29 & 2Z — Frozen Model Compatibility and Native Reference Kit**
   *Link: [./tracks/phase1_29_2z_native_reference_kit_20261210/index.md](./tracks/phase1_29_2z_native_reference_kit_20261210/index.md)*
+
+---
+- [x] **Track: Phase 1.31 & 2AB — Frozen Representation Verification and Performance Handoff**
+  *Link: [./tracks/phase1_31_2ab_frozen_representation_verification_20261210/index.md](./tracks/phase1_31_2ab_frozen_representation_verification_20261210/index.md)*
