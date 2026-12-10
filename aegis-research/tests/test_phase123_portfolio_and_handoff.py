@@ -143,7 +143,9 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
     if not freeze_p.is_file():
         pytest.skip("Workspace frozen models not present")
 
-    f_sha = verify_research_freeze(aegis_root)["freeze_receipt_sha256"]
+    fv = verify_research_freeze(aegis_root)
+    f_sha = fv["freeze_receipt_sha256"]
+    v_hashes = fv["verified_hashes"]
     out = tmp_path / "cached_full"
     n = 4
     origins = np.array(
@@ -165,7 +167,14 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
     }
     for k, arr in full_p.items():
         _save_pred(
-            out / "predictions", k, "new_export", "all_48", arr, origins, f_sha
+            out / "predictions",
+            k,
+            "new_export",
+            "all_48",
+            arr,
+            origins,
+            f_sha,
+            embed_origins=True,
         )
     ab_p = {
         h: (121.0 + rng.normal(scale=5.0, size=n)).astype(np.float32)
@@ -179,7 +188,8 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
             h,
             arr,
             origins,
-            f_sha,
+            v_hashes[f"data_local/models/phase119_arm_b_v1/{h}/model.txt"],
+            embed_origins=True,
         )
     sh_p = {
         h: (119.0 + rng.normal(scale=5.0, size=n)).astype(np.float32)
@@ -193,7 +203,10 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
             h,
             arr,
             origins,
-            f_sha,
+            v_hashes[
+                f"models_local/frozen_phase1_3/C1_NEAR_RT_{h}_LightGBM.bundle.json"
+            ],
+            embed_origins=True,
         )
     cal_lo = full_p["calibrated_ensemble"] - 15.0
     cal_hi = full_p["calibrated_ensemble"] + 15.0
@@ -204,12 +217,13 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
     )
     mc_lo = full_p["calibrated_ensemble"] - 12.0
     mc_hi = full_p["calibrated_ensemble"] + 12.0
+    mc_hw = np.full((n, 48), 12.0, dtype=np.float32)
     mc_eh = np.full((n, 48), 8.0, dtype=np.float32)
     np.savez(
         out / "predictions/Method_C_uncertainty_48.npz",
         low=mc_lo,
         high=mc_hi,
-        half_width=np.full((n, 48), 12.0, dtype=np.float32),
+        half_width=mc_hw,
         err_hat=mc_eh,
     )
     np.savez(
@@ -218,13 +232,19 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
         origins=origins,
         bg_now=bg_now,
     )
-    proto_id = verify_research_freeze(aegis_root)["evaluation_protocol_id"]
+    proto_id = fv["evaluation_protocol_id"]
     (out / "targets_48_manifest.json").write_text(
         json.dumps(
             {
                 "targets_sha256": _sha256_array(t48),
                 "origins_sha256": _sha256_array(origins),
                 "bg_now_sha256": _sha256_array(bg_now),
+                "intervals_48_sha256": _sha256_array(
+                    np.stack([cal_lo, cal_hi], axis=-1)
+                ),
+                "method_c_sha256": _sha256_array(
+                    np.stack([mc_lo, mc_hi, mc_hw, mc_eh], axis=-1)
+                ),
                 "freeze_receipt_sha256": f_sha,
                 "evaluation_protocol_id": proto_id,
                 "evidence_classification": "synthetic_fixture",

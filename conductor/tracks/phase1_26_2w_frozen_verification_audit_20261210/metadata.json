@@ -1,0 +1,8 @@
+{
+  "track_id": "phase1_26_2w_frozen_verification_audit_20261210",
+  "type": "audit",
+  "status": "completed",
+  "created_at": "2026-12-10T11:05:00Z",
+  "updated_at": "2026-12-10T11:05:00Z",
+  "description": "Phase 1.26 & 2W (Local Windows/GPU only): Verify complete frozen portfolio, close the 6 skipped private-artifact regressions on 5925ce7c7, audit 44/72/125/132-feature tree contracts and Context-288 LSTM contract vs Phase 1.25 synthetic app, verify cached scorecard reproducibility & Phase 1.25 archive compatibility, and publish aggregate reports."
+}

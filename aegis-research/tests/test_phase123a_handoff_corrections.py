@@ -215,7 +215,13 @@ def test_validate_macos_native_script_syntax_and_fail_closed() -> None:
 
     if os.name == "nt" and shutil.which("wsl"):
         wsl_sh = f"/mnt/{sh_path.drive[0].lower()}{sh_path.as_posix()[2:]}"
-        command = ["wsl", "-e", "bash", "-n", wsl_sh]
+        command = [
+            "wsl",
+            "-e",
+            "bash",
+            "-lc",
+            f"tr -d '\\r' < '{wsl_sh}' | bash -n",
+        ]
     elif os.name != "nt" and shutil.which("bash"):
         command = ["bash", "-n", str(sh_path)]
     else:
