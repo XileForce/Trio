@@ -3,6 +3,7 @@ import Foundation
 public enum MethodCReliabilityError: Error, Equatable, Sendable {
     case safetyContractViolation(String)
     case identityMismatch(String)
+    case invalidCoefficients(String)
     case shapeMismatch(String)
 }
 
@@ -49,24 +50,44 @@ public struct SyntheticMethodCReliability: Sendable, Equatable {
         lgbmPred: [Double?],
         lstmPred: [Double?],
         pointForecast: [Double?],
-        forecastComponentIDs: [String: String]? = nil,
-        normalizationID: String? = nil
+        forecastComponentIDs: [String: String],
+        normalizationID: String
     ) throws -> Result {
         guard researchOnly, prohibitedForTreatment else {
             throw MethodCReliabilityError.safetyContractViolation(
                 "Reliability artifact violates research-only safety."
             )
         }
-        if let providedIDs = forecastComponentIDs, providedIDs != self.forecastComponentIDs {
+        guard !forecastComponentIDs.isEmpty,
+              forecastComponentIDs == self.forecastComponentIDs
+        else {
             throw MethodCReliabilityError.identityMismatch("Forecast component identity mismatch.")
         }
-        if let providedNorm = normalizationID, providedNorm != self.normalizationID {
+        guard !normalizationID.isEmpty,
+              normalizationID == self.normalizationID
+        else {
             throw MethodCReliabilityError.identityMismatch("Normalization identity mismatch.")
         }
         let horizon = intercepts.count
-        guard disagreementSlopes.count == horizon,
-              conformalMultipliers.count == horizon,
-              lgbmPred.count == horizon,
+        guard horizon > 0,
+              disagreementSlopes.count == horizon,
+              conformalMultipliers.count == horizon
+        else {
+            throw MethodCReliabilityError.invalidCoefficients(
+                "Invalid or empty Method C coefficient arrays."
+            )
+        }
+        for idx in 0..<horizon {
+            let a = intercepts[idx]
+            let b = disagreementSlopes[idx]
+            let q = conformalMultipliers[idx]
+            guard a.isFinite, b.isFinite, q.isFinite, q >= 0 else {
+                throw MethodCReliabilityError.invalidCoefficients(
+                    "Non-finite or negative Method C coefficient at index \(idx)."
+                )
+            }
+        }
+        guard lgbmPred.count == horizon,
               lstmPred.count == horizon,
               pointForecast.count == horizon
         else {
@@ -89,11 +110,16 @@ public struct SyntheticMethodCReliability: Sendable, Equatable {
         mask.reserveCapacity(horizon)
 
         for idx in 0..<horizon {
-            guard let lg = lgbmPred[idx], lg.isFinite,
-                  let ls = lstmPred[idx], ls.isFinite,
-                  let pt = pointForecast[idx], pt.isFinite
+            let ptOpt: Double? = {
+                if let p = pointForecast[idx], p.isFinite { return p }
+                return nil
+            }()
+            pts.append(ptOpt)
+
+            guard let pt = ptOpt,
+                  let lg = lgbmPred[idx], lg.isFinite,
+                  let ls = lstmPred[idx], ls.isFinite
             else {
-                pts.append(nil)
                 errs.append(nil)
                 hws.append(nil)
                 los.append(nil)
@@ -104,22 +130,19 @@ public struct SyntheticMethodCReliability: Sendable, Equatable {
             let a = intercepts[idx]
             let b = disagreementSlopes[idx]
             let q = conformalMultipliers[idx]
-            guard a.isFinite, b.isFinite, q.isFinite, q >= 0 else {
-                pts.append(nil)
-                errs.append(nil)
-                hws.append(nil)
-                los.append(nil)
-                his.append(nil)
-                mask.append(false)
-                continue
-            }
             let dis = abs(lg - ls)
             let errHat = max(a + b * dis, 1.0)
             let hw = q * errHat
             let lo = pt - hw
             let hi = pt + hw
-            guard lo <= pt, pt <= hi else {
-                pts.append(nil)
+            guard dis.isFinite,
+                  errHat.isFinite,
+                  hw.isFinite,
+                  lo.isFinite,
+                  hi.isFinite,
+                  lo <= pt,
+                  pt <= hi
+            else {
                 errs.append(nil)
                 hws.append(nil)
                 los.append(nil)
@@ -127,7 +150,6 @@ public struct SyntheticMethodCReliability: Sendable, Equatable {
                 mask.append(false)
                 continue
             }
-            pts.append(pt)
             errs.append(errHat)
             hws.append(hw)
             los.append(lo)

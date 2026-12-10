@@ -75,3 +75,7 @@
 ---
 - [x] **Track: Phase 1.23 & 2T — Native Portfolio Completion and Disconnected Validation Readiness**
   *Link: [./tracks/phase1_23_2t_native_portfolio_handoff_20261209/index.md](./tracks/phase1_23_2t_native_portfolio_handoff_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.23A — Apple Validation Handoff Corrections**
+  *Link: [./tracks/phase1_23a_apple_handoff_corrections_20261210/index.md](./tracks/phase1_23a_apple_handoff_corrections_20261210/index.md)*

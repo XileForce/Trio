@@ -329,35 +329,82 @@ def run_new_export_evaluation(
             raise FileNotFoundError(
                 f"Missing target array for evaluate-cached: {tgt_p}"
             )
+        if not tman_p.is_file():
+            raise FileNotFoundError(
+                f"Missing targets_48_manifest.json: {tman_p}"
+            )
         t_npz = np.load(tgt_p)
+        for req_k in ("targets_48", "origins", "bg_now"):
+            if req_k not in t_npz:
+                raise ValueError(
+                    f"targets_48.npz missing required array: {req_k}"
+                )
         t48 = t_npz["targets_48"]
-        orig_arr = (
-            t_npz["origins"]
-            if "origins" in t_npz
-            else np.arange(t48.shape[0], dtype=np.int64)
-        )
-        bg_arr = (
-            t_npz["bg_now"]
-            if "bg_now" in t_npz
-            else np.full(t48.shape[0], 120.0, dtype=np.float64)
-        )
-        if tman_p.is_file():
-            tman = json.loads(tman_p.read_text(encoding="utf-8"))
-            if (
-                tman.get("freeze_receipt_sha256")
-                != freeze_ver["freeze_receipt_sha256"]
-            ):
-                raise ValueError("targets_48_manifest freeze mismatch")
-            if _sha256_array(t48) != tman.get("targets_sha256"):
-                raise ValueError("targets_48.npz targets_sha256 mismatch")
-            if "origins" in t_npz and (
-                _sha256_array(orig_arr) != tman.get("origins_sha256")
-            ):
-                raise ValueError("targets_48.npz origins_sha256 mismatch")
-            if "bg_now" in t_npz and (
-                _sha256_array(bg_arr) != tman.get("bg_now_sha256")
-            ):
-                raise ValueError("targets_48.npz bg_now_sha256 mismatch")
+        orig_arr = t_npz["origins"]
+        bg_arr = t_npz["bg_now"]
+        tman = json.loads(tman_p.read_text(encoding="utf-8"))
+        if (
+            tman.get("freeze_receipt_sha256")
+            != freeze_ver["freeze_receipt_sha256"]
+        ):
+            raise ValueError("targets_48_manifest freeze mismatch")
+        if (
+            tman.get("evaluation_protocol_id")
+            != freeze_ver["evaluation_protocol_id"]
+        ):
+            raise ValueError("targets_48_manifest protocol mismatch")
+        if not tman.get("evidence_classification"):
+            raise ValueError(
+                "targets_48_manifest missing evidence_classification"
+            )
+        if _sha256_array(t48) != tman.get("targets_sha256"):
+            raise ValueError("targets_48.npz targets_sha256 mismatch")
+        if _sha256_array(orig_arr) != tman.get("origins_sha256"):
+            raise ValueError("targets_48.npz origins_sha256 mismatch")
+        if _sha256_array(bg_arr) != tman.get("bg_now_sha256"):
+            raise ValueError("targets_48.npz bg_now_sha256 mismatch")
+        if exp_orig_sha and _sha256_array(orig_arr) != exp_orig_sha:
+            raise ValueError("targets_48.npz origins mismatch report")
+
+        # Verify embedded origins inside every cached prediction .npz
+        for comp in (
+            "broad_lgbm",
+            "recent_lgbm",
+            "parent_lgbm",
+            "contextual_lstm",
+            "raw_ensemble",
+            "calibrated_ensemble",
+        ):
+            ap = pred_root / f"predictions/{comp}/new_export/all_48.npz"
+            if ap.is_file():
+                az = np.load(ap)
+                if "origins" in az and not np.array_equal(
+                    az["origins"], orig_arr
+                ):
+                    raise ValueError(f"Cached {comp} embedded origins mismatch")
+        for hname, _ in HORIZONS:
+            ap = pred_root / f"predictions/Arm_B_direct/new_export/{hname}.npz"
+            if ap.is_file():
+                az = np.load(ap)
+                if "origins" in az and not np.array_equal(
+                    az["origins"], orig_arr
+                ):
+                    raise ValueError(
+                        f"Cached Arm_B_direct {hname} embedded origins mismatch"
+                    )
+        for hname in ("30m", "60m"):
+            ap = (
+                pred_root
+                / f"predictions/dedicated_short_lgbm/new_export/{hname}.npz"
+            )
+            if ap.is_file():
+                az = np.load(ap)
+                if "origins" in az and not np.array_equal(
+                    az["origins"], orig_arr
+                ):
+                    raise ValueError(
+                        f"Cached dedicated_short {hname} origins mismatch"
+                    )
 
         full_c = {
             k: v
@@ -391,9 +438,29 @@ def run_new_export_evaluation(
         if iv_p.is_file():
             iv_z = np.load(iv_p)
             cal_lo, cal_hi = iv_z["low"], iv_z["high"]
+            if "intervals_48_sha256" in tman:
+                iv_sha = _sha256_array(np.stack([cal_lo, cal_hi], axis=-1))
+                if iv_sha != tman["intervals_48_sha256"]:
+                    raise ValueError("intervals_48.npz checksum mismatch")
+        elif "intervals_48_sha256" in tman:
+            raise FileNotFoundError(
+                f"Missing expected intervals_48.npz: {iv_p}"
+            )
         if mc_p.is_file():
             mc_z = np.load(mc_p)
             mc_lo, mc_hi, mc_eh = mc_z["low"], mc_z["high"], mc_z["err_hat"]
+            if "method_c_sha256" in tman:
+                mc_sha = _sha256_array(
+                    np.stack([mc_lo, mc_hi, mc_z["half_width"], mc_eh], axis=-1)
+                )
+                if mc_sha != tman["method_c_sha256"]:
+                    raise ValueError(
+                        "Method_C_uncertainty_48.npz checksum mismatch"
+                    )
+        elif "method_c_sha256" in tman:
+            raise FileNotFoundError(
+                f"Missing expected Method_C_uncertainty_48.npz: {mc_p}"
+            )
 
         has_60 = np.isfinite(t48[:, 11])
         n_blocks = (
@@ -438,7 +505,11 @@ def run_new_export_evaluation(
         prev["by_horizon"] = by_h_recalc
         prev["recalculated_by_horizon"] = by_h_recalc
         prev["uncertainty_evaluation"] = unc_recalc
-        prev["bundle_completeness"] = "COMPLETE" if is_complete else "PARTIAL"
+        prev["bundle_completeness"] = (
+            "COMPLETE_VERIFIED_BUNDLE"
+            if is_complete
+            else "PARTIAL_LEGACY_EVIDENCE"
+        )
         prev["scorecard_recalculated"] = True
         prev["verified_cached_bundles"] = verified_bundles
         prev["fits"] = 0
@@ -790,6 +861,26 @@ def run_new_export_evaluation(
                 "targets_sha256": _sha256_array(t48_f32),
                 "origins_sha256": _sha256_array(orig_i64),
                 "bg_now_sha256": _sha256_array(bg_f64),
+                "intervals_48_sha256": _sha256_array(
+                    np.stack(
+                        [
+                            cal_low_48.astype(np.float32),
+                            cal_high_48.astype(np.float32),
+                        ],
+                        axis=-1,
+                    )
+                ),
+                "method_c_sha256": _sha256_array(
+                    np.stack(
+                        [
+                            mc_low_48.astype(np.float32),
+                            mc_high_48.astype(np.float32),
+                            mc_out["half_width"].astype(np.float32),
+                            mc_out["err_hat"].astype(np.float32),
+                        ],
+                        axis=-1,
+                    )
+                ),
                 "freeze_receipt_sha256": freeze_ver["freeze_receipt_sha256"],
                 "evaluation_protocol_id": freeze_ver["evaluation_protocol_id"],
                 "evidence_classification": ev_class,

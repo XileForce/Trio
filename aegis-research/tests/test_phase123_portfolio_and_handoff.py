@@ -218,6 +218,7 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
         origins=origins,
         bg_now=bg_now,
     )
+    proto_id = verify_research_freeze(aegis_root)["evaluation_protocol_id"]
     (out / "targets_48_manifest.json").write_text(
         json.dumps(
             {
@@ -225,6 +226,8 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
                 "origins_sha256": _sha256_array(origins),
                 "bg_now_sha256": _sha256_array(bg_now),
                 "freeze_receipt_sha256": f_sha,
+                "evaluation_protocol_id": proto_id,
+                "evidence_classification": "synthetic_fixture",
             }
         ),
         encoding="utf-8",
@@ -255,7 +258,7 @@ def test_cached_evaluation_full_scorecard_parity(tmp_path: Path) -> None:
     res = run_new_export_evaluation(
         aegis_root, mode="evaluate-cached", out_dir=out, persist_registry=False
     )
-    assert res["bundle_completeness"] == "COMPLETE"
+    assert res["bundle_completeness"] == "COMPLETE_VERIFIED_BUNDLE"
     assert res["inference_calls"] == 0
     assert res["by_horizon"] == exp_by_h
     assert res["uncertainty_evaluation"] == exp_unc

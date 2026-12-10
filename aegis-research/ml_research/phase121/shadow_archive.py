@@ -499,7 +499,10 @@ def incremental_merge_archives(
 
 
 def _match_obs(
-    ev: np.ndarray, avail: np.ndarray, val: np.ndarray, target_t: int
+    ev: np.ndarray,
+    avail: np.ndarray | None,
+    val: np.ndarray,
+    target_t: int,
 ) -> tuple[int | None, int | None, float | None]:
     if ev.size == 0:
         return None, None, None
@@ -514,7 +517,8 @@ def _match_obs(
                 best_cand = cand
     if best_cand is None:
         return None, None, None
-    return int(ev[best_cand]), int(avail[best_cand]), float(val[best_cand])
+    av_t = int(avail[best_cand]) if avail is not None else None
+    return int(ev[best_cand]), av_t, float(val[best_cand])
 
 
 def reconcile_archive_with_outcomes(
@@ -533,43 +537,74 @@ def reconcile_archive_with_outcomes(
     )
     arch_sha = man.get("archive_sha256") or man.get("archive_gz_sha256")
     ev = np.asarray(cgm_tbl["event_utc"], dtype=np.int64)
-    avail = np.asarray(
-        cgm_tbl.get("available_utc", cgm_tbl["event_utc"]), dtype=np.int64
+    has_avail = (
+        "available_utc" in cgm_tbl and cgm_tbl["available_utc"] is not None
+    )
+    avail = (
+        np.asarray(cgm_tbl["available_utc"], dtype=np.int64)
+        if has_avail
+        else None
     )
     val = np.asarray(cgm_tbl["glucose_mgdl"], dtype=np.float64)
+    if avail is not None:
+        if avail.shape != ev.shape:
+            raise ValueError("cgm_tbl available_utc length != event_utc")
+        if bool(np.any(avail < ev)):
+            raise ValueError(
+                "Invalid CGM availability: available_utc < event_utc"
+            )
+    avail_prov = (
+        "verified_available_utc"
+        if has_avail
+        else "unverified_availability_absent"
+    )
     if ev.size > 1 and bool(np.any(ev[1:] < ev[:-1])):
         order = np.argsort(ev, kind="mergesort")
-        ev, avail, val = ev[order], avail[order], val[order]
+        ev, val = ev[order], val[order]
+        if avail is not None:
+            avail = avail[order]
     max_obs_utc = int(ev[-1]) if ev.size > 0 else -1
     src_hash = hashlib.sha256(
-        ev.tobytes() + avail.tobytes() + val.tobytes()
+        ev.tobytes()
+        + (avail.tobytes() if avail is not None else b"NO_AVAIL")
+        + val.tobytes()
     ).hexdigest()
 
     matched: list[dict[str, Any]] = []
     traj_counts = {"complete": 0, "partial": 0, "missing": 0, "immature": 0}
     n_matured_primary = 0
+    n_scored_predictions = 0
     for rec in recs:
         org = int(rec["origin_utc"])
         supported = list(rec.get("supported_horizons_min") or [horizon_min])
         supported_set = set(supported)
+        fc_avail_map = rec.get("forecast_availability") or {}
+        fc_val_map = rec.get("ml_forecasts") or {}
         req_horizons = (
             list(horizons_min) if horizons_min is not None else supported
         )
         h_rows: dict[str, Any] = {}
         n_mat = n_miss = n_imm = n_sup = 0
         for h in req_horizons:
+            h_key = f"{h}m"
             target_t = org + int(h) * 60
             if int(h) not in supported_set:
-                h_rows[f"{h}m"] = {
+                h_rows[h_key] = {
                     "horizon_min": int(h),
                     "target_utc": target_t,
                     "matched_obs_utc": None,
                     "matched_available_utc": None,
                     "observed_cgm_mgdl": None,
                     "outcome_status": "unsupported_horizon",
+                    "forecast_available": False,
+                    "scored_prediction": False,
                 }
                 continue
             n_sup += 1
+            fc_ok = bool(
+                fc_avail_map.get(h_key, True)
+                and fc_val_map.get(h_key) is not None
+            )
             obs_t, av_t, obs_v = _match_obs(ev, avail, val, target_t)
             if obs_v is not None:
                 if math.isfinite(obs_v) and 20.0 <= obs_v <= 600.0:
@@ -585,13 +620,18 @@ def reconcile_archive_with_outcomes(
             else:
                 st = "missing"
                 n_miss += 1
-            h_rows[f"{h}m"] = {
+            scored = bool(st == "mature" and fc_ok)
+            if scored:
+                n_scored_predictions += 1
+            h_rows[h_key] = {
                 "horizon_min": int(h),
                 "target_utc": target_t,
                 "matched_obs_utc": obs_t,
                 "matched_available_utc": av_t,
                 "observed_cgm_mgdl": obs_v,
                 "outcome_status": st,
+                "forecast_available": fc_ok,
+                "scored_prediction": scored,
             }
         if n_sup > 0 and n_mat == n_sup:
             t_st = "complete"
@@ -632,9 +672,12 @@ def reconcile_archive_with_outcomes(
         "archive_sha256": arch_sha,
         "source_id": source_id,
         "source_cgm_sha256": src_hash,
+        "availability_provenance": avail_prov,
+        "prospective_claim_permitted": False,
         "horizon_min": horizon_min,
         "n_records": len(matched),
         "n_matured_outcomes": n_matured_primary,
+        "n_scored_predictions": n_scored_predictions,
         "trajectory_status_counts": traj_counts,
         "outcomes": matched,
     }

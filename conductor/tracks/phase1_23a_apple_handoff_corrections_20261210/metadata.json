@@ -1,0 +1,8 @@
+{
+  "track_id": "phase1_23a_apple_handoff_corrections_20261210",
+  "type": "fix",
+  "status": "completed",
+  "created_at": "2026-12-10T00:05:00Z",
+  "updated_at": "2026-12-10T00:05:00Z",
+  "description": "Phase 1.23A: Remove fabricated cached-evaluation fallbacks and enforce complete uncertainty/origin/manifest verification, enforce event/availability timestamp provenance and forecast-availability eligibility in archive reconciliation, require dependency IDs and finiteness in MethodCReliability.swift, and make validate_macos_native.sh fail-closed with dynamic simulator discovery."
+}

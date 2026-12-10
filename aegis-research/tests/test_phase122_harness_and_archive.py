@@ -240,7 +240,24 @@ def test_method_c_identity_check_and_cached_recalculation(
         origins,
         f_sha,
     )
-    np.savez(out / "targets_48.npz", targets_48=t48)
+    bg_now = np.full(2, 118.0, dtype=np.float64)
+    np.savez(
+        out / "targets_48.npz", targets_48=t48, origins=origins, bg_now=bg_now
+    )
+    proto_id = verify_research_freeze(aegis_root)["evaluation_protocol_id"]
+    (out / "targets_48_manifest.json").write_text(
+        json.dumps(
+            {
+                "targets_sha256": _sha256_array(t48),
+                "origins_sha256": _sha256_array(origins),
+                "bg_now_sha256": _sha256_array(bg_now),
+                "freeze_receipt_sha256": f_sha,
+                "evaluation_protocol_id": proto_id,
+                "evidence_classification": "synthetic_fixture",
+            }
+        ),
+        encoding="utf-8",
+    )
     (out / "new_export_eval_report.json").write_text(
         json.dumps(
             {
