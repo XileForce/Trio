@@ -122,31 +122,55 @@ public struct SyntheticResearchView: View {
         VStack(alignment: .leading, spacing: 12) {
             GroupBox("Synthetic observation") {
                 HStack {
-                    Text(result.observation.formatted(.number.precision(.fractionLength(0)))).font(.largeTitle.bold())
-                    Text("mg/dL • fixture at origin").font(.subheadline).foregroundStyle(.secondary)
+                    if let origin = result.observationHistory.last {
+                        Text(origin.glucoseMgDl.formatted(.number.precision(.fractionLength(0)))).font(.largeTitle.bold())
+                        Text("mg/dL • fixture at origin").font(.subheadline).foregroundStyle(.secondary)
+                    }
                     Spacer()
                 }
             }
-            GroupBox("Forecast trajectory") {
-                VStack(alignment: .leading, spacing: 8) {
-                    if result.forecasts.contains(where: { $0.point != nil }) {
-                        Chart {
-                            ForEach(result.forecasts, id: \.horizon) { cell in
-                                if let low = cell.low, let high = cell.high, let point = cell.point {
-                                    AreaMark(x: .value("Minutes", cell.horizon), yStart: .value("Low", low), yEnd: .value("High", high))
-                                        .foregroundStyle(.teal.opacity(0.18))
-                                    LineMark(x: .value("Minutes", cell.horizon), y: .value("mg/dL", point))
-                                        .foregroundStyle(.teal)
-                                }
+            GroupBox("Observed history & forecast") {
+                let hasForecast = result.forecasts.contains { $0.point != nil }
+                VStack(alignment: .leading, spacing: 6) {
+                    if hasForecast {
+                        Text("Synthetic weights — forecast values are not physiologic.")
+                            .font(.caption.weight(.semibold))
+                    }
+                    Chart {
+                        ForEach(result.forecasts, id: \.horizon) { cell in
+                            if let low = cell.low, let high = cell.high, let point = cell.point {
+                                AreaMark(x: .value("Minutes", cell.horizon), yStart: .value("Low", low), yEnd: .value("High", high))
+                                    .foregroundStyle(.teal.opacity(0.18))
+                                LineMark(x: .value("Minutes", cell.horizon), y: .value("mg/dL", point),
+                                         series: .value("Series", "Toy ensemble forecast"))
+                                    .lineStyle(.init(lineWidth: 2, dash: [5, 3])).foregroundStyle(.teal)
                             }
-                            RuleMark(x: .value("Short horizon end", 60))
-                                .lineStyle(.init(lineWidth: 1, dash: [3, 3])).foregroundStyle(.secondary)
                         }
-                        .chartXAxisLabel("Minutes after fixture origin")
-                        .chartYAxisLabel("mg/dL")
-                        .frame(height: 145)
-                        Text("Teal line: ensemble · Shading: Method C interval").font(.caption).foregroundStyle(.secondary)
-                    } else {
+                        ForEach(result.observationHistory, id: \.minute) { cell in
+                            LineMark(x: .value("Minutes", cell.minute), y: .value("mg/dL", cell.glucoseMgDl),
+                                     series: .value("Series", "Synthetic observed glucose"))
+                                .lineStyle(.init(lineWidth: 2)).foregroundStyle(.indigo)
+                        }
+                        RuleMark(x: .value("Fixture origin", 0))
+                            .lineStyle(.init(lineWidth: 1, dash: [2, 3])).foregroundStyle(.secondary)
+                    }
+                    .chartXScale(domain: -180...240)
+                    .chartXAxis {
+                        AxisMarks(values: [-180, -90, 0, 60, 120, 240])
+                    }
+                    .chartXAxisLabel("Minutes from fixture origin (0)")
+                    .chartYAxisLabel("mg/dL")
+                    .frame(height: 145)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Synthetic observed glucose", systemImage: "line.diagonal")
+                            .foregroundStyle(.indigo)
+                        if hasForecast {
+                            Label("Toy ensemble forecast · Method C band", systemImage: "ellipsis")
+                                .foregroundStyle(.teal)
+                        }
+                    }
+                    .font(.caption)
+                    if !hasForecast {
                         Text("Ensemble and interval unavailable. Tree component retained.").font(.subheadline)
                     }
                     LabeledContent("Short · 30 / 60 min", value: points(result, [30, 60]))

@@ -30,6 +30,12 @@ Each contextual slot uses the toy affine transform `Float32((raw − 2) / 4)`; t
 
 These errors are in **native model-output units**, not mg/dL. All valid outputs had the expected shape and were finite. FP32 remains the reference and the only representation used in the integrated ensemble; FP16 was compared only. Accelerator execution was not tested or attributed. Integrated archive parity against Python (in toy mg/dL): max absolute point/low/high differences **7.82e-8 / 1.96e-8 / 1.37e-7**, respectively. Tree expected values matched exactly.
 
+### Forecast chart review: 100 mg/dL origin vs. ~41 mg/dL forecast
+
+This is a fixture effect, not a units or output-transform defect. At +5 min, the three synthetic tree members return 0, 0 and 128; weights 0.5, 0.375 and 0.125 yield a tree component of 16. The native LSTM median is about 0.006998 and the toy output transform takes it to 110.084. The configured blend (75% tree, 25% transformed LSTM, plus 2) produces 41.521, matching the actual app result. Omitting the transform would instead give about 14.002. The ~41–42 range is expected from fixtures built for arithmetic parity, not physiological continuity. The chart labels the forecast accordingly and draws no connecting line from the observed origin.
+
+The app now shows a distinct three-hour synthetic observation history ending at the unchanged 100 mg/dL fixture origin. Earlier points are display-only fixture readings; they were not fed into the tree or the contextual LSTM. The **integrated** point and interval parity numbers above include the LSTM output transform, blend and uncertainty arithmetic on both sides (toy mg/dL). The **Core ML-only** FP32/FP16 parity numbers compare raw tensor outputs before that transform. Neither comparison validates clinical glucose units or a clinical inverse-normalization contract.
+
 ## Actual simulator workflows
 
 | Scenario | Result |

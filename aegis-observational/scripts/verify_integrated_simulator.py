@@ -45,6 +45,10 @@ def validate(output, fixtures):
                 result["treeIdentity"] == "synthetic_representative_ensemble_v1", f"{name}: component identity")
         require(result["tree"] == [row["expected"]["point"] for row in tree] and
                 [f["horizon"] for f in result["forecasts"]] == HORIZONS, f"{name}: component parity")
+        history = result["observationHistory"]
+        require([cell["minute"] for cell in history] == list(range(-180, 1, 30)) and
+                [cell["glucoseMgDl"] for cell in history] ==
+                [113, 116, 110, 104, 107, 103, tree[0]["features"][0]], f"{name}: display observation history")
         generations = sorted((output / name / "archives").glob("*"))
         require(len(generations) == archives and all(g.is_dir() and not g.name.startswith(".") for g in generations),
                 f"{name}: generation inventory")

@@ -24,9 +24,14 @@ public struct SyntheticIntegratedResearch {
         public let high: Double?
     }
 
+    public struct Observation: Codable, Sendable {
+        public let minute: Int
+        public let glucoseMgDl: Double
+    }
+
     public struct Result: Codable, Sendable {
         public let scenario: String
-        public let observation: Double
+        public let observationHistory: [Observation]
         public let treeIdentity: String
         public let contextIdentity: String
         public let contextStatus: String
@@ -46,6 +51,14 @@ public struct SyntheticIntegratedResearch {
     private static let components = ["lgbm": "synthetic_representative_ensemble_v1", "lstm": architecture]
     private static let normalization = "synthetic_affine_context288_v1"
     private static let weightsSHA = "0cf3db6e2401c2282473f664bae0d9a31a5d592adda976c9a4a642cb5d433cb5"
+    private static let observationPrefix = [
+        Observation(minute: -180, glucoseMgDl: 113),
+        Observation(minute: -150, glucoseMgDl: 116),
+        Observation(minute: -120, glucoseMgDl: 110),
+        Observation(minute: -90, glucoseMgDl: 104),
+        Observation(minute: -60, glucoseMgDl: 107),
+        Observation(minute: -30, glucoseMgDl: 103),
+    ]
 
     private struct Example: Decodable {
         let id: String
@@ -356,7 +369,8 @@ public struct SyntheticIntegratedResearch {
                 archiveStatus = "Research storage failed; no archive published"
             }
         }
-        return Result(scenario: scenario.rawValue, observation: treeDocument.cases[0].features[0]!,
+        let history = Self.observationPrefix + [Observation(minute: 0, glucoseMgDl: treeDocument.cases[0].features[0]!)]
+        return Result(scenario: scenario.rawValue, observationHistory: history,
             treeIdentity: Self.components["lgbm"]!, contextIdentity: Self.architecture, contextStatus: contextStatus,
             missingContextCells: example.raw.filter { $0 == nil }.count, tree: treePoints, forecasts: forecast,
             timings: ["preprocessing_ms": prepMs, "tree_ms": treeMs, "lstm_ms": lstmMs,

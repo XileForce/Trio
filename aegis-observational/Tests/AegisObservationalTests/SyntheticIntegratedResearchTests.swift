@@ -53,10 +53,14 @@ final class SyntheticIntegratedResearchTests: XCTestCase {
         }
         XCTAssertThrowsError(try SyntheticIntegratedResearch.verifyArtifact(fixtures: url, precision: "fp32", identity: "other"))
         let ordinary = try workflow.run(.ordinary, exportRoot: nil)
+        XCTAssertEqual(ordinary.observationHistory.map(\.minute), Array(stride(from: -180, through: 0, by: 30)))
+        XCTAssertEqual(ordinary.observationHistory.map(\.glucoseMgDl), [113, 116, 110, 104, 107, 103, 100])
+        XCTAssertEqual(ordinary.forecasts.first?.horizon, 5)
         XCTAssertEqual(ordinary.forecasts.count, 48)
         XCTAssertTrue(ordinary.forecasts.allSatisfy { $0.point != nil && $0.low != nil && $0.high != nil })
         for scenario in [SyntheticResearchScenario.missingContext, .unavailableModel, .invalidArtifact] {
             let result = try workflow.run(scenario, exportRoot: nil)
+            XCTAssertEqual(result.observationHistory.map(\.glucoseMgDl), ordinary.observationHistory.map(\.glucoseMgDl))
             XCTAssertEqual(result.tree.compactMap { $0 }.count, 48)
             XCTAssertTrue(result.forecasts.allSatisfy { $0.point == nil && $0.low == nil && $0.high == nil })
         }
