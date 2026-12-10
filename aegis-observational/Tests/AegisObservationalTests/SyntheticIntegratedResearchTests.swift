@@ -22,6 +22,19 @@ final class SyntheticIntegratedResearchTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: records), firstBytes)
     }
 
+    func testReplayPreservesSyntheticIdentityAndRejectsConflict() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let record: [String: Any] = ["record_id": "fixture", "evidence_classification": "synthetic_fixture", "example": 1]
+        let digest = try SyntheticShadowArchive.publish(record: record, id: "fixture", root: root)
+        let generation = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first)
+        XCTAssertEqual(try SyntheticShadowArchive.republish(snapshot: generation, root: root), digest)
+        var conflict = record
+        conflict["example"] = 2
+        XCTAssertThrowsError(try SyntheticShadowArchive.publish(record: conflict, id: "fixture", root: root))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
     #if canImport(CoreML)
     func testContextPackingPreservesObservedZeroAndMissingMask() throws {
         var raw = [Double?](repeating: nil, count: 288 * 19)

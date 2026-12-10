@@ -10,7 +10,8 @@ private actor SyntheticResearchRunner {
 
     init(fixtures: URL) { self.fixtures = fixtures }
 
-    func execute(_ scenario: SyntheticResearchScenario, root: URL, benchmark: Bool) throws -> SyntheticResearchReport {
+    func execute(_ scenario: SyntheticResearchScenario, root: URL, benchmark: Bool,
+                 replayExisting: Bool) throws -> SyntheticResearchReport {
         try Task.checkCancellation()
         let memoryBefore = SyntheticIntegratedResearch.memory()
         let engine = try workflow ?? SyntheticIntegratedResearch(fixtures: fixtures)
@@ -25,7 +26,21 @@ private actor SyntheticResearchRunner {
         } else {
             export = root.appendingPathComponent("archives")
         }
+        let original = replayExisting && FileManager.default.fileExists(atPath: export.path) ?
+            try FileManager.default.contentsOfDirectory(at: export,
+            includingPropertiesForKeys: nil, options: .skipsHiddenFiles).first : nil
         let result = try engine.run(scenario, exportRoot: export)
+        if let original {
+            _ = try SyntheticShadowArchive.republish(snapshot: original, root: root.appendingPathComponent("reexports"))
+        }
+        let structuralFixture = fixtures.appendingPathComponent("native_contract_phase128_v1.json")
+        let structural: NativeStructuralVerification.Report?
+        if scenario == .ordinary && FileManager.default.fileExists(atPath: structuralFixture.path) {
+            structural = try NativeStructuralVerification.verify(fixture: structuralFixture, coreML: engine,
+                repetitions: benchmark ? 20 : 1, exportRoot: benchmark ? root.appendingPathComponent("structural-archives") : nil)
+        } else {
+            structural = nil
+        }
         let repetitions = benchmark && scenario == .ordinary ? 30 : 0
         var warmSamples: [[String: Double]] = []
         for _ in 0..<repetitions {
@@ -34,7 +49,8 @@ private actor SyntheticResearchRunner {
             warmSamples.append(sample.timings)
         }
         return SyntheticResearchReport(result: result, parity: verified, initialization: engine.initialization,
-            warmSamples: warmSamples, memoryBefore: memoryBefore, memoryAfter: SyntheticIntegratedResearch.memory())
+            warmSamples: warmSamples, memoryBefore: memoryBefore, memoryAfter: SyntheticIntegratedResearch.memory(),
+            structural: structural)
     }
 }
 
@@ -45,6 +61,7 @@ private struct SyntheticResearchReport: Codable {
     let warmSamples: [[String: Double]]
     let memoryBefore: [String: UInt64]
     let memoryAfter: [String: UInt64]
+    let structural: NativeStructuralVerification.Report?
 }
 
 public struct SyntheticResearchView: View {
@@ -52,6 +69,7 @@ public struct SyntheticResearchView: View {
     private let root: URL
     private let initialScenario: SyntheticResearchScenario?
     private let benchmark: Bool
+    private let replayExisting: Bool
     @State private var scenario = SyntheticResearchScenario.ordinary
     @State private var operation: Task<Void, Never>?
     @State private var report: SyntheticResearchReport?
@@ -64,6 +82,7 @@ public struct SyntheticResearchView: View {
         self.root = root
         self.initialScenario = initialScenario
         self.benchmark = benchmark
+        self.replayExisting = diagnostics && initialScenario == .ordinary
         _showingDiagnostics = State(initialValue: diagnostics)
     }
 
@@ -210,6 +229,9 @@ public struct SyntheticResearchView: View {
                     LabeledContent("Missing context values", value: "\(report.result.missingContextCells) / 5472")
                     LabeledContent("Complete workflow", value: String(format: "%.2f ms", report.result.timings["complete_ms"] ?? 0))
                     Text(report.result.contextStatus)
+                    if report.structural != nil {
+                        Text("Phase 1.28 · structural fixture verified").font(.caption.weight(.semibold))
+                    }
                 }
             }
             GroupBox("Research archive") {
@@ -252,7 +274,7 @@ public struct SyntheticResearchView: View {
             defer { operation = nil }
             do {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                let value = try await runner.execute(selected, root: root, benchmark: benchmark)
+                let value = try await runner.execute(selected, root: root, benchmark: benchmark, replayExisting: replayExisting)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(value).write(to: root.appendingPathComponent("result-\(selected.rawValue).json"), options: .atomic)

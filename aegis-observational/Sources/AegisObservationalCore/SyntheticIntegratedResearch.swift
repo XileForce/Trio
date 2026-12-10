@@ -216,7 +216,8 @@ public struct SyntheticIntegratedResearch {
         return try MLModel(contentsOf: compiled, configuration: config)
     }
 
-    private func predict(_ packed: [Float], precision: String) throws -> [Double] {
+    public func predictPreparedContext(_ packed: [Float], precision: String) throws -> [Double] {
+        try Self.require(packed.count == 288 * 38 && packed.allSatisfy(\.isFinite), "Core ML input shape or values")
         guard let model = models[precision] else { throw SyntheticResearchError.invalidFixture("model unavailable") }
         let input = try MLMultiArray(shape: [1, 288, 38], dataType: .float32)
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in
@@ -244,7 +245,7 @@ public struct SyntheticIntegratedResearch {
             for example in examples {
                 let packed = try Self.pack(example.raw)
                 try Self.require(packed == example.packed && example.expected.count == 144, "packed reference mismatch")
-                let errors = zip(try predict(packed, precision: precision), example.expected).map { abs($0 - $1) }
+                let errors = zip(try predictPreparedContext(packed, precision: precision), example.expected).map { abs($0 - $1) }
                 guard let maximum = errors.max(), errors.allSatisfy(\.isFinite),
                       maximum <= (precision == "fp32" ? 0.001 : 0.05) else {
                     throw SyntheticResearchError.invalidFixture("Core ML numerical parity")
@@ -305,7 +306,7 @@ public struct SyntheticIntegratedResearch {
             lstm = nil
         default:
             contextStatus = "FP32 inference available"
-            lstm = try predict(packed, precision: "fp32")
+            lstm = try predictPreparedContext(packed, precision: "fp32")
         }
         let lstmMs = Self.elapsed(lstmStart)
         let combineStart = ContinuousClock.now
@@ -380,7 +381,7 @@ public struct SyntheticIntegratedResearch {
 
     private func export(forecast: [Forecast], scenario: SyntheticResearchScenario, contextStatus: String,
                         latency: Double, root: URL) throws -> String {
-        let recordID = "sim-synthetic-\(scenario.rawValue)"
+        let recordID = "sim-synthetic-\(scenario.rawValue)-\(UUID().uuidString)"
         let pairs = forecast.map { ("\($0.horizon)m", $0) }
         let point: [String: Any] = Dictionary(uniqueKeysWithValues: pairs.map { ($0, $1.point as Any? ?? NSNull()) })
         let available = Dictionary(uniqueKeysWithValues: pairs.map { ($0, $1.point != nil) })

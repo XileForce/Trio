@@ -99,6 +99,13 @@ public final class CompiledLightweightModel: Sendable {
         return try score(point.trees[treeIndex], features: features)
     }
 
+    func rawResearchBooster(_ features: [Double?]) throws -> Double {
+        guard features.count == artifact.featureNames.count else {
+            throw LightweightModelError.featureCountMismatch(features.count, artifact.featureNames.count)
+        }
+        return try score(requirePoint(), features)
+    }
+
     private func calibratedQuantiles(_ features: [Double?]) throws -> (Double, Double, Double) {
         switch artifact.modelFamily {
         case "ridge_ar":

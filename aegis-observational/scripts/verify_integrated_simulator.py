@@ -4,6 +4,7 @@ import json
 import math
 import statistics
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,9 @@ HORIZONS = list(range(5, 241, 5))
 
 def validate(output, fixtures):
     from ml_research.manifest import sha256_file
-    from ml_research.phase121.shadow_archive import reconcile_archive_with_outcomes, verify_shadow_archive
+    from ml_research.phase121.shadow_archive import (
+        merge_archive_generation, reconcile_archive_with_outcomes, verify_shadow_archive,
+    )
 
     tree_fixture = fixtures / "representative_trajectory_ensemble_v1.json"
     tree = read(tree_fixture)["cases"]
@@ -62,7 +65,7 @@ def validate(output, fixtures):
             before = (sha256_file(manifest_path), sha256_file(forecast_path))
             manifest = read(manifest_path)
             require(manifest["schema_version"] == "aegis_shadow_archive_v2" and
-                    manifest["snapshot_id"] == generation.name and record["record_id"] == f"sim-synthetic-{scenario}" and
+                    manifest["snapshot_id"] == generation.name and record["record_id"].startswith(f"sim-synthetic-{scenario}-") and
                     record["supported_horizons_min"] == HORIZONS and record["forecast_units"] == "mg/dL" and
                     record["evidence_classification"] == "synthetic_fixture" and
                     record["feature_contract_id"] == "synthetic_affine_context288_v1" and
@@ -71,6 +74,7 @@ def validate(output, fixtures):
                     record["synthetic_lstm_weight_sha256"] == read(fixtures / "fp32.manifest.json")["synthetic_weight_sha256"] and
                     record["freeze_receipt_sha256"] == tree_sha and record["native_trio_scenarios"] == {} and
                     not any("outcome" in key for key in record), f"{name}: record contract")
+            uuid.UUID(record["record_id"].removeprefix(f"sim-synthetic-{scenario}-"))
             digests.append({"archive_sha256": manifest["archive_sha256"], "record_digests": manifest["record_digests"]})
             for index, horizon in enumerate(HORIZONS):
                 key = f"{horizon}m"
@@ -109,6 +113,27 @@ def validate(output, fixtures):
     for file in ordinary.glob("*/*"):
         require(file.read_bytes() == (output / "diagnostics" / "archives" / file.relative_to(ordinary)).read_bytes(),
                 "Original generation changed after a later app export")
+    first, = ordinary.iterdir()
+    regenerated, = (g for g in (output / "diagnostics" / "archives").iterdir() if g.name != first.name)
+    replay, = (output / "diagnostics" / "reexports").iterdir()
+    original_record, = verify_shadow_archive(first)
+    new_record, = verify_shadow_archive(regenerated)
+    replay_record, = verify_shadow_archive(replay)
+    require(original_record["record_id"] != new_record["record_id"] and original_record == replay_record and
+            (first / "shadow_forecasts.jsonl").read_bytes() == (replay / "shadow_forecasts.jsonl").read_bytes(),
+            "Independent and repeated archive identities")
+    merge_root = output / "phase128-python-merged"
+    merged = merge_archive_generation(merge_root, first, [new_record, replay_record],
+                                      snapshot_id="phase128_synthetic_replay", compress=False)
+    require(len(verify_shadow_archive(Path(merged["generation_dir"]))) == 2, "Python replay de-duplication")
+    try:
+        merge_archive_generation(merge_root, first,
+            [original_record | {"inference_perf_ms": original_record["inference_perf_ms"] + 1}],
+            snapshot_id="phase128_conflict_must_fail", compress=False)
+    except ValueError as exc:
+        require("Conflicting duplicate record_id" in str(exc), "Expected identity conflict")
+    else:
+        raise RuntimeError("Conflicting duplicate record unexpectedly merged")
     interrupted = output / "interrupted"
     require(sorted(p.name for p in interrupted.iterdir()) == ["interrupted.txt"] and
             (interrupted / "interrupted.txt").read_text() == "Interrupted; no archive published",
@@ -116,6 +141,35 @@ def validate(output, fixtures):
     require(max_diff["point"] <= 0.003 and max(max_diff["low"], max_diff["high"]) <= 0.00525,
             "Integrated fixture comparison failed")
     report = read(output / "forecast" / "result-ordinary.json")
+    structural = report.get("structural")
+    fixture_path = fixtures / "native_contract_phase128_v1.json"
+    structural_archive_count = 0
+    if fixture_path.is_file():
+        require(structural and structural["fixtureSHA256"] == sha256_file(fixture_path) and
+                structural["repetitions"] == 20 and structural["maxDifferences"]["packed"] == 0,
+                "Measured structural app verification unavailable")
+        fixture = read(fixture_path)
+        origins = [fixture["cutoffs"][i] for i in (0, 3, 5)]
+        snapshots = list((output / "forecast" / "structural-archives").iterdir())
+        require(len(snapshots) == 63, "Structural snapshot repetitions")
+        for snapshot in snapshots:
+            record, = verify_shadow_archive(snapshot, allowed_model_identities={"synthetic_structural_equal_v1"})
+            index = origins.index(record["origin_utc"])
+            require(record["freeze_receipt_sha256"] == structural["fixtureSHA256"] and
+                    record["supported_horizons_min"] == HORIZONS and record["evidence_classification"] == "synthetic_fixture",
+                    "Structural provenance")
+            for step, horizon in enumerate(HORIZONS):
+                key = f"{horizon}m"
+                point = fixture["corrected"][index][step]
+                actual = record["ml_forecasts"][key]
+                if point is None:
+                    require(actual is None and key not in record["uncertainty"], "Structural archive missingness")
+                else:
+                    require(abs(actual - point) <= fixture["tolerance"]["arithmetic"] and
+                            all(abs(record["uncertainty"][key][side] - fixture[expected][index][step]) <=
+                                fixture["tolerance"]["arithmetic"] for side, expected in
+                                (("low", "methodLow"), ("high", "methodHigh"))), "Structural archive parity")
+            structural_archive_count += 1
     parity = report["parity"]
     cases = {case["id"] for case in read(fixtures / "context.json")}
     precision_summary = {}
@@ -134,6 +188,10 @@ def validate(output, fixtures):
         timing[key] = {"median": statistics.median(values), "p95": values[math.ceil(0.95 * len(values)) - 1]}
     return {"status": "SIMULATOR_SYNTHETIC_PASS", "runs": runs, "scenarios": evidence,
             "interruption": "Verified no archive published", "archive_reexport_immutable": True,
+            "archive_identity": {"independent_distinct": True, "repeat_bytes_unchanged": True,
+                                 "python_merged_record_count": 2, "conflicting_duplicate_rejected": True},
+            "structural_verification": structural,
+            "structural_archives_verified": structural_archive_count,
             "reference_max_abs_mgdl": max_diff, "swift_coreml": precision_summary, "swift_coreml_cases": parity,
             "initialization_ms": report["initialization"], "first_workflow_ms": report["result"]["timings"],
             "warm_repetitions": len(samples), "warm_ms": timing,
