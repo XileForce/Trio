@@ -2,12 +2,12 @@ import Foundation
 
 /// Compact SHA-256. The research package does not link CryptoKit, so archive
 /// and artifact integrity use the same implementation on Linux and Apple hosts.
-enum SHA256Digest {
-    static func hex(_ data: Data) -> String {
+public enum SHA256Digest {
+    public static func hex(_ data: Data) -> String {
         digest(data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func digest(_ data: Data) -> [UInt8] {
+    public static func digest(_ data: Data) -> [UInt8] {
         var state = State()
         data.withUnsafeBytes { raw in
             state.update(raw.bindMemory(to: UInt8.self))

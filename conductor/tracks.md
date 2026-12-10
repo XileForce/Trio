@@ -67,3 +67,7 @@
 ---
 - [x] **Track: Phase 1.21 & 2R — Native Shadow Readiness and Frozen Inference Verification**
   *Link: [./tracks/phase1_21_2r_native_readiness_20261209/index.md](./tracks/phase1_21_2r_native_readiness_20261209/index.md)*
+
+---
+- [x] **Track: Phase 1.22 & 2S — Native Research Harness and Cross-Platform Archive Parity**
+  *Link: [./tracks/phase1_22_2s_native_harness_archive_20261209/index.md](./tracks/phase1_22_2s_native_harness_archive_20261209/index.md)*

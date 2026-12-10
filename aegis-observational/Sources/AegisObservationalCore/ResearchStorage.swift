@@ -680,10 +680,10 @@ public actor ResearchStorage {
 
     private func applyFileProtection(_ url: URL) {
         #if os(iOS)
-        var values = URLResourceValues()
-        values.fileProtection = .completeUntilFirstUserAuthentication
-        var mutable = url
-        if (try? mutable.setResourceValues(values)) != nil {
+        if (try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )) != nil {
             fileProtectionApplied = true
         }
         #endif

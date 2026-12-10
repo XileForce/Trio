@@ -165,18 +165,129 @@ def run_new_export_evaluation(
             != freeze_ver["freeze_receipt_sha256"]
         ):
             raise ValueError("Cached report freeze_receipt_sha256 mismatch")
-        # Verify cached Arm_B_direct 60m bundle checksum & origin alignment
-        m_60 = json.loads(
-            (
+        exp_orig_sha = prev.get("new_origins_sha256")
+        verified_bundles: list[str] = []
+        cached_arrays: dict[str, np.ndarray] = {}
+        for comp in (
+            "broad_lgbm",
+            "recent_lgbm",
+            "parent_lgbm",
+            "contextual_lstm",
+            "raw_ensemble",
+            "calibrated_ensemble",
+        ):
+            mp = (
                 pred_root
-                / "predictions/Arm_B_direct/new_export/60m.manifest.json"
-            ).read_text(encoding="utf-8")
-        )
-        arr_60 = np.load(
-            pred_root / "predictions/Arm_B_direct/new_export/60m.npz"
-        )["pred"]
-        if _sha256_array(arr_60) != m_60.get("pred_sha256"):
-            raise ValueError("Cached Arm_B_direct 60m checksum mismatch")
+                / f"predictions/{comp}/new_export/all_48.manifest.json"
+            )
+            ap = pred_root / f"predictions/{comp}/new_export/all_48.npz"
+            if mp.is_file() and ap.is_file():
+                mj = json.loads(mp.read_text(encoding="utf-8"))
+                arr = np.load(ap)["pred"]
+                if _sha256_array(arr) != mj.get("pred_sha256"):
+                    raise ValueError(f"Cached {comp} checksum mismatch")
+                if exp_orig_sha and mj.get("origins_sha256") != exp_orig_sha:
+                    raise ValueError(f"Cached {comp} origins_sha256 mismatch")
+                cached_arrays[comp] = arr
+                verified_bundles.append(comp)
+        for hname, _ in HORIZONS:
+            mp = (
+                pred_root
+                / f"predictions/Arm_B_direct/new_export/{hname}.manifest.json"
+            )
+            ap = pred_root / f"predictions/Arm_B_direct/new_export/{hname}.npz"
+            if mp.is_file() and ap.is_file():
+                mj = json.loads(mp.read_text(encoding="utf-8"))
+                arr = np.load(ap)["pred"]
+                if _sha256_array(arr) != mj.get("pred_sha256"):
+                    raise ValueError(
+                        f"Cached Arm_B_direct {hname} checksum mismatch"
+                    )
+                if exp_orig_sha and mj.get("origins_sha256") != exp_orig_sha:
+                    raise ValueError(
+                        f"Cached Arm_B_direct {hname} origins mismatch"
+                    )
+                cached_arrays[f"Arm_B_direct_{hname}"] = arr
+                verified_bundles.append(f"Arm_B_direct:{hname}")
+        for hname in ("30m", "60m"):
+            sh_dir = pred_root / "predictions/dedicated_short_lgbm/new_export"
+            mp = sh_dir / f"{hname}.manifest.json"
+            ap = (
+                pred_root
+                / f"predictions/dedicated_short_lgbm/new_export/{hname}.npz"
+            )
+            if mp.is_file() and ap.is_file():
+                mj = json.loads(mp.read_text(encoding="utf-8"))
+                arr = np.load(ap)["pred"]
+                if _sha256_array(arr) != mj.get("pred_sha256"):
+                    raise ValueError(
+                        f"Cached dedicated_short {hname} checksum mismatch"
+                    )
+                cached_arrays[f"dedicated_short_{hname}"] = arr
+                verified_bundles.append(f"dedicated_short:{hname}")
+        if not verified_bundles:
+            raise ValueError("No verified cached prediction bundles found")
+
+        tgt_p = pred_root / "targets_48.npz"
+        if tgt_p.is_file():
+            t48 = np.load(tgt_p)["targets_48"]
+            recalc: dict[str, Any] = {}
+            for hname, step_idx in HORIZONS:
+                y_h = t48[:, step_idx]
+                h_row: dict[str, Any] = {}
+                for comp in (
+                    "broad_lgbm",
+                    "recent_lgbm",
+                    "parent_lgbm",
+                    "contextual_lstm",
+                    "raw_ensemble",
+                    "calibrated_ensemble",
+                ):
+                    if comp in cached_arrays:
+                        p_h = cached_arrays[comp][:, step_idx]
+                        m = np.isfinite(y_h) & np.isfinite(p_h)
+                        err = p_h[m] - y_h[m]
+                        h_row[comp] = {
+                            "n": int(np.sum(m)),
+                            "mae": round(float(np.mean(np.abs(err))), 4)
+                            if np.any(m)
+                            else None,
+                            "rmse": round(float(np.sqrt(np.mean(err**2))), 4)
+                            if np.any(m)
+                            else None,
+                        }
+                ab_k = f"Arm_B_direct_{hname}"
+                if ab_k in cached_arrays:
+                    p_h = cached_arrays[ab_k]
+                    m = np.isfinite(y_h) & np.isfinite(p_h)
+                    err = p_h[m] - y_h[m]
+                    h_row["Arm_B_direct"] = {
+                        "n": int(np.sum(m)),
+                        "mae": round(float(np.mean(np.abs(err))), 4)
+                        if np.any(m)
+                        else None,
+                        "rmse": round(float(np.sqrt(np.mean(err**2))), 4)
+                        if np.any(m)
+                        else None,
+                    }
+                sh_k = f"dedicated_short_{hname}"
+                if sh_k in cached_arrays:
+                    p_h = cached_arrays[sh_k]
+                    m = np.isfinite(y_h) & np.isfinite(p_h)
+                    err = p_h[m] - y_h[m]
+                    h_row["dedicated_short_lgbm"] = {
+                        "n": int(np.sum(m)),
+                        "mae": round(float(np.mean(np.abs(err))), 4)
+                        if np.any(m)
+                        else None,
+                        "rmse": round(float(np.sqrt(np.mean(err**2))), 4)
+                        if np.any(m)
+                        else None,
+                    }
+                recalc[hname] = h_row
+            prev["recalculated_by_horizon"] = recalc
+
+        prev["verified_cached_bundles"] = verified_bundles
         prev["fits"] = 0
         prev["recalibrations"] = 0
         prev["inference_calls"] = 0
@@ -206,10 +317,20 @@ def run_new_export_evaluation(
     new_origins, ev_sorted, val_sorted = _select_new_origins(
         tbl["cgm"], reg, reproduce_mode=reproduce_mode
     )
-    maturity = _assess_maturity(new_origins)
+    if new_origins.size > 0:
+        targets_48 = trajectory_targets(
+            ev_sorted, val_sorted, new_origins, horizon=48
+        )
+        matured_60m = new_origins[np.isfinite(targets_48[:, 11])]
+    else:
+        targets_48 = np.empty((0, 48), dtype=np.float64)
+        matured_60m = np.empty(0, dtype=np.int64)
+    maturity = _assess_maturity(matured_60m)
+    maturity["n_candidate_origins"] = int(new_origins.size)
+    maturity["n_matured_60m_origins"] = int(matured_60m.size)
 
     if mode == "check":
-        if new_origins.size == 0:
+        if matured_60m.size == 0:
             st = "READY_AWAITING_NEW_OBSERVATIONS"
         elif not maturity["meets_retro_14d_20blocks"]:
             st = "NEW_OBSERVATIONS_INSUFFICIENT_DURATION"
@@ -353,7 +474,7 @@ def run_new_export_evaluation(
                 / f"{stem}.manifest_v2.json"
             )
             bundle = load_frozen_bundle(art_p, man_p, p1_cfg)
-            pt, _, _, abstain, _ = bundle.predict(
+            pt, lo_q, hi_q, abstain, _ = bundle.predict(
                 x_nat[:, [nat_map[c] for c in bundle.feature_names]]
             )
             ps = np.where(abstain, np.nan, pt).astype(np.float32)
@@ -365,6 +486,15 @@ def run_new_export_evaluation(
                 ps,
                 new_origins,
                 sha256_file(art_p),
+            )
+            np.savez(
+                pred_root
+                / "predictions/dedicated_short_lgbm/new_export"
+                / f"{hname}_details.npz",
+                point=ps,
+                q05=np.where(abstain, np.nan, lo_q).astype(np.float32),
+                q95=np.where(abstain, np.nan, hi_q).astype(np.float32),
+                abstain=np.asarray(abstain, dtype=bool),
             )
             short_preds[hname] = ps
             inference_calls += 1
@@ -379,7 +509,15 @@ def run_new_export_evaluation(
     # 6. Method C Adaptive Uncertainty strictly on Parent LGBM + Contextual LSTM
     rel_dir = root / "data_local/models/reliability_method_c_v2"
     rel_art = DisagreementReliabilityArtifact.load(rel_dir)
-    mc_out = rel_art.predict_uncertainty(parent_48, lstm_48)
+    mc_out = rel_art.predict_uncertainty(
+        parent_48,
+        lstm_48,
+        forecast_component_ids={
+            "lgbm": "lgbm_parent",
+            "lstm": "contextual_lstm",
+        },
+        normalization_id="sealed_epoch_sidecar",
+    )
     mc_low_48 = cal_48 - mc_out["half_width"]
     mc_high_48 = cal_48 + mc_out["half_width"]
     uncertainty_eval = {
@@ -521,7 +659,15 @@ def run_new_export_evaluation(
         "runtime_sec": round(time.perf_counter() - t0, 3),
         "by_horizon": by_horizon,
         "uncertainty_evaluation": uncertainty_eval,
+        "method_c_metadata_limitation": (
+            "symbolic_component_ids_only_cryptographic_binding_via_freeze_receipt"
+        ),
     }
+
+    np.savez(
+        pred_root / "targets_48.npz",
+        targets_48=targets_48.astype(np.float32),
+    )
 
     # Write durable report BEFORE advancing evaluation registry
     tmp = pred_root / "new_export_eval_report.json.tmp"

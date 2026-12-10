@@ -12,6 +12,7 @@ let package = Package(
     products: [
         .library(name: "AegisObservationalCore", targets: ["AegisObservationalCore"]),
         .library(name: "AegisObservationalHarness", targets: ["AegisObservationalHarness"]),
+        .executable(name: "AegisSyntheticHarness", targets: ["AegisSyntheticHarness"]),
     ],
     targets: [
         .target(
@@ -22,6 +23,11 @@ let package = Package(
             name: "AegisObservationalHarness",
             dependencies: ["AegisObservationalCore"],
             path: "Sources/AegisObservationalHarness"
+        ),
+        .executableTarget(
+            name: "AegisSyntheticHarness",
+            dependencies: ["AegisObservationalCore"],
+            path: "Sources/AegisSyntheticHarness"
         ),
         .testTarget(
             name: "AegisObservationalTests",
