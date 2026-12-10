@@ -99,3 +99,7 @@
 ---
 - [x] **Track: Phase 1.31 & 2AB — Frozen Representation Verification and Performance Handoff**
   *Link: [./tracks/phase1_31_2ab_frozen_representation_verification_20261210/index.md](./tracks/phase1_31_2ab_frozen_representation_verification_20261210/index.md)*
+
+---
+- [x] **Track: Phase 1.33 & 2AD — Owner-Side Offline Numerical Parity**
+  *Link: [./tracks/phase1_33_2ad_owner_offline_parity_20261210/index.md](./tracks/phase1_33_2ad_owner_offline_parity_20261210/index.md)*
