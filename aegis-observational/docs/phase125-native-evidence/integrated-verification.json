@@ -1,0 +1,226 @@
+{
+  "archive_reexport_immutable": true,
+  "first_workflow_ms": {
+    "complete_ms": 34.77125,
+    "ensemble_uncertainty_ms": 0.3035,
+    "lstm_ms": 1.1065,
+    "preprocessing_ms": 2.438791,
+    "serialization_ms": 6.642583,
+    "tree_ms": 24.271083
+  },
+  "initialization_ms": {
+    "fp16_verify_compile_load_ms": 75.70525,
+    "fp32_verify_compile_load_ms": 108.093208,
+    "total_ms": 2658.424792,
+    "tree_and_fixture_ms": 2474.575417
+  },
+  "interruption": "Verified no archive published",
+  "memory_after_bytes": {
+    "current_rss_bytes": 355467264,
+    "peak_rss_bytes": 357662720
+  },
+  "memory_before_bytes": {
+    "current_rss_bytes": 268550144,
+    "peak_rss_bytes": 268550144
+  },
+  "reference_max_abs_mgdl": {
+    "high": 1.3690441846847534e-07,
+    "low": 1.955777406692505e-08,
+    "point": 7.82310962677002e-08
+  },
+  "runs": {
+    "diagnostics": {
+      "process": "org.aegis.syntheticresearch: 6250",
+      "run_id": "90463B87-EF27-4619-AA10-F885134C5F07"
+    },
+    "forecast": {
+      "process": "org.aegis.syntheticresearch: 6224",
+      "run_id": "90463B87-EF27-4619-AA10-F885134C5F07"
+    },
+    "interrupted": {
+      "process": "org.aegis.syntheticresearch: 6329",
+      "run_id": "90B108C9-8CEB-4B8B-AC87-DFEA238C4173"
+    },
+    "invalid": {
+      "process": "org.aegis.syntheticresearch: 6301",
+      "run_id": "C316BAA4-5BF4-4A47-9032-50E71B561477"
+    },
+    "missing-context": {
+      "process": "org.aegis.syntheticresearch: 6266",
+      "run_id": "EAE221DD-9219-4BF0-8AA8-AE88AAC11F1C"
+    },
+    "storage-failure": {
+      "process": "org.aegis.syntheticresearch: 6346",
+      "run_id": "0AF6033F-1D6A-45CE-B68A-71BEF4A40AB7"
+    },
+    "unavailable": {
+      "process": "org.aegis.syntheticresearch: 6279",
+      "run_id": "335B490A-00FE-4057-AB3D-101A5AE3316D"
+    }
+  },
+  "scenarios": {
+    "diagnostics": {
+      "archive_status": "Archive checksums verified",
+      "archives": [
+        {
+          "archive_sha256": "054c8503bd6c7f2df48e7c4bbf871e0e488bd4ee9033d41e6c404f102c9faaba",
+          "record_digests": {
+            "sim-synthetic-ordinary": "003c90bcfab1b7bd080cdb69a784da714c4cf1633b02c8e0c42e383598f308a7"
+          }
+        },
+        {
+          "archive_sha256": "e2f0792b3fed4d7e83b6d5a48afba0391f4f54671487297f128729d0aafaf427",
+          "record_digests": {
+            "sim-synthetic-ordinary": "ce6b7536273723e4b5820e4b3ec07efc30c573f6e7449f1d054e70ee9a0f2b16"
+          }
+        }
+      ],
+      "available_cells": 48,
+      "context_status": "FP32 inference available",
+      "uncertainty_cells": 48
+    },
+    "forecast": {
+      "archive_status": "Archive checksums verified",
+      "archives": [
+        {
+          "archive_sha256": "054c8503bd6c7f2df48e7c4bbf871e0e488bd4ee9033d41e6c404f102c9faaba",
+          "record_digests": {
+            "sim-synthetic-ordinary": "003c90bcfab1b7bd080cdb69a784da714c4cf1633b02c8e0c42e383598f308a7"
+          }
+        }
+      ],
+      "available_cells": 48,
+      "context_status": "FP32 inference available",
+      "uncertainty_cells": 48
+    },
+    "invalid": {
+      "archive_status": "Archive checksums verified",
+      "archives": [
+        {
+          "archive_sha256": "954bce998686ada0b38736dba9dcbe88f9dae7c74bfbfc578bdbf1fc8f59e3ca",
+          "record_digests": {
+            "sim-synthetic-invalidArtifact": "33ee49f608063728b8ec544bb9a4e2673f04b968fc8dab7bb420d2fdde7e8c68"
+          }
+        }
+      ],
+      "available_cells": 0,
+      "context_status": "Invalid artifact rejected",
+      "uncertainty_cells": 0
+    },
+    "missing-context": {
+      "archive_status": "Archive checksums verified",
+      "archives": [
+        {
+          "archive_sha256": "75008cfb3f81bd6f3c38013cb9e57138d9d10c6fb086daef361cf65eda99d45a",
+          "record_digests": {
+            "sim-synthetic-missingContext": "db430734f6c4c70429e4b3d5d3f4b1ed09b13a7edf9f7bda36507b818a7a930d"
+          }
+        }
+      ],
+      "available_cells": 0,
+      "context_status": "Missing context",
+      "uncertainty_cells": 0
+    },
+    "storage-failure": {
+      "archive_status": "Research storage failed; no archive published",
+      "archives": [],
+      "available_cells": 48,
+      "context_status": "FP32 inference available",
+      "uncertainty_cells": 48
+    },
+    "unavailable": {
+      "archive_status": "Archive checksums verified",
+      "archives": [
+        {
+          "archive_sha256": "12d2f42ac6e4fb8320688897540df96f0795c24324cb9ef9623c015a7e812814",
+          "record_digests": {
+            "sim-synthetic-unavailableModel": "345fc62a894622ab0739cb2e9a64005771a24237505fbba8fa45e500006855de"
+          }
+        }
+      ],
+      "available_cells": 0,
+      "context_status": "Model unavailable",
+      "uncertainty_cells": 0
+    }
+  },
+  "status": "SIMULATOR_SYNTHETIC_PASS",
+  "swift_coreml": {
+    "fp16": {
+      "max_abs": 0.0006502494215965271,
+      "mean_abs": 0.00014143603168324464
+    },
+    "fp32": {
+      "max_abs": 1.1920928955078125e-07,
+      "mean_abs": 2.1386141371395852e-08
+    }
+  },
+  "swift_coreml_cases": {
+    "fp16/all_missing": {
+      "maxAbs": 0.0004557371139526367,
+      "meanAbs": 0.00012821404379792511
+    },
+    "fp16/alternate_masked": {
+      "maxAbs": 0.000493466854095459,
+      "meanAbs": 0.00014627279920710457
+    },
+    "fp16/boundary_pattern": {
+      "maxAbs": 0.0005142688751220703,
+      "meanAbs": 0.0001357165747322142
+    },
+    "fp16/fully_observed": {
+      "maxAbs": 0.0006502494215965271,
+      "meanAbs": 0.00015660287398431037
+    },
+    "fp16/missing_context": {
+      "maxAbs": 0.0005261898040771484,
+      "meanAbs": 0.00014037386669466892
+    },
+    "fp32/all_missing": {
+      "maxAbs": 1.1920928955078125e-07,
+      "meanAbs": 1.837098453607824e-08
+    },
+    "fp32/alternate_masked": {
+      "maxAbs": 1.1920928955078125e-07,
+      "meanAbs": 2.2028365896807777e-08
+    },
+    "fp32/boundary_pattern": {
+      "maxAbs": 1.1920928955078125e-07,
+      "meanAbs": 1.9208528101444244e-08
+    },
+    "fp32/fully_observed": {
+      "maxAbs": 1.1920928955078125e-07,
+      "meanAbs": 2.1620912270413505e-08
+    },
+    "fp32/missing_context": {
+      "maxAbs": 1.1920928955078125e-07,
+      "meanAbs": 2.5701916052235497e-08
+    }
+  },
+  "warm_ms": {
+    "complete_ms": {
+      "median": 34.0529585,
+      "p95": 36.666334
+    },
+    "ensemble_uncertainty_ms": {
+      "median": 0.186146,
+      "p95": 0.238583
+    },
+    "lstm_ms": {
+      "median": 1.0556459999999999,
+      "p95": 1.209209
+    },
+    "preprocessing_ms": {
+      "median": 2.2074585,
+      "p95": 2.652875
+    },
+    "serialization_ms": {
+      "median": 5.6506039999999995,
+      "p95": 6.38675
+    },
+    "tree_ms": {
+      "median": 24.545604500000003,
+      "p95": 26.88025
+    }
+  },
+  "warm_repetitions": 30
+}

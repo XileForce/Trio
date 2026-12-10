@@ -1,0 +1,38 @@
+Run: phase125-final.VKoirqRe
+Simulator source: a40240316628bb500d5202bc315353aaf34cb830 (clean)
+Observational test source: 40db1d57f58d44509ccc86d2186f1f39c7f5ca8d (isolation-test-only correction)
+
+[obs-swift-verified.log]
+Executed 92 tests, with 0 failures (0 unexpected) in 14.618 (14.626) seconds
+SWIFT_COREML fp32 cases=5 max_abs=1.1920928955078125e-07 mean_abs=2.2003304265025587e-08
+SWIFT_COREML fp16 cases=5 max_abs=0.0006502494215965271 mean_abs=0.00014143603168324462
+
+[tel-swift-test.log]
+Executed 3 tests, with 0 failures (0 unexpected) in 0.015 (0.016) seconds
+
+[app-build.log]
+** BUILD SUCCEEDED **
+
+[simulator.log]
+forecast: org.aegis.syntheticresearch: 6224; result-ordinary.json; 1 published archive(s)
+diagnostics: org.aegis.syntheticresearch: 6250; result-ordinary.json; 2 published archive(s)
+missing-context: org.aegis.syntheticresearch: 6266; result-missingContext.json; 1 published archive(s)
+unavailable: org.aegis.syntheticresearch: 6279; result-unavailableModel.json; 1 published archive(s)
+invalid: org.aegis.syntheticresearch: 6301; result-invalidArtifact.json; 1 published archive(s)
+interrupted: org.aegis.syntheticresearch: 6329; interrupted.txt; 0 published archive(s)
+storage-failure: org.aegis.syntheticresearch: 6346; result-storageFailure.json; 0 published archive(s)
+
+[integrated-verification.json]
+"archive_reexport_immutable": true,
+"interruption": "Verified no archive published",
+"status": "SIMULATOR_SYNTHETIC_PASS",
+"warm_repetitions": 30
+
+[pytest.log]
+SKIPPED [1] tests/test_phase123a_handoff_corrections.py:71: Workspace frozen models not present
+SKIPPED [1] tests/test_phase120a_eval_completion.py:111: Workspace frozen models not present
+SKIPPED [1] tests/test_phase120a_eval_completion.py:230: Workspace frozen models not present
+SKIPPED [1] tests/test_phase121_readiness_and_archive.py:123: Workspace frozen models not present
+SKIPPED [1] tests/test_phase121_readiness_and_archive.py:166: Workspace frozen epoch not present
+SKIPPED [1] tests/test_phase122_harness_and_archive.py:225: Workspace frozen models not present
+18 passed, 6 skipped, 13 warnings in 14.12s
