@@ -24,7 +24,7 @@
 
 ## 3. Treatment-Input & Integrated Masking Boundaries
 
-- **Remaining 25/72 raw slots:** `23` conditional-mask columns (`16` insulin/PKPD masked when `insulin_coverage_code < 2` or missing; `7` meal/COB masked when `mins_since_last_carb >= 998` or missing) plus the `2` control fields (`insulin_coverage_code`, `manual_unknown_flag`).
+- **Remaining 25/72 raw slots:** `23` conditional-mask columns (`16` insulin/PKPD masked when `insulin_coverage_code < 2` or missing; `7` meal/COB masked when `mins_since_last_carb >= 998` or missing) plus the `2` control fields (`insulin_coverage_code`, `mins_since_last_carb`).
 - **Integrated Masking Boundary:** `NativeExtendedResearchGraph.predict()` consumes prepared rows directly and does **not** call `OfflineResearchPreparation.maskPrepared()` internally. Native callers must invoke `maskPrepared` prior to `NativeExtendedResearchGraph.predict()`.
 
 ## 4. Bounded 32-Origin Restoration Audit

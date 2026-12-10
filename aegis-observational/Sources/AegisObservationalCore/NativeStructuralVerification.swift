@@ -34,7 +34,7 @@ public enum NativeStructuralVerification {
                 guard specs.count == 3, specs.allSatisfy({ $0.count == 4 }) else {
                     throw NativeResearchContractError.graphShape
                 }
-                func model(_ index: Int, names: [String]) throws -> CompiledLightweightModel {
+                func model(_ index: Int, names: [String]) throws -> CompiledResearchPoint {
                     let spec = specs[index]
                     guard let feature = Int(exactly: spec[0]), names.indices.contains(feature) else {
                         throw NativeResearchContractError.graphShape
@@ -43,21 +43,16 @@ public enum NativeStructuralVerification {
                         .split(nodeID: 0, feature: feature, threshold: spec[1], left: 1, right: 2, defaultLeft: true),
                         .leaf(spec[2], nodeID: 1), .leaf(spec[3], nodeID: 2),
                     ])
-                    let booster = TreeBooster(trees: [tree])
-                    let artifact = LightweightModelArtifact(modelID: "synthetic_stump_\(index)",
-                        modelFamily: "lightgbm_direct", horizonMinutes: 5, featureNames: names,
-                        preprocessing: PreprocessingSpec(imputerMedians: Array(repeating: 0, count: names.count)),
-                        abstention: AbstentionSpec(minFiniteFeatures: 0, maxMissingFraction: 1, minCgmMgDl: 0, maxCgmMgDl: 500),
-                        trees: booster, quantileHeads: ["0.05": QuantileHead(trees: booster), "0.95": QuantileHead(trees: booster)])
-                    return try CompiledLightweightModel(artifact: artifact.sealed())
+                    return try CompiledResearchPoint.synthetic(identity: "synthetic_stump_\(index)",
+                        schemaID: schema.identity, names: names, trees: [tree])
                 }
                 let direct = try model(0, names: names)
                 let conditioned = try model(1, names: names + ["horizon_minutes"])
-                let residual = try NativeExtendedResearchGraph.Residual(booster: model(2, names: subset),
+                let residual = try NativeExtendedResearchGraph.Residual(point: model(2, names: subset),
                     imputer: ridge.imputer_statistics, mean: ridge.scaler_mean, scale: ridge.scaler_scale,
                     coefficients: ridge.ridge_coef, intercept: ridge.ridge_intercept)
                 return try NativeExtendedResearchGraph(schema: schema,
-                    independent: (0..<48).map { unavailable.contains($0) ? nil : direct }, conditioned: conditioned,
+                    pointIndependent: (0..<48).map { unavailable.contains($0) ? nil : direct }, conditioned: conditioned,
                     residual: Array(repeating: residual, count: 48), keep: keep, weights: weights)
             }
         }
@@ -130,6 +125,7 @@ public enum NativeStructuralVerification {
         let initMs = elapsed(start)
         var maxima: [String: Double] = [:]
         var samples: [String: [Double]] = [:]
+        let writer = exportRoot.map { SyntheticShadowArchive.Writer(root: $0) }
         func check(_ name: String, _ actual: [Double?], _ expected: [Double?], _ tolerance: String) throws {
             guard actual.count == expected.count, let limit = f.tolerance[tolerance] else { throw Error.fixture(name) }
             for (index, values) in zip(actual, expected).enumerated() {
@@ -162,10 +158,11 @@ public enum NativeStructuralVerification {
             let provided = try shortRows.map { try short.validate(names: short.names, values: $0) }
             let raw = try offline.map { preparation in try origins.map { try preparation.context(cutoff: $0) } } ?? f.raw
             let packed = try raw.map { try ResearchContext288.pack(names: f.contextNames, rows: $0, stats: f.stats) }
+            let masked = try MaskedResearchInput(schema: long, names: long.names, unmaskedRows: longRows)
             mark("preprocessing", total, record: record)
             let treeStart = ContinuousClock.now
-            let l = try broad.predict(names: long.names, rows: longRows)
-            let r = try recent.predict(names: long.names, rows: longRows)
+            let l = try broad.predict(masked)
+            let r = try recent.predict(masked)
             mark("tree_inference", treeStart, record: record)
             let mlStart = ContinuousClock.now
             let tensor = try packed.map { try coreML.predictPreparedContext($0, precision: "fp32") }
@@ -181,11 +178,11 @@ public enum NativeStructuralVerification {
             }
             mark("ensemble_calibration_method_c", arithmeticStart, record: record)
             mark("structural_total_without_export", total, record: record)
-            if let root = exportRoot {
+            if let root = exportRoot, let writer {
                 let exportStart = ContinuousClock.now
                 for index in calibration.indices {
                     try publish(uncertainty: reliability[index], origin: origins[index], digest: digest,
-                                featureIdentity: long.identity, elapsedMS: elapsed(total), root: root)
+                                featureIdentity: long.identity, elapsedMS: elapsed(total), root: root, writer: writer)
                 }
                 mark("structural_archive_publication", exportStart, record: record)
                 mark("structural_total_with_export", total, record: record)
@@ -234,7 +231,7 @@ public enum NativeStructuralVerification {
     }
 
     private static func publish(uncertainty: SyntheticMethodCReliability.Result, origin: Int, digest: String,
-                                featureIdentity: String, elapsedMS: Double, root: URL) throws {
+                                featureIdentity: String, elapsedMS: Double, root: URL, writer: SyntheticShadowArchive.Writer) throws {
         let id = "phase128-structural-\(UUID().uuidString)"
         let keys = NativeExtendedResearchGraph.horizons.map { "\($0)m" }
         let points: [String: Any] = Dictionary(uniqueKeysWithValues: zip(keys, uncertainty.point.map { $0 as Any? ?? NSNull() }))
@@ -253,7 +250,7 @@ public enum NativeStructuralVerification {
             "forecast_availability": availability, "uncertainty": intervals, "native_trio_scenarios": [:],
             "inference_perf_ms": elapsedMS, "evidence_classification": "synthetic_fixture",
         ]
-        _ = try SyntheticShadowArchive.publish(record: body, id: id, root: root)
+        _ = try SyntheticShadowArchive.publish(record: body, id: id, root: root, writer: writer)
     }
 
     private static func elapsed(_ start: ContinuousClock.Instant) -> Double {

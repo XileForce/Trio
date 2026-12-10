@@ -73,6 +73,7 @@ def verify_exact_schema_equality(aegis_root: Path) -> dict[str, Any]:
     pos_72 = [f"Column_{i}" for i in range(len(exp_ext))]
     pos_73 = [f"Column_{i}" for i in range(len(exp_cond))]
     pos_46 = [f"Column_{i}" for i in range(len(exp_res))]
+    checked_short = checked_graphs = checked_boosters = 0
 
     for label, bdir in (
         ("frozen_phase1_3", root / "models_local/frozen_phase1_3"),
@@ -84,15 +85,18 @@ def verify_exact_schema_equality(aegis_root: Path) -> dict[str, Any]:
                     encoding="utf-8"
                 )
             )
+            checked_short += 1
             if b["feature_names"] != exp_short:
                 contradictions.append(f"{label}_{h}.feature_names != SHORT_44")
             for head_k in ("pt_model_str", "lo_model_str", "hi_model_str"):
                 fn = lgb.Booster(model_str=b[head_k]).feature_name()
+                checked_boosters += 1
                 if fn not in (exp_short, pos_44):
                     contradictions.append(f"{label}_{h}.{head_k} != SHORT_44")
 
     # Check broad & recent graphs + all 194 boosters
     for gname, g in (("broad_full_s6", gb), ("recent_60d_s1", gr)):
+        checked_graphs += 1
         if g["feature_names"] != exp_ext:
             contradictions.append(f"{gname}.feature_names != EXTENDED_72")
         res_sel = [
@@ -101,14 +105,18 @@ def verify_exact_schema_equality(aegis_root: Path) -> dict[str, Any]:
         if res_sel != exp_res:
             contradictions.append(f"{gname}.residual_keep != RESIDUAL_46")
         for idx, b in enumerate(g["independent"]):
-            if b is not None and b.feature_name() not in (exp_ext, pos_72):
-                contradictions.append(f"{gname}.ind[{idx}] != EXTENDED_72")
+            if b is not None:
+                checked_boosters += 1
+                if b.feature_name() not in (exp_ext, pos_72):
+                    contradictions.append(f"{gname}.ind[{idx}] != EXTENDED_72")
         if g["conditioned"] is not None:
+            checked_boosters += 1
             if g["conditioned"].feature_name() not in (exp_cond, pos_73):
                 contradictions.append(f"{gname}.conditioned != EXTENDED_73")
         for idx, r in enumerate(g["residual"]):
             if r is not None:
                 fn = lgb.Booster(model_str=r["booster_text"]).feature_name()
+                checked_boosters += 1
                 if fn not in (exp_res, pos_46):
                     contradictions.append(f"{gname}.res[{idx}] != RESIDUAL_46")
 
@@ -119,10 +127,10 @@ def verify_exact_schema_equality(aegis_root: Path) -> dict[str, Any]:
         "exact_equality_verified": len(contradictions) == 0,
         "contradictions": contradictions,
         "booster_internal_names_positional": True,
-        "checked_short_bundles": 4,
-        "checked_extended_graphs": 2,
-        "checked_boosters_feature_names": 206,
-        "checked_lstm_channels": 19,
+        "checked_short_bundles": checked_short,
+        "checked_extended_graphs": checked_graphs,
+        "checked_boosters_feature_names": checked_boosters,
+        "checked_lstm_channels": len(sc["names"]),
     }
 
 
@@ -321,7 +329,7 @@ def audit_short_horizon_contracts(aegis_root: Path) -> dict[str, Any]:
 
 
 def audit_integrated_masking_boundary() -> dict[str, Any]:
-    """Verify mask_unobserved_treatments vs NativeExtendedResearchGraph."""
+    """Reproduce the historical Phase 1.31 audit (before native enforcement)."""
     names = list(EXTENDED_72_FEATURE_NAMES)
     row_unmasked = np.zeros((1, len(names)), dtype=np.float64)
     idx_cov = names.index("insulin_coverage_code")

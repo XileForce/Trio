@@ -25,6 +25,22 @@ public struct ResearchFeatureSchema: Equatable, Codable, Sendable {
     }
 }
 
+public struct MaskedResearchInput: Sendable {
+    let schema: ResearchFeatureSchema
+    let rows: [[Double?]]
+
+    public init(schema: ResearchFeatureSchema, names: [String], unmaskedRows: [[Double?]]) throws {
+        guard unmaskedRows.allSatisfy({ $0.compactMap { $0 }.allSatisfy(\.isFinite) }) else {
+            throw NativeResearchContractError.featureSchema
+        }
+        self.schema = schema
+        self.rows = try unmaskedRows.map {
+            try OfflineResearchPreparation.maskPrepared(schema: schema, names: names, values: $0)
+        }
+        guard names == schema.names else { throw NativeResearchContractError.featureSchema }
+    }
+}
+
 public struct CausalResearchGlucose: Decodable, Sendable {
     public let event: Int
     public let available: Int

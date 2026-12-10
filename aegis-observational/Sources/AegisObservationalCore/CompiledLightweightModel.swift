@@ -31,8 +31,13 @@ public final class CompiledLightweightModel: Sendable {
     private let lower: CompiledBooster?
     private let upper: CompiledBooster?
 
-    public init(artifact: LightweightModelArtifact) throws {
-        try artifact.validateIntegrity()
+    public convenience init(artifact: LightweightModelArtifact) throws {
+        try self.init(artifact: artifact, profile: { _, _ in })
+    }
+
+    init(artifact: LightweightModelArtifact, profile: (String, Double) -> Void) throws {
+        try artifact.validateIntegrity(profile: profile)
+        let tick = ContinuousClock.now
         self.artifact = artifact
         self.point = artifact.trees.map(Self.compile)
         self.lower = artifact.quantileHeads["0.05"].map { Self.compile($0.trees) }
@@ -41,12 +46,18 @@ public final class CompiledLightweightModel: Sendable {
         count += lower?.trees.reduce(0) { $0 + $1.nodes.count } ?? 0
         count += upper?.trees.reduce(0) { $0 + $1.nodes.count } ?? 0
         self.nodeCount = count
+        profile("flat_compile", OfflineResearchVerification.elapsed(tick))
     }
 
     public convenience init(artifactData: Data) throws {
+        try self.init(artifactData: artifactData, profile: { _, _ in })
+    }
+
+    convenience init(artifactData: Data, profile: (String, Double) -> Void) throws {
         if artifactData.count > LightweightModelLimits.maxArtifactBytes {
             throw LightweightModelError.bounds("artifact_bytes")
         }
+        let tick = ContinuousClock.now
         let decoded: LightweightModelArtifact
         do {
             decoded = try JSONDecoder().decode(LightweightModelArtifact.self, from: artifactData)
@@ -55,7 +66,8 @@ public final class CompiledLightweightModel: Sendable {
         } catch {
             throw LightweightModelError.malformed("undecodable")
         }
-        try self.init(artifact: decoded)
+        profile("decode", OfflineResearchVerification.elapsed(tick))
+        try self.init(artifact: decoded, profile: profile)
     }
 
     /// A replacement artifact is a new compiled model. The previous value is not mutated.
@@ -96,7 +108,7 @@ public final class CompiledLightweightModel: Sendable {
         guard point.trees.indices.contains(treeIndex) else {
             throw LightweightModelError.bounds("tree_index")
         }
-        return try score(point.trees[treeIndex], features: features)
+        return try Self.score(point.trees[treeIndex], features: features, missingSentinel: artifact.missingSentinel)
     }
 
     func rawResearchBooster(_ features: [Double?]) throws -> Double {
@@ -155,14 +167,18 @@ public final class CompiledLightweightModel: Sendable {
     }
 
     private func score(_ booster: CompiledBooster, _ features: [Double?]) throws -> Double {
+        try Self.score(booster, features, missingSentinel: artifact.missingSentinel)
+    }
+
+    static func score(_ booster: CompiledBooster, _ features: [Double?], missingSentinel: Double? = nil) throws -> Double {
         var total = booster.baseScore
         for tree in booster.trees {
-            total += booster.learningRate * (try score(tree, features: features))
+            total += booster.learningRate * (try score(tree, features: features, missingSentinel: missingSentinel))
         }
         return total
     }
 
-    private func score(_ tree: FlatTree, features: [Double?]) throws -> Double {
+    private static func score(_ tree: FlatTree, features: [Double?], missingSentinel: Double?) throws -> Double {
         var index = tree.root
         var depth = 0
         var seen: Set<Int> = []
@@ -178,14 +194,14 @@ public final class CompiledLightweightModel: Sendable {
                 return node.leafValue
             }
             let raw = node.featureIndex < features.count ? features[node.featureIndex] : nil
-            let goLeft = try branchLeft(node: node, value: raw)
+            let goLeft = try branchLeft(node: node, value: raw, missingSentinel: missingSentinel)
             index = goLeft ? node.left : node.right
             depth += 1
         }
     }
 
-    private func branchLeft(node: FlatTreeNode, value: Double?) throws -> Bool {
-        let missing = artifact.isMissing(value)
+    private static func branchLeft(node: FlatTreeNode, value: Double?, missingSentinel: Double?) throws -> Bool {
+        let missing = value.map { $0.isNaN || $0 == missingSentinel } ?? true
         switch node.missingCode {
         case 0:
             if missing { return node.defaultLeft }
@@ -202,7 +218,7 @@ public final class CompiledLightweightModel: Sendable {
         }
     }
 
-    private static func compile(_ booster: TreeBooster) -> CompiledBooster {
+    static func compile(_ booster: TreeBooster) -> CompiledBooster {
         CompiledBooster(
             baseScore: booster.baseScore,
             learningRate: booster.learningRate,

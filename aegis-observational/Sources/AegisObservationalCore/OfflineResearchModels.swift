@@ -1,7 +1,7 @@
 import Foundation
 
-public struct SyntheticNumericBooster: Decodable, Sendable {
-    struct Node: Decodable, Sendable {
+public struct SyntheticNumericBooster: Codable, Sendable {
+    struct Node: Codable, Sendable {
         let id: Int
         let value: Double?
         let feature: Int?
@@ -45,12 +45,17 @@ public struct SyntheticNumericBooster: Decodable, Sendable {
 
     static func compile(identity: String, names: [String], horizon: Int, point: TreeBooster,
                         low: TreeBooster? = nil, high: TreeBooster? = nil) throws -> CompiledLightweightModel {
-        let artifact = LightweightModelArtifact(modelID: identity, modelFamily: "lightgbm_direct",
+        let artifact = legacyArtifact(identity: identity, names: names, horizon: horizon, point: point, low: low, high: high)
+        return try CompiledLightweightModel(artifact: artifact.sealed())
+    }
+
+    static func legacyArtifact(identity: String, names: [String], horizon: Int, point: TreeBooster,
+                               low: TreeBooster? = nil, high: TreeBooster? = nil) -> LightweightModelArtifact {
+        LightweightModelArtifact(modelID: identity, modelFamily: "lightgbm_direct",
             horizonMinutes: horizon, featureNames: names,
             preprocessing: PreprocessingSpec(imputerMedians: Array(repeating: 0, count: names.count)),
             abstention: AbstentionSpec(minFiniteFeatures: 0, maxMissingFraction: 1, minCgmMgDl: 0, maxCgmMgDl: 500),
             trees: point, quantileHeads: ["0.05": QuantileHead(trees: low ?? point), "0.95": QuantileHead(trees: high ?? point)])
-        return try CompiledLightweightModel(artifact: artifact.sealed())
     }
 }
 
@@ -68,6 +73,10 @@ public struct SyntheticShortHorizon: Decodable, Sendable {
     public enum Lineage: String, Sendable {
         case phase13 = "frozen_phase1_3"
         case phase15 = "phase15_epoch"
+    }
+    public struct Dependencies: Decodable, Sendable {
+        let artifactIdentity: String
+        let requiresInsulin: Bool
     }
     public struct Result: Sendable {
         public let reason: String
@@ -121,7 +130,10 @@ public struct SyntheticShortHorizon: Decodable, Sendable {
     let expected: [[Double]]
     let reasons: [String]
 
-    public func compile(schema: ResearchFeatureSchema, lineage: Lineage) throws -> Model {
+    public func compile(schema: ResearchFeatureSchema, lineage: Lineage, dependencies: Dependencies) throws -> Model {
+        guard dependencies.artifactIdentity == identity, !dependencies.requiresInsulin else {
+            throw LightweightModelError.malformed("short_horizon_dependencies")
+        }
         guard [30,60].contains(horizon), units == "mg/dL", schema.names.count == 44,
               ["bg_now", "bg_roc_15m", "cgm_age_sec", "is_post_gap_warmup"].allSatisfy(schema.names.contains),
               let pt = heads["pt"], let lo = heads["lo"], let hi = heads["hi"], heads.count == 3,

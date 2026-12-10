@@ -439,11 +439,21 @@ public struct LightweightModelArtifact: Equatable, Sendable {
     }
 
     public func sealed() throws -> LightweightModelArtifact {
+        try sealed(profile: { _, _ in })
+    }
+
+    func sealed(profile: (String, Double) -> Void) throws -> LightweightModelArtifact {
+        var tick = ContinuousClock.now
         try validateStructure()
+        profile("seal_validation", OfflineResearchVerification.elapsed(tick))
         var copy = self
         copy.integritySHA256 = ""
+        tick = .now
         let body = try copy.canonicalBody()
+        profile("seal_encoding", OfflineResearchVerification.elapsed(tick))
+        tick = .now
         copy.integritySHA256 = SHA256Digest.hex(Data(body.utf8))
+        profile("seal_sha256", OfflineResearchVerification.elapsed(tick))
         return copy
     }
 
@@ -547,11 +557,21 @@ public struct LightweightModelArtifact: Equatable, Sendable {
     }
 
     public func validateIntegrity() throws {
+        try validateIntegrity(profile: { _, _ in })
+    }
+
+    func validateIntegrity(profile: (String, Double) -> Void) throws {
+        var tick = ContinuousClock.now
         try validateStructure()
+        profile("integrity_topology", OfflineResearchVerification.elapsed(tick))
+        tick = .now
         let body = try canonicalBody()
+        profile("integrity_reencode", OfflineResearchVerification.elapsed(tick))
+        tick = .now
         guard integritySHA256.isEmpty == false, SHA256Digest.hex(Data(body.utf8)) == integritySHA256 else {
             throw LightweightModelError.hashMismatch
         }
+        profile("sha256", OfflineResearchVerification.elapsed(tick))
     }
 
     func validateStructure() throws {
@@ -631,7 +651,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         }
         try LightweightModelLimits.enforce(totalNodes: totalNodes)
         for booster in boosters {
-            try validate(booster)
+            try Self.validate(booster, featureCount: featureNames.count)
         }
     }
 
@@ -689,7 +709,7 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         }
     }
 
-    private func validate(_ booster: TreeBooster) throws {
+    static func validate(_ booster: TreeBooster, featureCount: Int) throws {
         guard booster.baseScore.isFinite, booster.learningRate.isFinite, booster.trainingLearningRate.isFinite else {
             throw LightweightModelError.malformed("non_finite_scalar")
         }
@@ -697,11 +717,11 @@ public struct LightweightModelArtifact: Equatable, Sendable {
             throw LightweightModelError.malformed("shrinkage_not_folded")
         }
         for tree in booster.trees {
-            try validate(tree)
+            try validate(tree, featureCount: featureCount)
         }
     }
 
-    private func validate(_ tree: LightweightTree) throws {
+    private static func validate(_ tree: LightweightTree, featureCount: Int) throws {
         guard tree.nodes.isEmpty == false, tree.nodes.count <= LightweightModelLimits.maxNodesPerTree else {
             throw LightweightModelError.bounds("node_count")
         }
@@ -713,18 +733,19 @@ public struct LightweightModelArtifact: Equatable, Sendable {
         }
         guard byID[0] != nil else { throw LightweightModelError.malformed("root") }
         var seen: Set<Int> = []
-        try walkStructure(0, depth: 0, byID: byID, seen: &seen, stack: [])
+        try walkStructure(0, depth: 0, byID: byID, seen: &seen, stack: [], featureCount: featureCount)
         if seen.count != byID.count {
             throw LightweightModelError.malformed("unreachable_node")
         }
     }
 
-    private func walkStructure(
+    private static func walkStructure(
         _ nodeID: Int,
         depth: Int,
         byID: [Int: LightweightNode],
         seen: inout Set<Int>,
-        stack: [Int]
+        stack: [Int],
+        featureCount: Int
     ) throws {
         if depth > LightweightModelLimits.maxDepth {
             throw LightweightModelError.bounds("depth")
@@ -768,13 +789,13 @@ public struct LightweightModelArtifact: Equatable, Sendable {
             throw LightweightModelError.malformed("split_shape")
         }
         guard threshold.isFinite else { throw LightweightModelError.malformed("nan_threshold") }
-        guard feature >= 0, feature < featureNames.count else {
+        guard feature >= 0, feature < featureCount else {
             throw LightweightModelError.bounds("feature_index")
         }
         var next = stack
         next.append(nodeID)
-        try walkStructure(left, depth: depth + 1, byID: byID, seen: &seen, stack: next)
-        try walkStructure(right, depth: depth + 1, byID: byID, seen: &seen, stack: next)
+        try walkStructure(left, depth: depth + 1, byID: byID, seen: &seen, stack: next, featureCount: featureCount)
+        try walkStructure(right, depth: depth + 1, byID: byID, seen: &seen, stack: next, featureCount: featureCount)
     }
 
     func preAbstain(_ features: [Double?], context: EvaluationContext) -> String? {

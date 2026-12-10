@@ -3,8 +3,27 @@ import Foundation
 public struct NativeExtendedResearchGraph: Sendable {
     public static let horizons = Array(stride(from: 5, through: 240, by: 5))
 
+    enum Booster: Sendable {
+        case legacy(CompiledLightweightModel)
+        case point(CompiledResearchPoint)
+
+        func matches(_ schema: ResearchFeatureSchema, names: [String]) -> Bool {
+            switch self {
+            case let .legacy(model): model.artifact.featureNames == names
+            case let .point(model): model.schemaID == schema.identity && model.names == names
+            }
+        }
+
+        func score(_ values: [Double?]) throws -> Double {
+            switch self {
+            case let .legacy(model): try model.rawResearchBooster(values)
+            case let .point(model): try model.scorePreparedFloat32(values)
+            }
+        }
+    }
+
     public struct Residual: Sendable {
-        public let booster: CompiledLightweightModel
+        let booster: Booster
         public let imputer: [Double]
         public let mean: [Double]
         public let scale: [Double]
@@ -13,7 +32,18 @@ public struct NativeExtendedResearchGraph: Sendable {
 
         public init(booster: CompiledLightweightModel, imputer: [Double], mean: [Double], scale: [Double],
                     coefficients: [Double], intercept: Double) throws {
-            let width = booster.artifact.featureNames.count
+            try self.init(booster: .legacy(booster), width: booster.artifact.featureNames.count,
+                          imputer: imputer, mean: mean, scale: scale, coefficients: coefficients, intercept: intercept)
+        }
+
+        public init(point: CompiledResearchPoint, imputer: [Double], mean: [Double], scale: [Double],
+                    coefficients: [Double], intercept: Double) throws {
+            try self.init(booster: .point(point), width: point.names.count, imputer: imputer, mean: mean,
+                          scale: scale, coefficients: coefficients, intercept: intercept)
+        }
+
+        init(booster: Booster, width: Int, imputer: [Double], mean: [Double], scale: [Double],
+             coefficients: [Double], intercept: Double) throws {
             guard [imputer, mean, scale, coefficients].allSatisfy({ $0.count == width && $0.allSatisfy(\.isFinite) }),
                   scale.allSatisfy({ $0 > 0 }), intercept.isFinite else { throw NativeResearchContractError.graphShape }
             self.booster = booster
@@ -29,7 +59,7 @@ public struct NativeExtendedResearchGraph: Sendable {
                 total + ((features[index] ?? imputer[index]) - mean[index]) / scale[index] * coefficients[index]
             }
             let raw = features.map { $0.map { Double(Float($0)) } }
-            return dot + intercept + (try booster.rawResearchBooster(raw))
+            return dot + intercept + (try booster.score(raw))
         }
     }
 
@@ -41,27 +71,39 @@ public struct NativeExtendedResearchGraph: Sendable {
     }
 
     public let schema: ResearchFeatureSchema
-    private let independent: [CompiledLightweightModel?]
-    private let conditioned: CompiledLightweightModel?
+    private let independent: [Booster?]
+    private let conditioned: Booster?
     private let residual: [Residual?]
     private let keep: [Int]
     private let weights: [[Double]]
 
     public init(schema: ResearchFeatureSchema, independent: [CompiledLightweightModel?],
                 conditioned: CompiledLightweightModel?, residual: [Residual?], keep: [Bool], weights: [[Double]]) throws {
+        try self.init(schema: schema, boosters: independent.map { $0.map(Booster.legacy) },
+                      conditioned: conditioned.map(Booster.legacy), residual: residual, keep: keep, weights: weights)
+    }
+
+    public init(schema: ResearchFeatureSchema, pointIndependent: [CompiledResearchPoint?],
+                conditioned: CompiledResearchPoint?, residual: [Residual?], keep: [Bool], weights: [[Double]]) throws {
+        try self.init(schema: schema, boosters: pointIndependent.map { $0.map(Booster.point) },
+                      conditioned: conditioned.map(Booster.point), residual: residual, keep: keep, weights: weights)
+    }
+
+    init(schema: ResearchFeatureSchema, boosters: [Booster?], conditioned: Booster?,
+         residual: [Residual?], keep: [Bool], weights: [[Double]]) throws {
         let names = schema.names
         let indices = keep.indices.filter { keep[$0] }
         guard names.count == 72, keep.count == names.count, !indices.isEmpty,
-              independent.count == 48, residual.count == 48, weights.count == 48,
+              boosters.count == 48, residual.count == 48, weights.count == 48,
               weights.allSatisfy({ $0.count == 3 && $0.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 } &&
                   abs($0.reduce(0, +) - 1) <= 1e-12 }),
-              independent.compactMap({ $0 }).allSatisfy({ $0.artifact.featureNames == names }),
-              conditioned.map({ $0.artifact.featureNames == names + ["horizon_minutes"] }) ?? true,
-              residual.compactMap({ $0 }).allSatisfy({ $0.booster.artifact.featureNames == indices.map { names[$0] } }) else {
+              boosters.compactMap({ $0 }).allSatisfy({ $0.matches(schema, names: names) }),
+              conditioned.map({ $0.matches(schema, names: names + ["horizon_minutes"]) }) ?? true,
+              residual.compactMap({ $0 }).allSatisfy({ $0.booster.matches(schema, names: indices.map { names[$0] }) }) else {
             throw NativeResearchContractError.graphShape
         }
         self.schema = schema
-        self.independent = independent
+        self.independent = boosters
         self.conditioned = conditioned
         self.residual = residual
         self.keep = indices
@@ -69,23 +111,28 @@ public struct NativeExtendedResearchGraph: Sendable {
     }
 
     public func predict(names: [String], rows: [[Double?]]) throws -> Components {
-        let input = try rows.map { try schema.validate(names: names, values: $0) }
+        try predict(MaskedResearchInput(schema: schema, names: names, unmaskedRows: rows))
+    }
+
+    public func predict(_ prepared: MaskedResearchInput) throws -> Components {
+        guard prepared.schema == schema else { throw NativeResearchContractError.featureSchema }
+        let input = prepared.rows
         var direct: [[Double?]] = []
         var byHorizon: [[Double?]] = []
         var statistical: [[Double?]] = []
         for row in input {
             let floatRow = row.map { $0.map { Double(Float($0)) } }
             let view = keep.map { row[$0] }
-            direct.append(try independent.map { try $0?.rawResearchBooster(floatRow) })
-            byHorizon.append(try Self.horizons.map { try conditioned?.rawResearchBooster(floatRow + [Double($0)]) })
+            direct.append(try independent.map { try $0?.score(floatRow) })
+            byHorizon.append(try Self.horizons.map { try conditioned?.score(floatRow + [Double($0)]) })
             statistical.append(try residual.map { try $0?.predict(view) })
         }
-        var ensemble = Array(repeating: [Double?](repeating: nil, count: 48), count: rows.count)
+        var ensemble = Array(repeating: [Double?](repeating: nil, count: 48), count: input.count)
         for step in Self.horizons.indices {
-            let cells = rows.indices.map { [direct[$0][step], byHorizon[$0][step], statistical[$0][step]] }
+            let cells = input.indices.map { [direct[$0][step], byHorizon[$0][step], statistical[$0][step]] }
             // Python _predict_ensemble abstains for the whole batch at that horizon.
             guard cells.allSatisfy({ $0.allSatisfy { $0?.isFinite == true } }) else { continue }
-            for index in rows.indices {
+            for index in input.indices {
                 let value = zip(cells[index].compactMap { $0 }, weights[step]).reduce(0.0) { $0 + $1.0 * $1.1 }
                 ensemble[index][step] = value.isFinite ? value : nil
             }

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 
 import pytest
+import numpy as np
 
 from ml_research.phase120.freeze_and_registry import (
     TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
     verify_research_freeze,
 )
+from ml_research.phase18.masking import mask_unobserved_treatments
 from ml_research.phase129.structural_audit import (
     EXTENDED_72_FEATURE_NAMES,
     SHORT_44_FEATURE_NAMES,
@@ -54,6 +57,24 @@ def test_integrated_masking_boundary_synthetic() -> None:
     assert res["python_masks_iob_when_cov_lt_2"] is True
     assert res["python_masks_meal_when_carb_age_ge_998"] is True
     assert res["swift_caller_must_invoke_maskPrepared_first"] is True
+
+
+def test_public_prepared_rows_and_dependency_receipts() -> None:
+    root = AEGIS_ROOT / "native_reference_kit/phase130_v2"
+    spec = json.loads((root / "structural_spec.json").read_bytes())
+    for filename, receipt in spec["fixtures"].items():
+        data = (root / filename).read_bytes()
+        assert b"\r\n" not in data
+        assert hashlib.sha256(data).hexdigest() == receipt
+    pre = json.loads((root / "preprocessing.json").read_bytes())
+    prepared = np.array(pre["prepared"], dtype=np.float64)
+    expected = np.array(pre["masked"], dtype=np.float64)
+    np.testing.assert_array_equal(mask_unobserved_treatments(prepared, spec["extendedNames"]), expected)
+    short = json.loads((root / "models.json").read_bytes())["short"]
+    dependencies = json.loads((root / "short_dependencies_v1.json").read_bytes())
+    assert dependencies == [
+        {"artifactIdentity": model["identity"], "requiresInsulin": False} for model in short
+    ]
 
 
 def test_frozen_schemas_206_boosters_and_short_gates() -> None:

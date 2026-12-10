@@ -21,10 +21,6 @@ final class OfflineResearchVerificationTests: XCTestCase {
         XCTAssertEqual(report.outcomes["60"]?.first, "OK")
         XCTAssertEqual(report.outcomes["width_gate"]?.first, "ABSTAIN_INTERVAL_TOO_WIDE")
         print("PHASE130_OFFLINE \(String(decoding: try JSONEncoder().encode(report), as: UTF8.self))")
-        if environment["AEGIS_PHASE130_SCALE"] == "1" {
-            let scale = try OfflineResearchVerification.benchmarkScale(kit: Self.kit)
-            print("PHASE130_SCALE \(String(decoding: try JSONEncoder().encode(scale), as: UTF8.self))")
-        }
     }
 
     func testDefensiveRepresentationAndCompositionRejection() throws {
@@ -41,11 +37,18 @@ final class OfflineResearchVerificationTests: XCTestCase {
         let document = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var bundle = try XCTUnwrap((document["short"] as? [[String: Any]])?.first)
         let rows = try XCTUnwrap(document["rows"] as? [[Any]])
-        func compile() throws -> SyntheticShortHorizon.Model {
+        func compile(insulin: Bool = false, identity: String = "synthetic_short_30_v2") throws -> SyntheticShortHorizon.Model {
             let fixture = try JSONDecoder().decode(SyntheticShortHorizon.self, from: JSONSerialization.data(withJSONObject: bundle))
             let names = try XCTUnwrap((bundle["heads"] as? [String: [String: Any]])?["pt"]?["names"] as? [String])
-            return try fixture.compile(schema: OfflineResearchVerification.schema("short", names), lineage: .phase13)
+            return try fixture.compile(schema: OfflineResearchVerification.schema("short", names), lineage: .phase13,
+                dependencies: .init(artifactIdentity: identity, requiresInsulin: insulin))
         }
+        XCTAssertThrowsError(try compile(insulin: true)) {
+            XCTAssertEqual($0 as? LightweightModelError, .malformed("short_horizon_dependencies"))
+        }
+        XCTAssertThrowsError(try compile(identity: "wrong_artifact"))
+        let missing = Data(#"{"artifactIdentity":"synthetic_short_30_v2"}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(SyntheticShortHorizon.Dependencies.self, from: missing))
         bundle["units"] = "invalid"
         XCTAssertThrowsError(try compile(), "Wrong output units must reject the artifact")
         bundle["units"] = "mg/dL"

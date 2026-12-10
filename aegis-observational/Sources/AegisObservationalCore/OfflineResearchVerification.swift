@@ -50,7 +50,7 @@ public enum OfflineResearchVerification {
         case mismatch(String, Int, Double?, Double?)
     }
 
-    public static func benchmarkScale(kit: URL) throws -> [String: Double] {
+    static func benchmarkScale(kit: URL, legacy: Bool) throws -> ScaleReport {
         let before = memory()
         let start = ContinuousClock.now
         let fixture = try JSONDecoder().decode(Models.self,
@@ -62,46 +62,108 @@ public enum OfflineResearchVerification {
         let names = fixture.scaleTemplate.names
         let schema = try schema("synthetic_scale72", names)
         let kept = Array(names.prefix(46))
-        func artifact(_ id: String, _ columns: [String], _ count: Int) throws -> CompiledLightweightModel {
-            try SyntheticNumericBooster.compile(identity: id, names: columns, horizon: 5,
-                point: TreeBooster(trees: Array(repeating: unit, count: count)))
+        guard let pointUnit = fixture.scaleTemplate.trees.first else { throw Error.fixture("scale template") }
+        var profile: [String: Double] = [:]
+        func record(_ key: String, _ value: Double) { profile[key, default: 0] += value }
+        let templateMS = elapsed(start)
+        var encodedBytes = 0
+        var compiledNodes = 0
+        var buffers: [[(Data, String, [String])]] = []
+        let preparation = ContinuousClock.now
+        for g in 0..<2 {
+            var group: [(Data, String, [String])] = []
+            for i in 0..<97 {
+                let columns = i < 48 ? names : (i == 48 ? names + ["horizon_minutes"] : kept)
+                let count = i <= 48 ? 40 : 20
+                let id = "scale_\(g)_\(i)"
+                var tick = ContinuousClock.now
+                let item: (Data, String, [String])
+                if legacy {
+                    let point = TreeBooster(trees: Array(repeating: unit, count: count))
+                    let artifact = SyntheticNumericBooster.legacyArtifact(identity: id, names: columns, horizon: 5, point: point)
+                    record("construction", elapsed(tick))
+                    let sealed = try artifact.sealed(profile: record)
+                    tick = .now
+                    item = (try sealed.canonicalData(), sealed.integritySHA256, columns)
+                    record("serialization", elapsed(tick))
+                } else {
+                    let point = SyntheticNumericBooster(objective: "regression", names: columns.indices.map { "Column_\($0)" },
+                        trees: Array(repeating: pointUnit, count: count))
+                    let payload = CompiledResearchPoint.payload(identity: id, schemaID: schema.identity, names: columns, booster: point)
+                    record("construction", elapsed(tick))
+                    tick = .now
+                    let data = try JSONEncoder().encode(payload)
+                    record("serialization", elapsed(tick))
+                    tick = .now
+                    item = (data, SHA256Digest.hex(data), columns)
+                    record("seal_sha256", elapsed(tick))
+                }
+                encodedBytes += item.0.count
+                group.append(item)
+            }
+            buffers.append(group)
         }
-        var totalTrees = 0
-        var totalNodes = 0
-        let graphs = try (0..<2).map { g in
-            let independent = try (0..<48).map { try artifact("scale_\(g)_direct_\($0)", names, 40) }
-            let conditioned = try artifact("scale_\(g)_conditioned", names + ["horizon_minutes"], 40)
-            let residual = try (0..<48).map { i in
-                try NativeExtendedResearchGraph.Residual(booster: artifact("scale_\(g)_residual_\(i)", kept, 20),
+        let prepMS = elapsed(preparation)
+        let preparedMemory = memory()
+        let initStart = ContinuousClock.now
+        let graphs = try buffers.map { group in
+            let boosters = try group.map { data, sha, columns -> NativeExtendedResearchGraph.Booster in
+                if legacy {
+                    let model = try CompiledLightweightModel(artifactData: data, profile: record)
+                    compiledNodes += model.nodeCount
+                    return .legacy(model)
+                }
+                let model = try CompiledResearchPoint(data: data, expectedSHA256: sha,
+                    schemaID: schema.identity, names: columns, profile: record)
+                compiledNodes += model.nodeCount
+                return .point(model)
+            }
+            let tick = ContinuousClock.now
+            let residual = try boosters.dropFirst(49).map { b in
+                try NativeExtendedResearchGraph.Residual(booster: b, width: kept.count,
                     imputer: Array(repeating: 0, count: kept.count), mean: Array(repeating: 0, count: kept.count),
-                    scale: Array(repeating: 1, count: kept.count), coefficients: Array(repeating: 0, count: kept.count), intercept: 100)
+                    scale: Array(repeating: 1, count: kept.count), coefficients: Array(repeating: 0, count: kept.count),
+                    intercept: 100)
             }
-            for model in independent + [conditioned] + residual.map(\.booster) {
-                let trees = model.artifact.trees?.trees ?? []
-                totalTrees += trees.count
-                totalNodes += trees.reduce(0) { $0 + $1.nodes.count }
-            }
-            return try NativeExtendedResearchGraph(schema: schema, independent: independent, conditioned: conditioned,
-                residual: residual, keep: names.map(kept.contains), weights: Array(repeating: [0.25,0.5,0.25], count: 48))
+            let graph = try NativeExtendedResearchGraph(schema: schema, boosters: boosters.prefix(48).map(Optional.some),
+                conditioned: boosters[48], residual: residual, keep: names.map(kept.contains),
+                weights: Array(repeating: [0.25,0.5,0.25], count: 48))
+            record("graph_binding", elapsed(tick))
+            return graph
         }
-        let compile = elapsed(start)
-        guard totalTrees == 5840, totalNodes == 356240 else { throw Error.fixture("scale counts") }
+        let compileMS = elapsed(initStart)
+        let loadedMemory = memory()
+        buffers.removeAll()
+        guard compiledNodes == (legacy ? 1_068_720 : 356_240) else { throw Error.fixture("scale counts") }
         let rows: [[Double?]] = [Array(repeating: 0, count: 72), Array(repeating: 120, count: 72)]
         var timings: [Double] = []
+        var values: [Double] = []
         for _ in 0..<6 {
             let tick = ContinuousClock.now
-            let predictions = try graphs.map { try $0.predict(names: names, rows: rows).ensemble }
+            let predictions = try graphs.map { try $0.predict(names: names, rows: rows) }
             timings.append(elapsed(tick))
-            guard predictions.flatMap({ $0 }).flatMap({ $0 }).allSatisfy({ $0?.isFinite == true }) else {
+            let cells = predictions.flatMap { [$0.independent, $0.conditioned, $0.residual, $0.ensemble] }
+                .flatMap { $0 }.flatMap { $0 }
+            guard cells.allSatisfy({ $0?.isFinite == true }) else {
                 throw Error.fixture("nonfinite scale")
             }
+            values = cells.compactMap { $0 }
         }
         let after = memory()
         let warm = timings.dropFirst().sorted()
-        return ["graphs": 2, "boosters": 194, "trees": Double(totalTrees), "nodes": Double(totalNodes),
-                "load_compile_ms": compile, "warm_median_ms": warm[2], "warm_p95_ms": warm[4],
-                "rss_before": Double(before["current_rss_bytes", default: 0]), "rss_after": Double(after["current_rss_bytes", default: 0]),
-                "peak_rss": Double(after["peak_rss_bytes", default: 0])]
+        let digest = SHA256Digest.hex(try JSONEncoder().encode(values))
+        return ScaleReport(metrics: ["graphs": Double(graphs.count), "boosters": Double(graphs.count * 97),
+            "point_trees": 5840, "compiled_nodes": Double(compiledNodes), "encoded_bytes": Double(encodedBytes),
+            "template_ms": templateMS, "offline_ms": prepMS, "cold_ms": compileMS,
+            "warm_median_ms": warm[2], "warm_p95_ms": warm[4]], stages: profile,
+            memory: ["before": before, "prepared": preparedMemory, "loaded": loadedMemory, "final": after], predictionSHA256: digest)
+    }
+
+    struct ScaleReport: Encodable {
+        let metrics: [String: Double]
+        let stages: [String: Double]
+        let memory: [String: [String: UInt64]]
+        let predictionSHA256: String
     }
 
     public static func verify(kit: URL, export: URL? = nil) throws -> Report {
@@ -124,7 +186,11 @@ public enum OfflineResearchVerification {
         let probe = try decoder.decode(DeepProbe.self, from: JSONSerialization.data(withJSONObject: deep))
         let shortSchema = try schema("phase129_short44", spec.shortNames)
         let longSchema = try schema("phase129_extended72", spec.extendedNames)
-        let short = try modelFixture.short.map { try $0.compile(schema: shortSchema, lineage: .phase13) }
+        let dependencies = try decoder.decode([SyntheticShortHorizon.Dependencies].self, from: data("short_dependencies_v1.json"))
+        guard dependencies.count == modelFixture.short.count else { throw Error.fixture("short dependency count") }
+        let short = try zip(modelFixture.short, dependencies).map {
+            try $0.compile(schema: shortSchema, lineage: .phase13, dependencies: $1)
+        }
         let probeModel = try modelFixture.deep.compile(identity: "synthetic_numeric_depth21")
         let initialize = elapsed(start)
         guard !f.origins.isEmpty, f.featureRows.allSatisfy({ $0.count == 72 }), !short.isEmpty,
@@ -174,7 +240,8 @@ public enum OfflineResearchVerification {
         var outcomes: [String: [String]] = [:]
         var inferMS: [Double] = []
         var emitted: [(SyntheticShortHorizon.Model, SyntheticShortHorizon.Result, Int)] = []
-        for (model, bundle) in zip(short, modelFixture.short) {
+        for (index, pair) in zip(short, modelFixture.short).enumerated() {
+            let (model, bundle) = pair
             let actual = modelFixture.rows.map { model.predict(names: spec.shortNames, row: $0) }
             guard actual.map(\.reason) == bundle.reasons, actual.count == bundle.expected.count else {
                 throw Error.fixture("short reasons: \(model.horizon) \(actual.map(\.reason))")
@@ -185,7 +252,7 @@ public enum OfflineResearchVerification {
                         limit: spec.treeTolerance)
                 }
             }
-            let other = try bundle.compile(schema: shortSchema, lineage: .phase15)
+            let other = try bundle.compile(schema: shortSchema, lineage: .phase15, dependencies: dependencies[index])
             guard model.identity != other.identity else { throw Error.fixture("dependency identities") }
             outcomes[String(model.horizon)] = actual.map(\.reason)
             let swapped = Array(spec.shortNames.prefix(2).reversed()) + spec.shortNames.dropFirst(2)
@@ -206,16 +273,17 @@ public enum OfflineResearchVerification {
         var archiveTimes: [String: Double] = [:]
         if let export, !emitted.isEmpty {
             let digest = SHA256Digest.hex(modelData)
+            let writer = SyntheticShadowArchive.Writer(root: export)
             var existing = 0
             for count in [0, 16, 64, 128] {
                 while existing < count {
                     let (model, result, origin) = emitted[existing % emitted.count]
-                    try publish(model, result: result, origin: origin, digest: digest, root: export)
+                    try publish(model, result: result, origin: origin, digest: digest, root: export, writer: writer)
                     existing += 1
                 }
                 let (model, result, origin) = emitted[existing % emitted.count]
                 let t = ContinuousClock.now
-                try publish(model, result: result, origin: origin, digest: digest, root: export)
+                try publish(model, result: result, origin: origin, digest: digest, root: export, writer: writer)
                 archiveTimes[String(count)] = elapsed(t)
                 existing += 1
             }
@@ -233,7 +301,7 @@ public enum OfflineResearchVerification {
     }
 
     private static func publish(_ model: SyntheticShortHorizon.Model, result: SyntheticShortHorizon.Result,
-                                origin: Int, digest: String, root: URL) throws {
+                                origin: Int, digest: String, root: URL, writer: SyntheticShadowArchive.Writer) throws {
         let id = "phase130-short-\(UUID().uuidString)"
         let key = "\(model.horizon)m"
         let point: Any = result.values.map { $0[0] } as Any? ?? NSNull()
@@ -245,7 +313,7 @@ public enum OfflineResearchVerification {
             "forecast_units": "mg/dL", "supported_horizons_min": [model.horizon], "ml_forecasts": [key: point],
             "forecast_availability": [key: result.values != nil], "uncertainty": interval, "native_trio_scenarios": [:],
             "inference_perf_ms": 0, "evidence_classification": "synthetic_fixture",
-        ], id: id, root: root)
+        ], id: id, root: root, writer: writer)
     }
 
     static func elapsed(_ start: ContinuousClock.Instant) -> Double {
