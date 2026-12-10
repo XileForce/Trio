@@ -1,0 +1,109 @@
+{
+  "schema_version": "aegis_native_reference_kit_v1",
+  "privacy_classification": "PUBLIC_STRUCTURAL_METADATA_ONLY",
+  "source_revision": "a7cd0bc2816fc29e00699e55f1e0834472962a04",
+  "cases": [
+    {
+      "id": "synth_reg_nan_left",
+      "provenance": "manually_authored_synthetic_stump",
+      "objective": "regression",
+      "decision_type": "<=",
+      "missing_type": "NaN",
+      "default_left": true,
+      "synthetic_booster_text": "tree\nversion=v4\nnum_class=1\nnum_tree_per_iteration=1\nlabel_index=0\nmax_feature_idx=3\nobjective=regression\nfeature_names=f0 f1 f2 f3\nfeature_infos=none none none none\ntree_sizes=200\n\nTree=0\nnum_leaves=2\nnum_cat=0\nsplit_feature=0\nsplit_gain=1.0\nthreshold=120.5\ndecision_type=3\nleft_child=-1\nright_child=-2\nleaf_value=-2.5 4.0\nleaf_weight=1 1\nleaf_count=1 1\ninternal_value=0\ninternal_weight=0\ninternal_count=2\nis_linear=0\nshrinkage=1\n\nend of trees\npandas_categorical:null\n# synthetic_default_left=1_missing=NaN\n",
+      "probe_inputs": [
+        [
+          100.0,
+          5.0,
+          -1.0,
+          0.0
+        ],
+        [
+          150.0,
+          15.0,
+          1.0,
+          0.0
+        ],
+        [
+          null,
+          null,
+          null,
+          0.0
+        ]
+      ],
+      "expected_predictions": [
+        -2.5,
+        4.0,
+        -2.5
+      ]
+    },
+    {
+      "id": "synth_reg_none_right",
+      "provenance": "manually_authored_synthetic_stump",
+      "objective": "regression",
+      "decision_type": "<=",
+      "missing_type": "None",
+      "default_left": false,
+      "synthetic_booster_text": "tree\nversion=v4\nnum_class=1\nnum_tree_per_iteration=1\nlabel_index=0\nmax_feature_idx=3\nobjective=regression\nfeature_names=f0 f1 f2 f3\nfeature_infos=none none none none\ntree_sizes=200\n\nTree=0\nnum_leaves=2\nnum_cat=0\nsplit_feature=1\nsplit_gain=1.0\nthreshold=10.0\ndecision_type=10\nleft_child=-1\nright_child=-2\nleaf_value=1.25 6.75\nleaf_weight=1 1\nleaf_count=1 1\ninternal_value=0\ninternal_weight=0\ninternal_count=2\nis_linear=0\nshrinkage=1\n\nend of trees\npandas_categorical:null\n# synthetic_default_left=0_missing=None\n",
+      "probe_inputs": [
+        [
+          100.0,
+          5.0,
+          -1.0,
+          0.0
+        ],
+        [
+          150.0,
+          15.0,
+          1.0,
+          0.0
+        ],
+        [
+          null,
+          null,
+          null,
+          0.0
+        ]
+      ],
+      "expected_predictions": [
+        1.25,
+        6.75,
+        1.25
+      ]
+    },
+    {
+      "id": "synth_quantile_lo",
+      "provenance": "manually_authored_synthetic_stump",
+      "objective": "quantile",
+      "decision_type": "<=",
+      "missing_type": "NaN",
+      "default_left": true,
+      "synthetic_booster_text": "tree\nversion=v4\nnum_class=1\nnum_tree_per_iteration=1\nlabel_index=0\nmax_feature_idx=3\nobjective=quantile\nfeature_names=f0 f1 f2 f3\nfeature_infos=none none none none\ntree_sizes=200\n\nTree=0\nnum_leaves=2\nnum_cat=0\nsplit_feature=2\nsplit_gain=1.0\nthreshold=0.0\ndecision_type=3\nleft_child=-1\nright_child=-2\nleaf_value=95.0 110.0\nleaf_weight=1 1\nleaf_count=1 1\ninternal_value=0\ninternal_weight=0\ninternal_count=2\nis_linear=0\nshrinkage=1\n\nend of trees\npandas_categorical:null\n# synthetic_default_left=1_missing=NaN\n",
+      "probe_inputs": [
+        [
+          100.0,
+          5.0,
+          -1.0,
+          0.0
+        ],
+        [
+          150.0,
+          15.0,
+          1.0,
+          0.0
+        ],
+        [
+          null,
+          null,
+          null,
+          0.0
+        ]
+      ],
+      "expected_predictions": [
+        95.0,
+        110.0,
+        95.0
+      ]
+    }
+  ]
+}
