@@ -130,6 +130,59 @@ def run_new_export_evaluation(
             "runtime_sec": round(time.perf_counter() - t0, 3),
         }
 
+    if mode == "report":
+        pred_root = (
+            Path(out_dir).resolve()
+            if out_dir is not None
+            else (root / "data_local/phase120_new_export_eval")
+        )
+        rep_p = pred_root / "new_export_eval_report.json"
+        if not rep_p.is_file():
+            raise FileNotFoundError(
+                f"Missing report for --mode report: {rep_p}"
+            )
+        rep = json.loads(rep_p.read_text(encoding="utf-8"))
+        rep["fits"] = 0
+        rep["recalibrations"] = 0
+        rep["inference_calls"] = 0
+        rep["report_only_runtime_sec"] = round(time.perf_counter() - t0, 4)
+        return rep
+
+    if mode == "evaluate-cached":
+        pred_root = (
+            Path(out_dir).resolve()
+            if out_dir is not None
+            else (root / "data_local/phase120_new_export_eval")
+        )
+        rep_p = pred_root / "new_export_eval_report.json"
+        if not rep_p.is_file():
+            raise FileNotFoundError(
+                f"Missing cached report for evaluate-cached: {rep_p}"
+            )
+        prev = json.loads(rep_p.read_text(encoding="utf-8"))
+        if (
+            prev.get("freeze_receipt_sha256")
+            != freeze_ver["freeze_receipt_sha256"]
+        ):
+            raise ValueError("Cached report freeze_receipt_sha256 mismatch")
+        # Verify cached Arm_B_direct 60m bundle checksum & origin alignment
+        m_60 = json.loads(
+            (
+                pred_root
+                / "predictions/Arm_B_direct/new_export/60m.manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        arr_60 = np.load(
+            pred_root / "predictions/Arm_B_direct/new_export/60m.npz"
+        )["pred"]
+        if _sha256_array(arr_60) != m_60.get("pred_sha256"):
+            raise ValueError("Cached Arm_B_direct 60m checksum mismatch")
+        prev["fits"] = 0
+        prev["recalibrations"] = 0
+        prev["inference_calls"] = 0
+        prev["evaluate_cached_runtime_sec"] = round(time.perf_counter() - t0, 4)
+        return prev
+
     reg = registry or EvaluationHistoryRegistry.initialize_from_workspace(root)
 
     ingest_info: dict[str, Any] | None = None
@@ -259,7 +312,7 @@ def run_new_export_evaluation(
     raw_48 = blend_equal(parent_48, lstm_48)
     cal_npz = np.load(ep / "calibration/equal_weight_baseline.npz")
     cal_48 = apply_residual_offsets(raw_48, cal_npz["offsets"])
-    cal_low_48, cal_high_48 = apply_symmetric_interval(cal_48, cal_npz["pads"])
+    cal_low_48, cal_high_48 = apply_symmetric_interval(cal_48, cal_npz["floor"])
     full_preds_48["raw_ensemble"] = raw_48
     full_preds_48["calibrated_ensemble"] = cal_48
     candidate_status["raw_ensemble"] = "EVALUATED"
@@ -319,12 +372,9 @@ def run_new_export_evaluation(
     candidate_status["Arm_B_direct"] = "EVALUATED"
     candidate_status["dedicated_short_lgbm"] = "EVALUATED"
 
-    # 5. Arm C Glooko v4 Bolus LightGBM (explicitly check coverage contract)
-    has_glooko_cov = (snap / "enrichment_v4_manifest.json").is_file()
-    if has_glooko_cov:
-        candidate_status["Arm_C_glooko_v4"] = "EVALUATED"
-    else:
-        candidate_status["Arm_C_glooko_v4"] = "UNAVAILABLE_REQUIRED_CONTEXT"
+    # 5. Arm C Glooko v4 Bolus LightGBM (never infer coverage from CGM)
+    # Without verified Glooko v4 bolus features + predictions, mark unavailable.
+    candidate_status["Arm_C_glooko_v4"] = "UNAVAILABLE_REQUIRED_CONTEXT"
 
     # 6. Method C Adaptive Uncertainty strictly on Parent LGBM + Contextual LSTM
     rel_dir = root / "data_local/models/reliability_method_c_v2"
@@ -357,17 +407,43 @@ def run_new_export_evaluation(
     }
     candidate_status["Method_C_uncertainty"] = "EVALUATED"
 
-    # Persist 48-step ensemble & Method C bundles
-    _save_pred(
-        pred_root / "predictions",
-        "calibrated_ensemble",
-        "new_export",
-        "all_48",
-        cal_48.astype(np.float32),
-        new_origins,
-        freeze_ver["verified_hashes"][
-            "models_local/phase19_baseline_epoch/calibration/equal_weight_baseline.npz"
-        ],
+    # Persist ALL 48-step ensemble, component & Method C bundles
+    f_sha = freeze_ver["freeze_receipt_sha256"]
+    for comp_name, arr48 in full_preds_48.items():
+        _save_pred(
+            pred_root / "predictions",
+            comp_name,
+            "new_export",
+            "all_48",
+            arr48.astype(np.float32),
+            new_origins,
+            f_sha,
+        )
+    np.savez(
+        pred_root
+        / "predictions/calibrated_ensemble/new_export/intervals_48.npz",
+        low=cal_low_48.astype(np.float32),
+        high=cal_high_48.astype(np.float32),
+    )
+    np.savez(
+        pred_root / "predictions/Method_C_uncertainty_48.npz",
+        low=mc_low_48.astype(np.float32),
+        high=mc_high_48.astype(np.float32),
+        half_width=mc_out["half_width"].astype(np.float32),
+        err_hat=mc_out["err_hat"].astype(np.float32),
+    )
+
+    # Outcome-bearing 6h blocks (at least one finite 60m target)
+    has_out_60 = np.isfinite(targets_48[:, 11])
+    n_outcome_blocks_6h = (
+        int(np.unique(new_origins[has_out_60] // (6 * 3600)).size)
+        if np.any(has_out_60)
+        else 0
+    )
+    maturity["n_outcome_blocks_6h"] = n_outcome_blocks_6h
+    maturity["meets_retro_14d_20blocks"] = bool(
+        maturity["span_days"] >= RETRO_MIN_DAYS
+        and n_outcome_blocks_6h >= RETRO_MIN_BLOCKS_6H
     )
 
     # Build prespecified horizon scorecard (30m, 60m, 120m, 240m)
@@ -380,19 +456,28 @@ def run_new_export_evaluation(
         if hname in short_preds:
             models_h["dedicated_short_lgbm"] = short_preds[hname]
         h_res = _evaluate_horizon_models(models_h, targets_48[:, step], bg_now)
-        if "dedicated_short_lgbm" in models_h and maturity["n_blocks_6h"] >= 5:
-            h_res["paired_ArmB_minus_short"] = {
-                f"{bh}h": fast_block_mae_diff_ci(
-                    new_origins,
-                    targets_48[:, step],
-                    models_h["dedicated_short_lgbm"],
-                    arm_b_preds[hname],
-                    block_hours=bh,
-                )
-                for bh in (6, 12, 24)
-            }
-        else:
-            h_res["paired_ArmB_minus_short"] = "INSUFFICIENT_BLOCKS"
+        paired_h: dict[str, Any] = {}
+        if n_outcome_blocks_6h >= 5:
+            for ref_n in (
+                "dedicated_short_lgbm",
+                "parent_lgbm",
+                "calibrated_ensemble",
+                "contextual_lstm",
+            ):
+                if ref_n in models_h:
+                    paired_h[f"ArmB_minus_{ref_n}"] = {
+                        f"{bh}h": fast_block_mae_diff_ci(
+                            new_origins,
+                            targets_48[:, step],
+                            models_h[ref_n],
+                            arm_b_preds[hname],
+                            block_hours=bh,
+                        )
+                        for bh in (6, 12, 24)
+                    }
+        h_res["paired_comparisons"] = (
+            paired_h if paired_h else "INSUFFICIENT_BLOCKS"
+        )
         by_horizon[hname] = h_res
 
     ev_class = (
@@ -423,7 +508,9 @@ def run_new_export_evaluation(
         "trajectory_eligibility": {
             "n_origins": int(new_origins.size),
             "n_complete_48step_trajectories": int(np.sum(complete_traj)),
-            "n_partial_trajectories": int(np.sum(partial_traj)),
+            "n_partial_only_trajectories": int(
+                np.sum(partial_traj & (~complete_traj))
+            ),
             "n_targets_finite_cells": int(np.sum(np.isfinite(targets_48))),
         },
         "candidate_status": candidate_status,
@@ -435,6 +522,11 @@ def run_new_export_evaluation(
         "by_horizon": by_horizon,
         "uncertainty_evaluation": uncertainty_eval,
     }
+
+    # Write durable report BEFORE advancing evaluation registry
+    tmp = pred_root / "new_export_eval_report.json.tmp"
+    tmp.write_text(json.dumps(rep, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, pred_root / "new_export_eval_report.json")
 
     if persist_registry and not is_synthetic:
         last_out = int(new_origins[-1] + 48 * 300)
@@ -449,10 +541,6 @@ def run_new_export_evaluation(
             evidence_classification=ev_class,
             reproduce_mode=reproduce_mode,
         )
-
-    tmp = pred_root / "new_export_eval_report.json.tmp"
-    tmp.write_text(json.dumps(rep, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, pred_root / "new_export_eval_report.json")
     return rep
 
 
@@ -461,7 +549,9 @@ def main() -> None:
     parser.add_argument("--snapshot-dir", type=Path, default=None)
     parser.add_argument("--export-xml", type=Path, default=None)
     parser.add_argument(
-        "--mode", choices=("check", "evaluate"), default="check"
+        "--mode",
+        choices=("check", "evaluate", "evaluate-cached", "report"),
+        default="check",
     )
     parser.add_argument("--reproduce", action="store_true")
     args = parser.parse_args()

@@ -28,6 +28,18 @@ FREEZE_VERSION = "phase120a_research_freeze_v2"
 EVAL_PROTOCOL_ID = "phase120a_eval_protocol_v1"
 REGISTRY_VERSION = "phase120a_eval_history_registry_v2"
 DEFAULT_PURGE_SEC = 4 * 3600  # 240m max horizon = 14,400s
+TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256 = (
+    "94afb3a35848ae8c92d1bd5972509ae3330697245d7c27e9457f3f8636429ec4"
+)
+REQUIRED_FREEZE_KEYS: tuple[str, ...] = (
+    "freeze_version",
+    "evaluation_protocol_id",
+    "preprocessing_versions",
+    "dependency_versions",
+    "bound_files",
+    "portfolio",
+    "freeze_receipt_sha256",
+)
 
 
 def _atomic_json(path: Path, payload: Any) -> None:
@@ -249,13 +261,34 @@ def load_research_freeze_manifest(aegis_root: Path) -> dict[str, Any]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def verify_research_freeze(aegis_root: Path) -> dict[str, Any]:
-    """Read-only verification of all bound freeze artifacts (hashes once)."""
+def verify_research_freeze(
+    aegis_root: Path,
+    *,
+    verify_epoch_tree: bool = True,
+    expected_receipt_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Read-only verification of freeze receipt and sealed epoch tree."""
     root = Path(aegis_root).resolve()
     man = load_research_freeze_manifest(root)
+    missing_keys = [k for k in REQUIRED_FREEZE_KEYS if k not in man]
+    if missing_keys:
+        raise ValueError(
+            f"FREEZE_VERIFICATION_FAILED: incomplete schema {missing_keys}"
+        )
     if man.get("freeze_receipt_sha256") != _canonical_receipt_hash(man):
         raise ValueError(
             "FREEZE_VERIFICATION_FAILED: freeze_receipt_sha256 mismatch"
+        )
+    exp_sha = expected_receipt_sha256
+    if (
+        exp_sha is None
+        and verify_epoch_tree
+        and man.get("freeze_version") == FREEZE_VERSION
+    ):
+        exp_sha = TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256
+    if exp_sha is not None and man.get("freeze_receipt_sha256") != exp_sha:
+        raise ValueError(
+            "FREEZE_VERIFICATION_FAILED: receipt does not match trusted digest"
         )
     if man.get("preprocessing_versions") != _prep_versions():
         raise ValueError(
@@ -269,6 +302,11 @@ def verify_research_freeze(aegis_root: Path) -> dict[str, Any]:
     bound = man.get("bound_files")
     if not isinstance(bound, dict) or not bound:
         raise ValueError("FREEZE_VERIFICATION_FAILED: missing bound_files")
+    if verify_epoch_tree and len(bound) < 41:
+        raise ValueError(
+            "FREEZE_VERIFICATION_FAILED: incomplete bound_files "
+            f"({len(bound)} < 41)"
+        )
 
     verified_hashes: dict[str, str] = {}
     for rel, info in bound.items():
@@ -282,8 +320,16 @@ def verify_research_freeze(aegis_root: Path) -> dict[str, Any]:
             )
         verified_hashes[rel] = actual
 
+    epoch_verified = False
+    if verify_epoch_tree:
+        from ml_research.phase112.real_pipeline import verify_sealed_epoch
+
+        verify_sealed_epoch(root / "models_local/phase19_baseline_epoch")
+        epoch_verified = True
+
     return {
         "verified": True,
+        "epoch_tree_verified": epoch_verified,
         "freeze_version": man["freeze_version"],
         "evaluation_protocol_id": man["evaluation_protocol_id"],
         "freeze_receipt_sha256": man["freeze_receipt_sha256"],
@@ -440,20 +486,25 @@ class EvaluationHistoryRegistry:
             "evidence_classification": evidence_classification,
         }
         self.state.setdefault("evaluations", []).append(record)
-        self.state["newly_matured_target_cells"] = int(
-            self.state.get("newly_matured_target_cells", 0)
-        ) + int(newly_matured_targets)
-        self.state["corrected_historical_outcomes"] = int(
-            self.state.get("corrected_historical_outcomes", 0)
-        ) + int(corrected_historical_outcomes)
-        if evidence_classification == "prospective":
-            self.state["genuinely_prospective_forecasts"] = int(
-                self.state.get("genuinely_prospective_forecasts", 0)
-            ) + int(arr.size)
-
         if not reproduce_mode:
+            self.state["newly_matured_target_cells"] = int(
+                self.state.get("newly_matured_target_cells", 0)
+            ) + int(newly_matured_targets)
+            self.state["corrected_historical_outcomes"] = int(
+                self.state.get("corrected_historical_outcomes", 0)
+            ) + int(corrected_historical_outcomes)
+            if evidence_classification == "prospective":
+                self.state["genuinely_prospective_forecasts"] = int(
+                    self.state.get("genuinely_prospective_forecasts", 0)
+                ) + int(arr.size)
             pio = self.state["previously_inspected_origins"]
             pit = self.state["previously_inspected_target_cells"]
+            pio["last_inspected_origin_utc"] = max(
+                int(pio["last_inspected_origin_utc"]), int(arr[-1])
+            )
+            pit["last_inspected_outcome_utc"] = max(
+                int(pit["last_inspected_outcome_utc"]), int(last_outcome_utc)
+            )
             pio["last_inspected_origin_utc"] = max(
                 int(pio["last_inspected_origin_utc"]), int(arr[-1])
             )

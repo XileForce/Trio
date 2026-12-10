@@ -150,11 +150,14 @@ def test_immutable_freeze_rejects_overwrite_and_tampering(
         / "data_local/reports/phase120_research_freeze_manifest_private.json"
     ).write_text(json.dumps(man), encoding="utf-8")
 
-    assert verify_research_freeze(tmp_path)["verified"] is True
+    assert (
+        verify_research_freeze(tmp_path, verify_epoch_tree=False)["verified"]
+        is True
+    )
     # Tamper normalization file -> must raise FREEZE_VERIFICATION_FAILED
     fake_file.write_text('{"ok": false}', encoding="utf-8")
     with pytest.raises(ValueError, match="FREEZE_VERIFICATION_FAILED"):
-        verify_research_freeze(tmp_path)
+        verify_research_freeze(tmp_path, verify_epoch_tree=False)
 
 
 def test_all_48_horizons_and_immature_missing_outcomes() -> None:
