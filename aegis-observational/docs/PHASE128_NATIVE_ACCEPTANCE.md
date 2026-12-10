@@ -115,7 +115,7 @@ Each image is a simulator capture and is committed with this report:
 ## Reproduction and remaining gates
 
 Use the installed environment and build/launch commands in
-[Phase 1.25](PHASE125_INTEGRATED_NATIVE_ACCEPTANCE.md#reproduction).
+[Phase 1.25](PHASE125_INTEGRATED_NATIVE_ACCEPTANCE.md#reproduce-with-preserved-synthetic-assets).
 Copy the Phase 1.28 reference JSON next to the Phase 1.25 staged synthetic
 packages in the app's `SyntheticFixtures` directory. Do not copy private model
 files. Regenerate the reference, if needed, with:
