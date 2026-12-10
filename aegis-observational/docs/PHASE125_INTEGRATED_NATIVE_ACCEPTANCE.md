@@ -36,6 +36,8 @@ This is a fixture effect, not a units or output-transform defect. At +5 min, the
 
 The app now shows a distinct three-hour synthetic observation history ending at the unchanged 100 mg/dL fixture origin. Earlier points are display-only fixture readings; they were not fed into the tree or the contextual LSTM. The **integrated** point and interval parity numbers above include the LSTM output transform, blend and uncertainty arithmetic on both sides (toy mg/dL). The **Core ML-only** FP32/FP16 parity numbers compare raw tensor outputs before that transform. Neither comparison validates clinical glucose units or a clinical inverse-normalization contract.
 
+Refreshed captures and targeted verification are from run `phase125-chart.X7icErq3`, source `bc24507b62803a36f12f0e3185f7091c0e4f59c1`. All 48 ordinary forecast points and their bounds were exactly unchanged from the original run. See [chart review checks](phase125-native-evidence/chart-review-checks.txt); the original performance results above remain from the initial acceptance run.
+
 ## Actual simulator workflows
 
 | Scenario | Result |

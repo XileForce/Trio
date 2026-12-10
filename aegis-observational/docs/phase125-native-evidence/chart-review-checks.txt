@@ -1,0 +1,25 @@
+Run: phase125-chart.X7icErq3
+Measured source: bc24507b62803a36f12f0e3185f7091c0e4f59c1
+
+[Affected macOS Swift test: SyntheticIntegratedResearchTests/testActualSyntheticParityAndMissingness]
+Executed 1 test, with 0 failures (0 unexpected) in 3.178 (3.179) seconds
+
+[Simulator build]
+** BUILD SUCCEEDED **
+
+[Actual simulator app launches]
+forecast: org.aegis.syntheticresearch: 6987; result-ordinary.json; 1 published archive(s)
+diagnostics: org.aegis.syntheticresearch: 7020; result-ordinary.json; 2 published archive(s)
+missing-context: org.aegis.syntheticresearch: 7042; result-missingContext.json; 1 published archive(s)
+unavailable: org.aegis.syntheticresearch: 7058; result-unavailableModel.json; 1 published archive(s)
+invalid: org.aegis.syntheticresearch: 7075; result-invalidArtifact.json; 1 published archive(s)
+interrupted: org.aegis.syntheticresearch: 7084; interrupted.txt; 0 published archive(s)
+storage-failure: org.aegis.syntheticresearch: 7096; result-storageFailure.json; 0 published archive(s)
+
+[Independent simulator result and archive verifier]
+"archive_reexport_immutable": true,
+"status": "SIMULATOR_SYNTHETIC_PASS",
+
+[Comparison with original simulator results]
+48/48 forecast points and both bounds exactly unchanged; 48/48 tree outputs unchanged
+Observed history: -180 through 0 minutes; origin: 100 mg/dL
