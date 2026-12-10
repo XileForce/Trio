@@ -81,9 +81,12 @@ public struct SyntheticMethodCReliability: Sendable, Equatable {
             let a = intercepts[idx]
             let b = disagreementSlopes[idx]
             let q = conformalMultipliers[idx]
-            guard a.isFinite, b.isFinite, q.isFinite, q >= 0 else {
+            guard a.isFinite, a >= 1.0,
+                  b.isFinite, b >= 0.0,
+                  q.isFinite, q >= 1e-6
+            else {
                 throw MethodCReliabilityError.invalidCoefficients(
-                    "Non-finite or negative Method C coefficient at index \(idx)."
+                    "Non-finite or out-of-range Method C coefficient at index \(idx)."
                 )
             }
         }

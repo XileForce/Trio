@@ -131,7 +131,18 @@ final class RepresentativeEnsembleParityTests: XCTestCase {
             .appendingPathComponent("Fixtures/\(name)")
     }
 
-    private func memoryKilobytes() -> (rss: Int, peak: Int) {
+    private func microseconds(_ duration: Duration) -> Int64 {
+        let parts = duration.components
+        return parts.seconds * 1_000_000 + parts.attoseconds / 1_000_000_000_000
+    }
+}
+
+func memoryKilobytes() -> (rss: Int, peak: Int) {
+    #if canImport(Darwin)
+    var usage = rusage()
+    let peak = getrusage(RUSAGE_SELF, &usage) == 0 ? Int(usage.ru_maxrss / 1024) : 0
+    return (Int((ResourceMonitor.readResidentBytes() ?? 0) / 1024), peak)
+    #else
         let text = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
         func field(_ name: String) -> Int {
             for line in text.split(separator: "\n") where line.hasPrefix(name) {
@@ -140,42 +151,8 @@ final class RepresentativeEnsembleParityTests: XCTestCase {
             }
             return 0
         }
-        let rss = field("VmRSS:")
-        let peak = field("VmHWM:")
-        if rss == 0, peak == 0 {
-            return darwinFootprint()
-        }
-        return (rss, peak)
-    }
-
-    private func darwinFootprint() -> (rss: Int, peak: Int) {
-        #if canImport(Darwin)
-        var info = mach_task_basic_info()
-        var count = mach_msg_type_number_t(
-            MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size
-        )
-        let result = withUnsafeMutablePointer(to: &info) { pointer -> kern_return_t in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { raw in
-                task_info(
-                    mach_task_self_,
-                    task_flavor_t(MACH_TASK_BASIC_INFO),
-                    raw,
-                    &count
-                )
-            }
-        }
-        guard result == KERN_SUCCESS else { return (0, 0) }
-        let kib = Int(info.resident_size / 1024)
-        return (kib, kib)
-        #else
-        return (0, 0)
-        #endif
-    }
-
-    private func microseconds(_ duration: Duration) -> Int64 {
-        let parts = duration.components
-        return parts.seconds * 1_000_000 + parts.attoseconds / 1_000_000_000_000
-    }
+        return (field("VmRSS:"), field("VmHWM:"))
+    #endif
 }
 
 private struct EnsembleManifest: Decodable {

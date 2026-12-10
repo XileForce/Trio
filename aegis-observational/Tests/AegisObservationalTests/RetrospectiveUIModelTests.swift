@@ -1,7 +1,27 @@
 import XCTest
 @testable import AegisObservationalCore
+#if canImport(SwiftUI)
+import AegisObservationalHarness
+import SwiftUI
+#endif
 
 final class RetrospectiveUIModelTests: XCTestCase {
+    #if canImport(SwiftUI)
+    @MainActor
+    func testSyntheticChartRendersInSwiftUI() async throws {
+        let archive = try chartArchive().sealed()
+        let model = ForecastComparisonChartModel.build(
+            archive: archive,
+            exploration: ComparisonExploration(horizonMinutes: 30, modelID: "aegis-1")
+        )
+        let renderer = ImageRenderer(content: ForecastComparisonChartView(model: model))
+        renderer.proposedSize = ProposedViewSize(width: 390, height: nil)
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertGreaterThan(image.width, 0)
+        XCTAssertGreaterThan(image.height, 0)
+    }
+    #endif
+
     func testChartPreservesScenarioTimestampsAndLabelsMissingCurves() throws {
         let archive = try chartArchive().sealed()
         var exploration = ComparisonExploration(horizonMinutes: 30, modelID: "aegis-1")

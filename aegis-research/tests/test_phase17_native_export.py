@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 from pathlib import Path
 
 import numpy as np
@@ -125,23 +126,17 @@ def test_selected_lstm_export_or_explicit_block(tmp_path: Path) -> None:
     assert coreml["outcome"] == "NATIVE_VALIDATION_REQUIRED"
     assert coreml["fp16_numerical_parity"] == "NATIVE_VALIDATION_REQUIRED"
     assert coreml["native_execution"] == "NATIVE_VALIDATION_REQUIRED"
-    produced = all(
-        coreml[precision].get("ok") is True for precision in ("fp32", "fp16")
-    )
-    if produced:
-        for precision in ("fp32", "fp16"):
-            package = coreml[precision]
+    for precision in ("fp32", "fp16"):
+        package = coreml[precision]
+        if package.get("ok") is True:
             assert package["truncated_spec_load_fails"] is True
             assert package["missing_package_load_fails"] is True
-            assert package["stages"]["native_executed"] is False
+            assert package["stages"]["native_executed"] == (
+                platform.system() == "Darwin" and package["predict_error"] is None
+            )
             assert package["bytes"] > 0
-    else:
-        assert (
-            coreml["fp32"].get("stages", {}).get("native_executed") is not True
-        )
-        assert (
-            coreml["fp16"].get("stages", {}).get("native_executed") is not True
-        )
+        else:
+            assert package.get("stages", {}).get("native_executed") is not True
 
 
 def test_raw_archive_matches_research_features_and_native_evaluator() -> None:

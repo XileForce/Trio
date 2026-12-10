@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import subprocess
 import tempfile
 import time
@@ -278,39 +280,26 @@ def benchmark_python_corrected(
 
 
 def run_swift_harness_and_parity(aegis_root: Path) -> dict[str, Any]:
-    """Run Swift AegisSyntheticHarness in WSL2 and verify archive in Python."""
+    """Run the synthetic Swift harness and verify its archive in Python."""
     repo_root = Path(aegis_root).resolve().parent
-    wsl_obs = (
-        f"/mnt/{repo_root.drive[0].lower()}"
-        f"{repo_root.as_posix()[2:]}/aegis-observational"
-    )
-    out_wsl = "/tmp/aegis_synth_phase122"
-    cmd = (
-        f"cd {wsl_obs} && rm -rf {out_wsl} && "
-        f"swift run AegisSyntheticHarness --fixtures-dir Tests/Fixtures "
-        f"--out-dir {out_wsl} --reps 50"
-    )
-    res = subprocess.run(
-        ["wsl", "-e", "bash", "-lc", cmd],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode != 0:
-        raise RuntimeError(
-            f"AegisSyntheticHarness failed ({res.returncode}): {res.stderr}"
-        )
-    swift_summary = json.loads(res.stdout.strip().splitlines()[-1])
-
+    obs = repo_root / "aegis-observational"
     with tempfile.TemporaryDirectory() as tmpd:
         tdir = Path(tmpd)
-        for fname in ("shadow_forecasts.jsonl", "archive_manifest.json"):
-            cat_res = subprocess.run(
-                ["wsl", "-e", "bash", "-lc", f"cat {out_wsl}/{fname}"],
-                capture_output=True,
-                check=True,
+        args = ["swift", "run", "AegisSyntheticHarness", "--fixtures-dir", "Tests/Fixtures",
+                "--out-dir", str(tdir), "--reps", "50"]
+        if os.name == "nt":
+            def wsl_path(path: Path) -> str:
+                return f"/mnt/{path.drive[0].lower()}{path.as_posix()[2:]}"
+
+            args[6] = wsl_path(tdir)
+            args = ["wsl", "-e", "bash", "-lc",
+                    f"cd {shlex.quote(wsl_path(obs))} && {shlex.join(args)}"]
+        res = subprocess.run(args, cwd=obs, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"AegisSyntheticHarness failed ({res.returncode}): {res.stderr}"
             )
-            (tdir / fname).write_bytes(cat_res.stdout)
+        swift_summary = json.loads(res.stdout.strip().splitlines()[-1])
 
         loaded = verify_shadow_archive(tdir)
         rec = loaded[0]

@@ -213,7 +213,7 @@ private func buildV2Record(
         "input_availability": [
             "cgm": true,
             "contextual_lstm_288": false,
-            "contextual_lstm_reason": "UNAVAILABLE_HOST_FRAMEWORK_BLOCKED",
+            "contextual_lstm_reason": "NOT_RUN_BY_TREE_HARNESS",
         ],
         "inference_perf_ms": perfMs,
         "evidence_classification": "synthetic_fixture",
@@ -276,6 +276,9 @@ private func run() throws {
         eligibilityFlags: Set(doc.context.eligibilityFlags)
     )
     let firstCase = doc.cases[0]
+    _ = try indModel.predict(firstCase.features, context: evalContext)
+    _ = try condModel.predict(firstCase.conditionedFeatures, context: evalContext)
+    _ = try resModel.predict(firstCase.features, context: evalContext)
     var singleLat: [Double] = []
     singleLat.reserveCapacity(reps)
     for _ in 0..<reps {
@@ -288,10 +291,13 @@ private func run() throws {
     let singleSorted = singleLat.sorted()
 
     var batchLat: [Double] = []
-    var fullSteps: [StepForecast] = []
-    for rep in 0..<20 {
+    let fullSteps = try evaluateTrajectory(
+        cases: doc.cases, indModel: indModel, condModel: condModel, resModel: resModel,
+        contextForStep: { _ in evalContext }
+    )
+    for _ in 0..<reps {
         let t0 = clock.now
-        let steps = try evaluateTrajectory(
+        _ = try evaluateTrajectory(
             cases: doc.cases,
             indModel: indModel,
             condModel: condModel,
@@ -299,9 +305,6 @@ private func run() throws {
             contextForStep: { _ in evalContext }
         )
         batchLat.append(ms(clock.now - t0))
-        if rep == 19 {
-            fullSteps = steps
-        }
     }
     let batchSorted = batchLat.sorted()
 
@@ -314,13 +317,24 @@ private func run() throws {
         normalizationID: "sealed_epoch_sidecar"
     )
     let ptsOpt = fullSteps.map(\.point)
-    let mcRes = try methodC.predictUncertainty(
-        lgbmPred: ptsOpt,
-        lstmPred: ptsOpt.map { $0.map { $0 + 2.0 } },
-        pointForecast: ptsOpt,
-        forecastComponentIDs: ["lgbm": "lgbm_parent", "lstm": "contextual_lstm"],
-        normalizationID: "sealed_epoch_sidecar"
-    )
+    let mockLSTM = ptsOpt.map { $0.map { $0 + 2.0 } }
+    func evaluateMethodC() throws -> SyntheticMethodCReliability.Result {
+        try methodC.predictUncertainty(
+            lgbmPred: ptsOpt,
+            lstmPred: mockLSTM,
+            pointForecast: ptsOpt,
+            forecastComponentIDs: ["lgbm": "lgbm_parent", "lstm": "contextual_lstm"],
+            normalizationID: "sealed_epoch_sidecar"
+        )
+    }
+    let mcRes = try evaluateMethodC()
+    var methodCLat: [Double] = []
+    for _ in 0..<reps {
+        let t0 = clock.now
+        _ = try evaluateMethodC()
+        methodCLat.append(ms(clock.now - t0))
+    }
+    methodCLat.sort()
     guard mcRes.validMask.allSatisfy({ $0 }) else {
         throw NSError(domain: "AegisSyntheticHarness", code: 4, userInfo: [
             NSLocalizedDescriptionKey: "Method C check failed on complete trajectory",
@@ -336,7 +350,6 @@ private func run() throws {
         contextForStep: { idx in idx < 24 ? evalContext : .unspecified }
     )
 
-    let tSer0 = clock.now
     let horizons48 = Array(stride(from: 5, through: 240, by: 5))
     let perfMed = quantile(singleSorted, 0.5)
     let rec1 = buildV2Record(
@@ -369,32 +382,42 @@ private func run() throws {
     )
 
     let allRecords = [rec1, rec2, rec3]
-    var digests: [String: String] = [:]
-    var jsonlData = Data()
-    for rec in allRecords {
-        let rd = try canonicalJSON(rec)
-        let rid = rec["record_id"] as! String
-        digests[rid] = SHA256Digest.hex(rd)
-        jsonlData.append(rd)
-        jsonlData.append(0x0A)
-    }
-    let jsonlURL = outDir.appendingPathComponent("shadow_forecasts.jsonl")
-    try jsonlData.write(to: jsonlURL, options: .atomic)
-    let archSHA = SHA256Digest.hex(jsonlData)
+    func serialize() throws -> String {
+        var digests: [String: String] = [:]
+        var jsonlData = Data()
+        for rec in allRecords {
+            let rd = try canonicalJSON(rec)
+            let rid = rec["record_id"] as! String
+            digests[rid] = SHA256Digest.hex(rd)
+            jsonlData.append(rd)
+            jsonlData.append(0x0A)
+        }
+        let jsonlURL = outDir.appendingPathComponent("shadow_forecasts.jsonl")
+        try jsonlData.write(to: jsonlURL, options: .atomic)
+        let archSHA = SHA256Digest.hex(jsonlData)
 
-    let manifest: [String: Any] = [
-        "schema_version": "aegis_shadow_archive_v2",
-        "snapshot_id": "swift_synth_demo_v2",
-        "record_count": allRecords.count,
-        "record_digests": digests,
-        "archive_sha256": archSHA,
-        "healthkit_write_prohibited": true,
-        "treatment_authority": false,
-        "provenance_note": "self_generated_checksum_integrity_only",
-    ]
-    let manData = try canonicalJSON(manifest)
-    try manData.write(to: outDir.appendingPathComponent("archive_manifest.json"), options: .atomic)
-    let serMs = ms(clock.now - tSer0)
+        let manifest: [String: Any] = [
+            "schema_version": "aegis_shadow_archive_v2",
+            "snapshot_id": "swift_synth_demo_v2",
+            "record_count": allRecords.count,
+            "record_digests": digests,
+            "archive_sha256": archSHA,
+            "healthkit_write_prohibited": true,
+            "treatment_authority": false,
+            "provenance_note": "self_generated_checksum_integrity_only",
+        ]
+        let manData = try canonicalJSON(manifest)
+        try manData.write(to: outDir.appendingPathComponent("archive_manifest.json"), options: .atomic)
+        return archSHA
+    }
+    let archSHA = try serialize()
+    var serializationLat: [Double] = []
+    for _ in 0..<reps {
+        let t0 = clock.now
+        _ = try serialize()
+        serializationLat.append(ms(clock.now - t0))
+    }
+    serializationLat.sort()
 
     let summary: [String: Any] = [
         "status": "OK",
@@ -405,9 +428,19 @@ private func run() throws {
         "single_origin_p95_ms": (quantile(singleSorted, 0.95) * 1000).rounded() / 1000,
         "batch_48_median_ms": (quantile(batchSorted, 0.5) * 1000).rounded() / 1000,
         "batch_48_p95_ms": (quantile(batchSorted, 0.95) * 1000).rounded() / 1000,
-        "archive_serialization_ms": (serMs * 1000).rounded() / 1000,
+        "batch_48_reps": reps,
+        "archive_serialization_median_ms": quantile(serializationLat, 0.5),
+        "archive_serialization_p95_ms": quantile(serializationLat, 0.95),
+        "archive_serialization_reps": reps,
+        "method_c_median_ms": quantile(methodCLat, 0.5),
+        "method_c_p95_ms": quantile(methodCLat, 0.95),
+        "method_c_reps": reps,
         "method_c_synthetic_valid": mcRes.validMask.filter { $0 }.count,
-        "contextual_lstm_status": "UNAVAILABLE_HOST_FRAMEWORK_BLOCKED",
+        "method_c_err_hat": mcRes.errHat,
+        "method_c_half_width": mcRes.halfWidth,
+        "method_c_low": mcRes.low,
+        "method_c_high": mcRes.high,
+        "contextual_lstm_status": "NOT_RUN_BY_TREE_HARNESS",
         "archive_sha256": archSHA,
         "out_dir": outDir.path,
     ]

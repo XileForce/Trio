@@ -262,66 +262,30 @@ def run_new_export_evaluation(
             raise ValueError("Cached report freeze_receipt_sha256 mismatch")
         exp_orig_sha = prev.get("new_origins_sha256")
         verified_bundles: list[str] = []
+        provenance_limited: list[str] = []
         cached_arrays: dict[str, np.ndarray] = {}
-        for comp in (
-            "broad_lgbm",
-            "recent_lgbm",
-            "parent_lgbm",
-            "contextual_lstm",
-            "raw_ensemble",
-            "calibrated_ensemble",
-        ):
-            mp = (
-                pred_root
-                / f"predictions/{comp}/new_export/all_48.manifest.json"
+        entries = {
+            comp: (comp, "all_48", comp, freeze_ver["freeze_receipt_sha256"])
+            for comp in (
+                "broad_lgbm",
+                "recent_lgbm",
+                "parent_lgbm",
+                "contextual_lstm",
+                "raw_ensemble",
+                "calibrated_ensemble",
             )
-            ap = pred_root / f"predictions/{comp}/new_export/all_48.npz"
-            if mp.is_file() and ap.is_file():
-                mj = json.loads(mp.read_text(encoding="utf-8"))
-                arr = np.load(ap)["pred"]
-                if _sha256_array(arr) != mj.get("pred_sha256"):
-                    raise ValueError(f"Cached {comp} checksum mismatch")
-                if exp_orig_sha and mj.get("origins_sha256") != exp_orig_sha:
-                    raise ValueError(f"Cached {comp} origins_sha256 mismatch")
-                cached_arrays[comp] = arr
-                verified_bundles.append(comp)
+        }
+        hashes = freeze_ver["verified_hashes"]
         for hname, _ in HORIZONS:
-            mp = (
-                pred_root
-                / f"predictions/Arm_B_direct/new_export/{hname}.manifest.json"
+            entries[f"Arm_B_direct_{hname}"] = (
+                "Arm_B_direct", hname, f"Arm_B_direct:{hname}",
+                hashes.get(f"data_local/models/phase119_arm_b_v1/{hname}/model.txt"),
             )
-            ap = pred_root / f"predictions/Arm_B_direct/new_export/{hname}.npz"
-            if mp.is_file() and ap.is_file():
-                mj = json.loads(mp.read_text(encoding="utf-8"))
-                arr = np.load(ap)["pred"]
-                if _sha256_array(arr) != mj.get("pred_sha256"):
-                    raise ValueError(
-                        f"Cached Arm_B_direct {hname} checksum mismatch"
-                    )
-                if exp_orig_sha and mj.get("origins_sha256") != exp_orig_sha:
-                    raise ValueError(
-                        f"Cached Arm_B_direct {hname} origins mismatch"
-                    )
-                cached_arrays[f"Arm_B_direct_{hname}"] = arr
-                verified_bundles.append(f"Arm_B_direct:{hname}")
         for hname in ("30m", "60m"):
-            sh_dir = pred_root / "predictions/dedicated_short_lgbm/new_export"
-            mp = sh_dir / f"{hname}.manifest.json"
-            ap = (
-                pred_root
-                / f"predictions/dedicated_short_lgbm/new_export/{hname}.npz"
+            entries[f"dedicated_short_{hname}"] = (
+                "dedicated_short_lgbm", hname, f"dedicated_short:{hname}",
+                hashes.get(f"models_local/frozen_phase1_3/C1_NEAR_RT_{hname}_LightGBM.bundle.json"),
             )
-            if mp.is_file() and ap.is_file():
-                mj = json.loads(mp.read_text(encoding="utf-8"))
-                arr = np.load(ap)["pred"]
-                if _sha256_array(arr) != mj.get("pred_sha256"):
-                    raise ValueError(
-                        f"Cached dedicated_short {hname} checksum mismatch"
-                    )
-                cached_arrays[f"dedicated_short_{hname}"] = arr
-                verified_bundles.append(f"dedicated_short:{hname}")
-        if not verified_bundles:
-            raise ValueError("No verified cached prediction bundles found")
 
         tgt_p = pred_root / "targets_48.npz"
         tman_p = pred_root / "targets_48_manifest.json"
@@ -366,45 +330,42 @@ def run_new_export_evaluation(
         if exp_orig_sha and _sha256_array(orig_arr) != exp_orig_sha:
             raise ValueError("targets_48.npz origins mismatch report")
 
-        # Verify embedded origins inside every cached prediction .npz
-        for comp in (
-            "broad_lgbm",
-            "recent_lgbm",
-            "parent_lgbm",
-            "contextual_lstm",
-            "raw_ensemble",
-            "calibrated_ensemble",
-        ):
-            ap = pred_root / f"predictions/{comp}/new_export/all_48.npz"
-            if ap.is_file():
-                az = np.load(ap)
-                if "origins" in az and not np.array_equal(
-                    az["origins"], orig_arr
-                ):
-                    raise ValueError(f"Cached {comp} embedded origins mismatch")
-        for hname, _ in HORIZONS:
-            ap = pred_root / f"predictions/Arm_B_direct/new_export/{hname}.npz"
-            if ap.is_file():
-                az = np.load(ap)
-                if "origins" in az and not np.array_equal(
-                    az["origins"], orig_arr
-                ):
-                    raise ValueError(
-                        f"Cached Arm_B_direct {hname} embedded origins mismatch"
-                    )
-        for hname in ("30m", "60m"):
-            ap = (
-                pred_root
-                / f"predictions/dedicated_short_lgbm/new_export/{hname}.npz"
-            )
-            if ap.is_file():
-                az = np.load(ap)
-                if "origins" in az and not np.array_equal(
-                    az["origins"], orig_arr
-                ):
-                    raise ValueError(
-                        f"Cached dedicated_short {hname} origins mismatch"
-                    )
+        for key, (model_id, horizon, label, model_sha) in entries.items():
+            base = pred_root / "predictions" / model_id / "new_export"
+            mp, ap = base / f"{horizon}.manifest.json", base / f"{horizon}.npz"
+            if not (mp.is_file() and ap.is_file()):
+                continue
+            mj = json.loads(mp.read_text(encoding="utf-8"))
+            expected_metadata = {
+                "model_id": model_id,
+                "model_sha256": model_sha,
+                "split": "new_export",
+                "horizon": horizon,
+                "n_rows": len(orig_arr),
+                "origins_sha256": tman["origins_sha256"],
+            }
+            missing_metadata = any(value is None for value in expected_metadata.values())
+            for field, expected in expected_metadata.items():
+                actual = mj.get(field)
+                if actual is None:
+                    missing_metadata = True
+                elif expected is not None and actual != expected:
+                    raise ValueError(f"Cached {label} {field} mismatch")
+            with np.load(ap) as az:
+                arr = az["pred"]
+                if _sha256_array(arr) != mj.get("pred_sha256"):
+                    raise ValueError(f"Cached {label} checksum mismatch")
+                expected_shape = t48.shape if horizon == "all_48" else orig_arr.shape
+                if arr.shape != expected_shape:
+                    raise ValueError(f"Cached {label} prediction shape mismatch")
+                if "origins" not in az:
+                    missing_metadata = True
+                elif _sha256_array(az["origins"]) != tman["origins_sha256"]:
+                    raise ValueError(f"Cached {label} embedded origins mismatch")
+            cached_arrays[key] = arr
+            (provenance_limited if missing_metadata else verified_bundles).append(label)
+        if not cached_arrays:
+            raise ValueError("No checksum-verified cached prediction arrays found")
 
         full_c = {
             k: v
@@ -482,25 +443,16 @@ def run_new_export_evaluation(
             mc_eh,
             n_blocks,
         )
-        expected_set = {
-            "broad_lgbm",
-            "recent_lgbm",
-            "parent_lgbm",
-            "contextual_lstm",
-            "raw_ensemble",
-            "calibrated_ensemble",
-            "Arm_B_direct:30m",
-            "Arm_B_direct:60m",
-            "Arm_B_direct:120m",
-            "Arm_B_direct:240m",
-            "dedicated_short:30m",
-            "dedicated_short:60m",
-        }
+        for path, checksum in (
+            (iv_p, "intervals_48_sha256"), (mc_p, "method_c_sha256")
+        ):
+            if path.is_file() and checksum not in tman:
+                provenance_limited.append(path.name)
         is_complete = (
-            expected_set.issubset(set(verified_bundles))
-            and tman_p.is_file()
+            len(verified_bundles) == len(entries)
             and iv_p.is_file()
             and mc_p.is_file()
+            and not provenance_limited
         )
         prev["by_horizon"] = by_h_recalc
         prev["recalculated_by_horizon"] = by_h_recalc
@@ -512,6 +464,7 @@ def run_new_export_evaluation(
         )
         prev["scorecard_recalculated"] = True
         prev["verified_cached_bundles"] = verified_bundles
+        prev["provenance_limited_cached_artifacts"] = provenance_limited
         prev["fits"] = 0
         prev["recalibrations"] = 0
         prev["inference_calls"] = 0
@@ -683,6 +636,7 @@ def run_new_export_evaluation(
             pb,
             new_origins,
             arm_b_meta["model_sha256"],
+            embed_origins=True,
         )
         arm_b_preds[hname] = pb
         inference_calls += 1
@@ -710,6 +664,7 @@ def run_new_export_evaluation(
                 ps,
                 new_origins,
                 sha256_file(art_p),
+                embed_origins=True,
             )
             np.savez(
                 pred_root
@@ -757,6 +712,7 @@ def run_new_export_evaluation(
             arr48.astype(np.float32),
             new_origins,
             f_sha,
+            embed_origins=True,
         )
     np.savez(
         pred_root

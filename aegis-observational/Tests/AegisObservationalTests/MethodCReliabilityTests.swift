@@ -4,8 +4,8 @@ import XCTest
 final class MethodCReliabilityTests: XCTestCase {
     func testSyntheticMethodCArithmeticAndIndependentPointPreservation() throws {
         let model = SyntheticMethodCReliability(
-            intercepts: [5.0, 2.0, 0.2],
-            disagreementSlopes: [0.5, 0.25, 0.1],
+            intercepts: [5.0, 2.0, 1.0],
+            disagreementSlopes: [0.5, 0.25, 0.0],
             conformalMultipliers: [1.5, 2.0, 1.2],
             forecastComponentIDs: ["lgbm": "lgbm_parent", "lstm": "contextual_lstm"],
             normalizationID: "sealed_epoch_sidecar"
@@ -30,13 +30,27 @@ final class MethodCReliabilityTests: XCTestCase {
         XCTAssertNil(res.low[1])
         XCTAssertNil(res.high[1])
 
-        // Step 2: floor max(..., 1.0) clamps 0.2 + 0.1*1 = 0.3 -> 1.0, hw = 1.2
+        // Step 2: boundary coefficients yield errHat = 1.0 and hw = 1.2.
         XCTAssertEqual(try XCTUnwrap(res.errHat[2]), 1.0, accuracy: 1e-12)
         XCTAssertEqual(try XCTUnwrap(res.halfWidth[2]), 1.2, accuracy: 1e-12)
         XCTAssertEqual(try XCTUnwrap(res.point[2]), 130.5, accuracy: 1e-12)
     }
 
     func testMethodCRejectsInvalidCoefficientsAndNonFiniteOverflow() throws {
+        for (a, b, q) in [(0.999, 0.0, 1e-6), (1.0, -0.01, 1e-6), (1.0, 0.0, 0.0), (1.0, 0.0, 1e-7)] {
+            let model = SyntheticMethodCReliability(
+                intercepts: [a], disagreementSlopes: [b], conformalMultipliers: [q],
+                forecastComponentIDs: ["lgbm": "lgbm_parent"], normalizationID: "sealed_epoch_sidecar"
+            )
+            XCTAssertThrowsError(try model.predictUncertainty(
+                lgbmPred: [120], lstmPred: [110], pointForecast: [115],
+                forecastComponentIDs: ["lgbm": "lgbm_parent"], normalizationID: "sealed_epoch_sidecar"
+            )) { error in
+                guard case MethodCReliabilityError.invalidCoefficients = error else {
+                    return XCTFail("Unexpected error: \(error)")
+                }
+            }
+        }
         let badCoef = SyntheticMethodCReliability(
             intercepts: [5.0],
             disagreementSlopes: [0.5],

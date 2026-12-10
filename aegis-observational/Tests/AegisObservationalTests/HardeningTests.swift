@@ -130,6 +130,23 @@ final class HardeningTests: XCTestCase {
         XCTAssertTrue(leftover.isEmpty)
 
         _ = try await storage.append(try record("kept"), retention: .disabled)
+        #if os(iOS)
+        checkTrue(await storage.fileProtectionApplied)
+        for file in ["manifest.json", "records/1.json"] {
+            let attributes = try FileManager.default.attributesOfItem(
+                atPath: directory.appendingPathComponent(file).path
+            )
+            let rawProtection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+                ?? (attributes[.protectionKey] as? String)
+            #if targetEnvironment(simulator)
+            if rawProtection == nil {
+                print("File protection API accepted writes; simulator readback unavailable for \(file)")
+                continue
+            }
+            #endif
+            XCTAssertEqual(rawProtection, FileProtectionType.completeUntilFirstUserAuthentication.rawValue)
+        }
+        #endif
         await storage.setFaultPoint(.beforeManifestRename)
         do {
             _ = try await storage.append(try record("orphan"), retention: .disabled)
@@ -849,18 +866,6 @@ final class HardeningTests: XCTestCase {
             ],
             maturedOutcomes: outcomes
         )
-    }
-
-    private func memoryKilobytes() -> (rss: Int, peak: Int) {
-        let text = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
-        func field(_ name: String) -> Int {
-            for line in text.split(separator: "\n") where line.hasPrefix(name) {
-                let digits = line.split(whereSeparator: { $0.isNumber == false })
-                return Int(digits.first ?? "0") ?? 0
-            }
-            return 0
-        }
-        return (field("VmRSS:"), field("VmHWM:"))
     }
 
     private func microseconds(_ duration: Duration) -> Int64 {

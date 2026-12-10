@@ -215,11 +215,16 @@ def _save_pred(
     pred: np.ndarray,
     origins: np.ndarray,
     model_sha: str,
+    *,
+    embed_origins: bool = False,
 ) -> dict[str, Any]:
     out_dir = Path(pred_dir) / model_id / split
     arr = np.ascontiguousarray(pred, dtype=np.float32)
     npz_p = out_dir / f"{hname}.npz"
-    _write_npz_atomic(npz_p, pred=arr)
+    arrays = {"pred": arr}
+    if embed_origins:
+        arrays["origins"] = origins
+    _write_npz_atomic(npz_p, **arrays)
     man = {
         "model_id": model_id,
         "split": split,

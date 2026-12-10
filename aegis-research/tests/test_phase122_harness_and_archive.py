@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -286,13 +288,18 @@ def test_short_horizon_lineage_and_swift_harness_parity() -> None:
         assert lin["horizons"]["30m"]["identical_artifacts"] is False
         assert lin["horizons"]["30m"]["identical_feature_schema"] is True
 
-    probe = subprocess.run(
-        ["wsl", "-e", "bash", "-lc", "which swift"],
-        capture_output=True,
-        check=False,
-    )
-    if probe.returncode != 0:
-        pytest.skip("WSL2 swift toolchain unavailable")
+    if os.name == "nt":
+        if not shutil.which("wsl"):
+            pytest.skip("WSL2 unavailable")
+        probe = subprocess.run(
+            ["wsl", "-e", "bash", "-lc", "which swift"],
+            capture_output=True,
+            check=False,
+        )
+        if probe.returncode != 0:
+            pytest.skip("WSL2 Swift toolchain unavailable")
+    elif not shutil.which("swift"):
+        pytest.skip("Swift toolchain unavailable")
     par = run_swift_harness_and_parity(aegis_root)
     assert par["parity_status"] == "PASS"
     assert par["python_verified_record_count"] >= 1
