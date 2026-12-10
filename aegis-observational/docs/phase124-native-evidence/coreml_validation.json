@@ -1,0 +1,645 @@
+{
+  "outcome": "NATIVE_COREML_EXECUTED_ON_MACOS",
+  "evidence_classification": "synthetic_fixture",
+  "physical_iphone_execution": "NOT_PERFORMED",
+  "ane_execution_claimed": false,
+  "model_output_units": "native_model_output_units",
+  "host": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.15"
+  },
+  "contract": {
+    "architecture_id": "lstm_typed_step_v1",
+    "context_length": 288,
+    "rejected_context_length": 144,
+    "channels": 19,
+    "observation_masks": 19,
+    "packed_width": 38,
+    "input_shape": [
+      "batch",
+      288,
+      38
+    ],
+    "output_shape": [
+      "batch",
+      48,
+      3
+    ],
+    "parameters": 31177,
+    "parameters_expected": 31177,
+    "hidden": 64,
+    "n_layers": 1,
+    "weights": "synthetic",
+    "not_a_trained_checkpoint": true,
+    "not_personal_health_data": true
+  },
+  "coremltools": "9.0",
+  "runtime_advertised_compute_devices": [
+    "MLCPUComputeDevice",
+    "MLGPUComputeDevice"
+  ],
+  "onnx": {
+    "ok": true,
+    "opset": 18,
+    "input_dims": [
+      "batch",
+      288,
+      38
+    ],
+    "operators": [
+      "Add",
+      "And",
+      "Concat",
+      "Constant",
+      "ConstantOfShape",
+      "Gather",
+      "Gemm",
+      "LSTM",
+      "Less",
+      "Mul",
+      "Reshape",
+      "Shape",
+      "Slice",
+      "Softplus",
+      "Sub",
+      "Transpose",
+      "Unsqueeze",
+      "Where"
+    ],
+    "unsupported_operators": [],
+    "embedded_bytes": 130943,
+    "embedded_sha256": "b0a650115553d426a7732dfa247b35b97567173ad45516712e4e7081a324eb4c",
+    "onnxruntime_max_abs": 1.1920928955078125e-07,
+    "onnxruntime_batch2_max_abs": 1.1920928955078125e-07,
+    "external_weights": {
+      "graph_bytes": 6860,
+      "data_bytes": 124727,
+      "data_sha256": "979485e03bf615fa51aaa1aeeeffca1be67f77d0f9d2086eda5976d22acc095f",
+      "total_package_bytes": 131587,
+      "external_session_ran": true,
+      "external_output_shape": [
+        1,
+        48,
+        3
+      ],
+      "missing_file_fails": true,
+      "missing_file_error": "RuntimeException: [ONNXRuntimeError] : 6 : RUNTIME_EXCEPTION : Exception during initialization: filesystem error: in file_size: No such file or directory [\"/var/folders/jj/fwmm45ns4dz80954vdr61l2w0000gn/T/tmp_tuegg9h/lstm_typed_step_v1.onnx.data\"]",
+      "corrupted_file_fails": true,
+      "corrupted_file_error": "Fail: [ONNXRuntimeError] : 1 : FAIL : Deserialize tensor encoder.scale failed.tensorprotoutils.cc:1094 GetExtDataFromTensorProto External initializer: encoder.scale offset: 0 size to read: 76 given file_length: 1 are out of bounds or can not be read in full."
+    },
+    "complete_package_bytes": 131587,
+    "embedded_package_bytes": 130943,
+    "load_failures": {
+      "bad_input_shape_fails": true,
+      "bad_input_shape_error": "InvalidArgument: [ONNXRuntimeError] : 2 : INVALID_ARGUMENT : Got invalid dimensions for input: features for the following indices\n index: 1 Got: 10 Expected: 288\n Please fix either the inputs/outputs or the model.",
+      "rejected_context_144_fails": true,
+      "rejected_context_144_error": "InvalidArgument: [ONNXRuntimeError] : 2 : INVALID_ARGUMENT : Got invalid dimensions for input: features for the following indices\n index: 1 Got: 144 Expected: 288\n Please fix either the inputs/outputs or the model.",
+      "truncated_fails": true,
+      "truncated_error": "InvalidProtobuf: [ONNXRuntimeError] : 7 : INVALID_PROTOBUF : Load model from /Users/devin/aegis-native-1.24/run.r25YnLfl/coreml/lstm_typed_step_v1/truncated.onnx failed:Protobuf parsing failed.",
+      "corrupted_load_failed": true,
+      "corrupted_output_changed": false,
+      "corrupted_fails_or_changes": true,
+      "corrupted_error": "UnicodeDecodeError: 'utf-8' codec can't decode byte 0x8b in position 204: invalid start byte",
+      "missing_external_data_fails": true,
+      "truncated_external_data_fails": true
+    }
+  },
+  "export_status": "MEASURED",
+  "synthetic_weight_sha256": "0cf3db6e2401c2282473f664bae0d9a31a5d592adda976c9a4a642cb5d433cb5",
+  "reference_files_sha256": {
+    "corrupt.onnx": "efea819391118d857aec07b1987ae32630468d58cf0ea85b41cbc5adcb4d2ab3",
+    "lstm_typed_step_v1.external.onnx": "7ca30d7dd3ed0213063c23b789a2c54f788ad9d43c76221356b84f587a6a744e",
+    "lstm_typed_step_v1.onnx": "b0a650115553d426a7732dfa247b35b97567173ad45516712e4e7081a324eb4c",
+    "lstm_typed_step_v1.onnx.data": "979485e03bf615fa51aaa1aeeeffca1be67f77d0f9d2086eda5976d22acc095f",
+    "lstm_typed_step_v1.sidecar.json": "5b65b95019047dc2ec4870bd0b7d02dff1eca6af9fb4f6ad06ff90a7d3565c78",
+    "reference_tensors.npz": "53e5a20c01090ea43cdd0df40b102444a78b0ef719d75be97043bf59e7c1a603",
+    "truncated.onnx": "3d373463b4d97c01cdc62a207bcad3fd40f0aa1764003aa2fbf132a43dc1848b"
+  },
+  "fp32": {
+    "conversion": {
+      "ok": true,
+      "bytes": 156054,
+      "relative_files": [
+        "Data/com.apple.CoreML/model.mlmodel",
+        "Data/com.apple.CoreML/weights/weight.bin",
+        "Manifest.json"
+      ]
+    },
+    "tolerance": 0.001,
+    "configurations": {
+      "CPU_ONLY": {
+        "executed": true,
+        "requested_compute_unit": "CPU_ONLY",
+        "hardware_execution": "CPU_ONLY_REQUESTED",
+        "output_name": "var_102",
+        "cases": {
+          "fully_observed": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.2895013292630512e-08
+          },
+          "missing_context": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.5915344142251545e-08
+          },
+          "alternate_masked": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.405916651089986e-08
+          },
+          "all_missing": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 1.8132494814280008e-08
+          },
+          "boundary_pattern": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 1.901450256506602e-08
+          }
+        },
+        "max_abs_vs_eager": 1.1920928955078125e-07,
+        "mean_abs_vs_eager": 2.200330426502559e-08,
+        "within_tolerance": true,
+        "cold_init_seconds": 0.04570416700005353,
+        "first_inference_seconds": 0.0005557500001032167,
+        "warm_median_seconds": 0.0002328754999894045,
+        "warm_p95_seconds": 0.00026137500003642344,
+        "warm_samples": 50,
+        "rss_before_bytes": 494108672,
+        "rss_after_bytes": 494911488,
+        "process_lifetime_peak_rss_bytes": 494911488,
+        "python_allocator_peak_bytes": 30160
+      },
+      "CPU_AND_GPU": {
+        "executed": true,
+        "requested_compute_unit": "CPU_AND_GPU",
+        "hardware_execution": "NOT_ATTRIBUTED",
+        "output_name": "var_102",
+        "cases": {
+          "fully_observed": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.2895013292630512e-08
+          },
+          "missing_context": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.5915344142251545e-08
+          },
+          "alternate_masked": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.405916651089986e-08
+          },
+          "all_missing": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 1.8132494814280008e-08
+          },
+          "boundary_pattern": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 1.901450256506602e-08
+          }
+        },
+        "max_abs_vs_eager": 1.1920928955078125e-07,
+        "mean_abs_vs_eager": 2.200330426502559e-08,
+        "within_tolerance": true,
+        "cold_init_seconds": 0.039645457999995415,
+        "first_inference_seconds": 0.0005155830000376227,
+        "warm_median_seconds": 0.0002222505000304409,
+        "warm_p95_seconds": 0.0002333329999828493,
+        "warm_samples": 50,
+        "rss_before_bytes": 494927872,
+        "rss_after_bytes": 495632384,
+        "process_lifetime_peak_rss_bytes": 495632384,
+        "python_allocator_peak_bytes": 31655
+      },
+      "CPU_AND_NE": {
+        "executed": false,
+        "disposition": "UNAVAILABLE",
+        "reason": "Runtime does not advertise a Neural Engine device"
+      },
+      "ALL": {
+        "executed": true,
+        "requested_compute_unit": "ALL",
+        "hardware_execution": "NOT_ATTRIBUTED",
+        "output_name": "var_102",
+        "cases": {
+          "fully_observed": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.2895013292630512e-08
+          },
+          "missing_context": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.5915344142251545e-08
+          },
+          "alternate_masked": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 2.405916651089986e-08
+          },
+          "all_missing": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 1.8132494814280008e-08
+          },
+          "boundary_pattern": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 1.1920928955078125e-07,
+            "mean_abs": 1.901450256506602e-08
+          }
+        },
+        "max_abs_vs_eager": 1.1920928955078125e-07,
+        "mean_abs_vs_eager": 2.200330426502559e-08,
+        "within_tolerance": true,
+        "cold_init_seconds": 0.045054165999999896,
+        "first_inference_seconds": 0.0005749580000156129,
+        "warm_median_seconds": 0.00023145849996808465,
+        "warm_p95_seconds": 0.00032299999998031126,
+        "warm_samples": 50,
+        "rss_before_bytes": 494960640,
+        "rss_after_bytes": 495648768,
+        "process_lifetime_peak_rss_bytes": 495648768,
+        "python_allocator_peak_bytes": 26578
+      }
+    },
+    "artifact_manifest_sha256": "47545e68a0593a5cf01308106179a784593ad7d2f1934b712881863659825cf9",
+    "rejections": {
+      "invalid_input_shape": {
+        "rejected": true,
+        "error": "RuntimeError: {\n    NSLocalizedDescription = \"MultiArray shape (1 x 10 x 38) does not match the shape (1 x 288 x 38) specified in the model description\";\n}"
+      },
+      "rejected_context_144": {
+        "rejected": true,
+        "error": "RuntimeError: {\n    NSLocalizedDescription = \"MultiArray shape (1 x 144 x 38) does not match the shape (1 x 288 x 38) specified in the model description\";\n}"
+      },
+      "missing_package": {
+        "rejected": true,
+        "error": "FileNotFoundError: [Errno 2] No such file or directory: '/Users/devin/aegis-native-1.24/run.r25YnLfl/coreml/lstm_typed_step_v1/tmpk29vamle/missing.mlpackage'"
+      },
+      "corrupted_package_manifest": {
+        "rejected": true,
+        "error": "KeyError: 'rootModelIdentifier'"
+      },
+      "corrupted_artifact_manifest": {
+        "rejected": true,
+        "error": "JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+      },
+      "incorrect_model_identity": {
+        "rejected": true,
+        "error": "ValueError: Artifact manifest architecture_id mismatch"
+      },
+      "corrupted_weight_artifact": {
+        "rejected": true,
+        "error": "ValueError: Model package inventory or SHA-256 mismatch"
+      },
+      "corrupted_weight_runtime": {
+        "disposition": "ACCEPTED_WITHOUT_DETECTED_OUTPUT_CHANGE"
+      }
+    }
+  },
+  "fp16": {
+    "conversion": {
+      "ok": true,
+      "bytes": 83917,
+      "relative_files": [
+        "Data/com.apple.CoreML/model.mlmodel",
+        "Data/com.apple.CoreML/weights/weight.bin",
+        "Manifest.json"
+      ]
+    },
+    "tolerance": 0.05,
+    "configurations": {
+      "CPU_ONLY": {
+        "executed": true,
+        "requested_compute_unit": "CPU_ONLY",
+        "hardware_execution": "CPU_ONLY_REQUESTED",
+        "output_name": "var_102",
+        "cases": {
+          "fully_observed": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0006502494215965271,
+            "mean_abs": 0.00015660287398431037
+          },
+          "missing_context": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0005261898040771484,
+            "mean_abs": 0.00014037386669466892
+          },
+          "alternate_masked": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.000493466854095459,
+            "mean_abs": 0.00014627279920710457
+          },
+          "all_missing": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0004557371139526367,
+            "mean_abs": 0.00012821404379792511
+          },
+          "boundary_pattern": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0005142688751220703,
+            "mean_abs": 0.0001357165747322142
+          }
+        },
+        "max_abs_vs_eager": 0.0006502494215965271,
+        "mean_abs_vs_eager": 0.00014143603168324464,
+        "within_tolerance": true,
+        "cold_init_seconds": 0.040719833000025574,
+        "first_inference_seconds": 0.0004517910000458869,
+        "warm_median_seconds": 0.00015006249992666199,
+        "warm_p95_seconds": 0.0002009589999261152,
+        "warm_samples": 50,
+        "rss_before_bytes": 494977024,
+        "rss_after_bytes": 495403008,
+        "process_lifetime_peak_rss_bytes": 495648768,
+        "python_allocator_peak_bytes": 29666
+      },
+      "CPU_AND_GPU": {
+        "executed": true,
+        "requested_compute_unit": "CPU_AND_GPU",
+        "hardware_execution": "NOT_ATTRIBUTED",
+        "output_name": "var_102",
+        "cases": {
+          "fully_observed": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0006502494215965271,
+            "mean_abs": 0.00015660287398431037
+          },
+          "missing_context": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0005261898040771484,
+            "mean_abs": 0.00014037386669466892
+          },
+          "alternate_masked": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.000493466854095459,
+            "mean_abs": 0.00014627279920710457
+          },
+          "all_missing": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0004557371139526367,
+            "mean_abs": 0.00012821404379792511
+          },
+          "boundary_pattern": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0005142688751220703,
+            "mean_abs": 0.0001357165747322142
+          }
+        },
+        "max_abs_vs_eager": 0.0006502494215965271,
+        "mean_abs_vs_eager": 0.00014143603168324464,
+        "within_tolerance": true,
+        "cold_init_seconds": 0.05828366699995513,
+        "first_inference_seconds": 0.0004990830000224378,
+        "warm_median_seconds": 0.0001530834999812214,
+        "warm_p95_seconds": 0.00016945799995937705,
+        "warm_samples": 50,
+        "rss_before_bytes": 494747648,
+        "rss_after_bytes": 495157248,
+        "process_lifetime_peak_rss_bytes": 495648768,
+        "python_allocator_peak_bytes": 26942
+      },
+      "CPU_AND_NE": {
+        "executed": false,
+        "disposition": "UNAVAILABLE",
+        "reason": "Runtime does not advertise a Neural Engine device"
+      },
+      "ALL": {
+        "executed": true,
+        "requested_compute_unit": "ALL",
+        "hardware_execution": "NOT_ATTRIBUTED",
+        "output_name": "var_102",
+        "cases": {
+          "fully_observed": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0006502494215965271,
+            "mean_abs": 0.00015660287398431037
+          },
+          "missing_context": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0005261898040771484,
+            "mean_abs": 0.00014037386669466892
+          },
+          "alternate_masked": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.000493466854095459,
+            "mean_abs": 0.00014627279920710457
+          },
+          "all_missing": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0004557371139526367,
+            "mean_abs": 0.00012821404379792511
+          },
+          "boundary_pattern": {
+            "output_shape": [
+              1,
+              48,
+              3
+            ],
+            "nonfinite_outputs": 0,
+            "max_abs": 0.0005142688751220703,
+            "mean_abs": 0.0001357165747322142
+          }
+        },
+        "max_abs_vs_eager": 0.0006502494215965271,
+        "mean_abs_vs_eager": 0.00014143603168324464,
+        "within_tolerance": true,
+        "cold_init_seconds": 0.041890832999911254,
+        "first_inference_seconds": 0.00047837499994329846,
+        "warm_median_seconds": 0.0001573335000557563,
+        "warm_p95_seconds": 0.00022100000001046283,
+        "warm_samples": 50,
+        "rss_before_bytes": 494747648,
+        "rss_after_bytes": 495157248,
+        "process_lifetime_peak_rss_bytes": 495648768,
+        "python_allocator_peak_bytes": 28426
+      }
+    },
+    "artifact_manifest_sha256": "4e9491e5ce9d589d85c350c2211605d6e7a3cb461963937019ee839ef916ff91",
+    "rejections": {
+      "invalid_input_shape": {
+        "rejected": true,
+        "error": "RuntimeError: {\n    NSLocalizedDescription = \"MultiArray shape (1 x 10 x 38) does not match the shape (1 x 288 x 38) specified in the model description\";\n}"
+      },
+      "rejected_context_144": {
+        "rejected": true,
+        "error": "RuntimeError: {\n    NSLocalizedDescription = \"MultiArray shape (1 x 144 x 38) does not match the shape (1 x 288 x 38) specified in the model description\";\n}"
+      },
+      "missing_package": {
+        "rejected": true,
+        "error": "FileNotFoundError: [Errno 2] No such file or directory: '/Users/devin/aegis-native-1.24/run.r25YnLfl/coreml/lstm_typed_step_v1/tmpo9crlif4/missing.mlpackage'"
+      },
+      "corrupted_package_manifest": {
+        "rejected": true,
+        "error": "KeyError: 'rootModelIdentifier'"
+      },
+      "corrupted_artifact_manifest": {
+        "rejected": true,
+        "error": "JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+      },
+      "incorrect_model_identity": {
+        "rejected": true,
+        "error": "ValueError: Artifact manifest architecture_id mismatch"
+      },
+      "corrupted_weight_artifact": {
+        "rejected": true,
+        "error": "ValueError: Model package inventory or SHA-256 mismatch"
+      },
+      "corrupted_weight_runtime": {
+        "disposition": "ACCEPTED_WITH_ALTERED_OUTPUT"
+      }
+    }
+  }
+}

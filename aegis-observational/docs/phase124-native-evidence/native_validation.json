@@ -1,0 +1,74 @@
+{
+  "ane_execution_claimed": false,
+  "capabilities": {
+    "coreml_conversion_and_inference": "PASSED",
+    "ios_simulator_build": "PASSED",
+    "ios_simulator_test": "PASSED",
+    "macos_observational_swift_tests": "PASSED",
+    "macos_telemetry_swift_tests": "PASSED",
+    "synthetic_harness_and_archive": "PASSED"
+  },
+  "complete_validation_disposition": "COMPLETE_VALIDATION_PASSED",
+  "evidence_errors": {},
+  "host_machine": "arm64",
+  "host_system": "Darwin",
+  "ios_simulator_udid": "EDD9B083-63F1-44E6-9A7B-0A6964CC2561",
+  "iphone_compatibility_claimed": false,
+  "physical_iphone_execution": "NOT_PERFORMED",
+  "python": "3.12.15",
+  "source_dirty": false,
+  "source_revision": "169a4ad72d578fc8e2bf72fe2dffdb6882917df0",
+  "steps": {
+    "archive": {
+      "exit": 0,
+      "log": "archive.log",
+      "wall_seconds": 0
+    },
+    "coreml": {
+      "exit": 0,
+      "log": "coreml.log",
+      "wall_seconds": 3
+    },
+    "ios-simulator-build": {
+      "exit": 0,
+      "log": "ios-simulator-build.log",
+      "wall_seconds": 2
+    },
+    "ios-simulator-test": {
+      "exit": 0,
+      "log": "ios-simulator-test.log",
+      "wall_seconds": 17
+    },
+    "obs-swift-test": {
+      "exit": 0,
+      "log": "obs-swift-test.log",
+      "wall_seconds": 14
+    },
+    "simulator-destinations": {
+      "exit": 0,
+      "log": "simulator-destinations.log",
+      "wall_seconds": 1
+    },
+    "simulator-devices": {
+      "exit": 0,
+      "log": "simulator-devices.log",
+      "wall_seconds": 0
+    },
+    "simulator-sdks": {
+      "exit": 0,
+      "log": "simulator-sdks.log",
+      "wall_seconds": 1
+    },
+    "synth-harness": {
+      "exit": 0,
+      "log": "synth-harness.log",
+      "wall_seconds": 6
+    },
+    "tel-swift-test": {
+      "exit": 0,
+      "log": "tel-swift-test.log",
+      "wall_seconds": 1
+    }
+  },
+  "validation_run_id": "run.r25YnLfl"
+}

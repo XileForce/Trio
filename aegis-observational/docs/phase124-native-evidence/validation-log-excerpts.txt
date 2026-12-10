@@ -1,0 +1,39 @@
+Run: run.r25YnLfl
+Source: 169a4ad72d578fc8e2bf72fe2dffdb6882917df0
+
+[obs-swift-test.log]
+Test Case '-[AegisObservationalTests.RetrospectiveUIModelTests testSyntheticChartRendersInSwiftUI]' passed (0.025 seconds).
+Executed 89 tests, with 0 failures (0 unexpected) in 12.042 (12.049) seconds
+BENCH rss_kib_before=123488
+BENCH rss_kib_after=138640
+BENCH peak_rss_kib=284800
+REPRESENTATIVE cold_init_us=666259 warm_trajectory_us=25096 rss_kib_before=140512 rss_kib_after=141120 peak_rss_kib=284800 nodes=19215 max_abs=0 steps=48 trees_per_member=40/40/25 leaves=31 depth=5
+
+[tel-swift-test.log]
+Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+
+[ios-simulator-build.log]
+** BUILD SUCCEEDED **
+
+[ios-simulator-test.log]
+File protection API accepted writes; simulator readback unavailable for manifest.json
+File protection API accepted writes; simulator readback unavailable for records/1.json
+Test Case '-[AegisObservationalTests.RetrospectiveUIModelTests testSyntheticChartRendersInSwiftUI]' passed (0.040 seconds).
+Executed 89 tests, with 0 failures (0 unexpected) in 12.282 (12.323) seconds
+** TEST SUCCEEDED **
+
+[xcresulttool get test-results summary, selected fields]
+"result":"Passed","passedTests":89,"failedTests":0,"skippedTests":0,"totalTestCount":89
+
+[native_validation.json]
+"complete_validation_disposition": "COMPLETE_VALIDATION_PASSED",
+"source_dirty": false,
+"source_revision": "169a4ad72d578fc8e2bf72fe2dffdb6882917df0",
+"validation_run_id": "run.r25YnLfl"
+
+[coreml_validation.json]
+"outcome": "NATIVE_COREML_EXECUTED_ON_MACOS",
+"evidence_classification": "synthetic_fixture",
+
+[pytest-acceptance.log]
+18 passed, 6 skipped, 13 warnings in 7.91s

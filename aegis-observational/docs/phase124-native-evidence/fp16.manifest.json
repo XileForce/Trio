@@ -1,0 +1,23 @@
+{
+  "schema_version": "aegis.synthetic_coreml_artifact.v1",
+  "architecture_id": "lstm_typed_step_v1",
+  "precision": "fp16",
+  "evidence_classification": "synthetic_fixture",
+  "prohibited_for_treatment": true,
+  "synthetic_weight_sha256": "0cf3db6e2401c2282473f664bae0d9a31a5d592adda976c9a4a642cb5d433cb5",
+  "input_shape": [
+    1,
+    288,
+    38
+  ],
+  "output_shape": [
+    1,
+    48,
+    3
+  ],
+  "files_sha256": {
+    "Data/com.apple.CoreML/model.mlmodel": "04fbe3332cdee105c29a5df6d944c48839b0caa35afe569a9bcf3d390ed56ca7",
+    "Data/com.apple.CoreML/weights/weight.bin": "19edfcdcf4567949658450089d555d1034660dd3a5c60a3eacf049e9cf50f480",
+    "Manifest.json": "3973b842b296d32d66522903a8f409eb2fd00ac56eb0d1293c049fe858a6d6a7"
+  }
+}
