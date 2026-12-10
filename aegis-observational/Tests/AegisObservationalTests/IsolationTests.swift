@@ -24,7 +24,8 @@ final class IsolationTests: XCTestCase {
     }
 
     func testResearchModuleImportsStayInsideFoundationAndSwiftUI() throws {
-        let files = swiftFiles(under: sourceRoot().appendingPathComponent("Sources"))
+        let files = swiftFiles(under: sourceRoot().appendingPathComponent("Sources")) +
+            swiftFiles(under: sourceRoot().appendingPathComponent("SyntheticResearchApp"))
         XCTAssertFalse(files.isEmpty)
         let allowed: Set<String> = [
             "Foundation",
@@ -33,14 +34,20 @@ final class IsolationTests: XCTestCase {
             "Darwin",
             "UIKit",
         ]
+        let scopedImports = [
+            "Sources/AegisObservationalCore/SyntheticIntegratedResearch.swift": "CoreML",
+            "Sources/AegisObservationalHarness/SyntheticResearchView.swift": "Charts",
+            "SyntheticResearchApp/App.swift": "AegisObservationalHarness",
+        ]
         for file in files {
+            let relative = String(file.path.dropFirst(sourceRoot().path.count + 1))
             let text = try String(contentsOf: file, encoding: .utf8)
             for line in text.components(separatedBy: .newlines) {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard trimmed.hasPrefix("import ") else { continue }
                 let module = trimmed.dropFirst("import ".count).trimmingCharacters(in: .whitespaces)
                 XCTAssertTrue(
-                    allowed.contains(String(module)),
+                    allowed.contains(String(module)) || scopedImports[relative] == String(module),
                     "Unexpected import \(module) in \(file.lastPathComponent)"
                 )
             }
@@ -68,6 +75,7 @@ final class IsolationTests: XCTestCase {
         ]
         let roots = [
             sourceRoot().appendingPathComponent("Sources"),
+            sourceRoot().appendingPathComponent("SyntheticResearchApp"),
             sourceRoot().appendingPathComponent("Package.swift"),
         ]
         var inspected = ""
