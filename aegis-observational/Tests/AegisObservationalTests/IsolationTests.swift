@@ -37,6 +37,7 @@ final class IsolationTests: XCTestCase {
         let scopedImports = [
             "Sources/AegisObservationalCore/SyntheticIntegratedResearch.swift": "CoreML",
             "Sources/AegisObservationalHarness/SyntheticResearchView.swift": "Charts",
+            "Sources/AegisObservationalCore/SHA256Digest.swift": "CryptoKit",
             "SyntheticResearchApp/App.swift": "AegisObservationalHarness",
         ]
         for file in files {
