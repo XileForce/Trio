@@ -123,6 +123,7 @@ public enum SyntheticShadowArchive {
         if let writer {
             tick = .now
             try writer.sealIfNeeded()
+            writer.enforceCapacity()
             profile("sealing", OfflineResearchVerification.elapsed(tick))
         }
         return archiveDigest
@@ -447,18 +448,28 @@ public enum SyntheticShadowArchive {
         }
 
         fileprivate func register(_ name: String, id: String, digest: String) {
-            guard stamps.count < cacheLimit, let stamp = stampGeneration(name) else {
-                stamps = [:]
-                digests = [:]
-                claims = [:]
-                sealedClaims = [:]
-                segmentStamps = [:]
-                segments = [:]
+            guard let stamp = stampGeneration(name) else {
+                invalidate()
                 return
             }
             stamps[name] = stamp
             digests[id] = digest
             claims[name] = (id, digest)
+        }
+
+        /// Applied after sealing, so a working set that sealing is about to shrink
+        /// below the limit (e.g. exactly cacheLimit unsealed generations) is not discarded.
+        fileprivate func enforceCapacity() {
+            if stamps.count > cacheLimit { invalidate() }
+        }
+
+        private func invalidate() {
+            stamps = [:]
+            digests = [:]
+            claims = [:]
+            sealedClaims = [:]
+            segmentStamps = [:]
+            segments = [:]
         }
 
         /// Seals the oldest unsealed generations once the active working set reaches

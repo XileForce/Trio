@@ -33,6 +33,18 @@ final class SegmentedArchiveTests: XCTestCase {
         for i in 0..<count { _ = try publish("\(prefix)\(i)", root: root, writer: writer) }
     }
 
+    func testWorkingSetAtCacheLimitSealsWithoutDiscardingCache() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for i in 0..<4 { _ = try publish("bulk\(i)", root: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, cacheLimit: 4, segmentSize: 2)
+        _ = try publish("cold", root: root, writer: writer)
+        XCTAssertEqual(writer.rebuilds, 1)
+        XCTAssertEqual(writer.sealedGenerationCount, 4)
+        try fill(3, root: root, writer: writer, prefix: "warm")
+        XCTAssertEqual(writer.rebuilds, 1, "an active set of exactly cacheLimit must not force warm rebuilds")
+    }
+
     func testEmptyArchivePublishesWithoutSegments() throws {
         let root = makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

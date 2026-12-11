@@ -25,6 +25,8 @@ final class SegmentedArchiveBenchTests: XCTestCase {
             // Warm publication latency: 11 samples.
             var samples: [Double] = []
             var sealingSamples: [Double] = []
+            var slowest: (Double, [String: Double]) = (0, [:])
+            let rebuildsBeforeWarm = cold.rebuilds
             for i in 0..<12 {
                 var stages: [String: Double] = [:]
                 let tick = ContinuousClock.now
@@ -34,6 +36,8 @@ final class SegmentedArchiveBenchTests: XCTestCase {
                 if i > 0 {
                     samples.append(OfflineResearchVerification.elapsed(tick))
                     sealingSamples.append(stages["sealing", default: 0])
+                    let sample = OfflineResearchVerification.elapsed(tick)
+                    if sample > slowest.0 { slowest = (sample, stages) }
                 }
             }
             samples.sort()
@@ -47,6 +51,8 @@ final class SegmentedArchiveBenchTests: XCTestCase {
                 "sealing_median_ms": sealingSamples[sealingSamples.count / 2],
                 "sealing_max_ms": sealingSamples.last ?? 0,
                 "segments": cold.seals,
+                "warm_rebuilds": cold.rebuilds - rebuildsBeforeWarm,
+                "slowest_sample_stages": slowest.1,
                 "sealed_generations": cold.sealedGenerationCount,
                 "cache_payload_bytes": cold.estimatedCachePayloadBytes,
                 "rss_bytes": OfflineResearchVerification.memory()["current_rss_bytes", default: 0],

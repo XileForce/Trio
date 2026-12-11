@@ -231,16 +231,16 @@ print(String(data: jd, encoding: .utf8)!)
     swift_res: dict[str, Any] = {}
     for mode, flag in (("debug", "-Onone"), ("release", "-O")):
         cmd = (
-            "work=\$(mktemp -d /tmp/aegis_sha256_bench.XXXXXX) && "
-            "trap 'rm -rf \"\$work\"' EXIT; "
-            f"cp '{wsl_src}' \"\$work/SHA256Digest.swift\" && "
-            "cat << 'EOF' > \"\$work/main.swift\"\n"
+            "work=$(mktemp -d /tmp/aegis_sha256_bench.XXXXXX) && "
+            "trap 'rm -rf \"$work\"' EXIT; "
+            f"cp '{wsl_src}' \"$work/SHA256Digest.swift\" && "
+            "cat << 'EOF' > \"$work/main.swift\"\n"
             + driver
             + "\nEOF\n"
-            f"swiftc {flag} \"\$work/SHA256Digest.swift\" "
-            "\"\$work/main.swift\" "
-            "-o \"\$work/bench\" && "
-            "\"\$work/bench\""
+            f"swiftc {flag} \"$work/SHA256Digest.swift\" "
+            "\"$work/main.swift\" "
+            "-o \"$work/bench\" && "
+            "\"$work/bench\""
         )
         proc = subprocess.run(
             ["wsl", "-e", "bash", "-lc", cmd],
