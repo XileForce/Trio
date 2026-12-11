@@ -51,24 +51,23 @@ public enum SyntheticShadowArchive {
         #endif
         let recordDigest = SHA256Digest.hex(line)
         var tick = ContinuousClock.now
-        let generations = try fm.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }
+        let generations = try fm.contentsOfDirectory(atPath: root.path).filter {
+            !$0.hasPrefix(".") && UUID(uuidString: $0) != nil
+        }
         profile("enumeration", OfflineResearchVerification.elapsed(tick))
         if let writer {
             guard writer.root.standardizedFileURL == root.standardizedFileURL else { throw CocoaError(.fileWriteInvalidFileName) }
             try writer.check(generations, id: id, digest: recordDigest, profile: profile)
         } else {
+            // Unified with the cached writer's historical verification: payloads and
+            // manifests are fully validated, not merely scanned.
             for generation in generations {
-                let manifest = root.appendingPathComponent(generation).appendingPathComponent("archive_manifest.json")
                 tick = .now
-                let raw = fm.fileExists(atPath: manifest.path) ? try Data(contentsOf: manifest) : nil
-                profile("manifest_read", OfflineResearchVerification.elapsed(tick))
+                let (existingID, existingDigest) = try Writer.verifyStatic(root: root, name: generation)
+                profile("historical_integrity", OfflineResearchVerification.elapsed(tick))
                 tick = .now
-                let body = try raw.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                profile("manifest_parse", OfflineResearchVerification.elapsed(tick))
-                tick = .now
-                let previous = (body?["record_digests"] as? [String: String])?[id]
+                if existingID == id, existingDigest != recordDigest { throw CocoaError(.fileWriteFileExists) }
                 profile("conflict", OfflineResearchVerification.elapsed(tick))
-                if let previous, previous != recordDigest { throw CocoaError(.fileWriteFileExists) }
             }
         }
         if writer != nil {
@@ -121,7 +120,83 @@ public enum SyntheticShadowArchive {
         try fm.moveItem(at: partial, to: published)
         writer?.register(snapshot, id: id, digest: recordDigest)
         profile("publication", OfflineResearchVerification.elapsed(tick))
+        if let writer {
+            tick = .now
+            try writer.sealIfNeeded()
+            profile("sealing", OfflineResearchVerification.elapsed(tick))
+        }
         return archiveDigest
+    }
+
+    /// Segment manifest schema: aegis_shadow_segment_v1.
+    /// Segments are immutable additive metadata. Constituent generations keep
+    /// the flat archive v2 layout, so existing readers are unaffected.
+    /// A manifest becomes authoritative only because every constituent record
+    /// and manifest is fully validated during sealing under the single-writer
+    /// contract — never because it carries a self-generated checksum.
+    static let segmentSchemaVersion = "aegis_shadow_segment_v1"
+    static let defaultSegmentSize = 512
+
+    static func segmentFileName(_ index: Int) -> String {
+        String(format: "segment_%04d.json", index)
+    }
+
+    /// Canonical segment manifest bytes for the given verified contents.
+    /// Deterministic: re-sealing identical input produces identical bytes,
+    /// which makes interrupted-sealing recovery idempotent.
+    static func segmentManifestBytes(index: Int, previousSegmentSHA256: String,
+                                     generations: [String: [String: String]]) throws -> Data {
+        let body: [String: Any] = [
+            "schema_version": segmentSchemaVersion,
+            "segment_index": index,
+            "generation_count": generations.count,
+            "generations": generations,
+            "previous_segment_sha256": previousSegmentSHA256,
+        ]
+        let canonicalText = try PythonCanonicalJSON.renderFoundation(body)
+        let canonical = Data(canonicalText.utf8)
+        var complete = body
+        complete["segment_sha256"] = SHA256Digest.hex(canonical)
+        return try JSONSerialization.data(withJSONObject: complete, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
+    struct ParsedSegment {
+        let index: Int
+        let sha256: String
+        let previousSHA256: String
+        let generations: [String: (recordID: String, recordDigest: String, archiveSHA256: String)]
+        let rawBytesSHA256: String
+    }
+
+    /// Validates a segment manifest's structure, self-consistency and chain linkage.
+    /// Does not by itself establish constituent integrity; callers validate the
+    /// referenced generations separately.
+    static func parseSegment(_ data: Data, expectedIndex: Int, previousSHA256: String) throws -> ParsedSegment {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["schema_version"] as? String == segmentSchemaVersion,
+              object["segment_index"] as? Int == expectedIndex,
+              object["previous_segment_sha256"] as? String == previousSHA256,
+              let generations = object["generations"] as? [String: [String: String]],
+              object["generation_count"] as? Int == generations.count,
+              let digest = object["segment_sha256"] as? String,
+              generations.keys.allSatisfy({ UUID(uuidString: $0) != nil }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var body = object
+        body.removeValue(forKey: "segment_sha256")
+        let canonicalText = (try? PythonCanonicalJSON.renderFoundation(body)) ?? ""
+        guard SHA256Digest.hex(Data(canonicalText.utf8)) == digest else { throw CocoaError(.fileReadCorruptFile) }
+        var mapped: [String: (String, String, String)] = [:]
+        for (name, entry) in generations {
+            guard let recordID = entry["record_id"], !recordID.isEmpty,
+                  let recordDigest = entry["record_digest"], recordDigest.count == 64,
+                  let archiveSHA256 = entry["archive_sha256"], archiveSHA256.count == 64 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            mapped[name] = (recordID, recordDigest, archiveSHA256)
+        }
+        return ParsedSegment(index: expectedIndex, sha256: digest, previousSHA256: previousSHA256,
+                             generations: mapped, rawBytesSHA256: SHA256Digest.hex(data))
     }
 
     final class Writer {
@@ -140,22 +215,33 @@ public enum SyntheticShadowArchive {
 
         let root: URL
         let cacheLimit: Int
+        let segmentSize: Int
         private var stamps: [String: GenerationStamp] = [:]
         private var digests: [String: String] = [:]
         private var claims: [String: (String, String)] = [:]
+        private var sealedClaims: [String: Int] = [:]
+        private var segmentStamps: [Int: Stamp] = [:]
+        private var segments: [Int: ParsedSegment] = [:]
         private(set) var rebuilds = 0
+        private(set) var seals = 0
         var cacheEntries: Int { stamps.count }
+        var sealedGenerationCount: Int { sealedClaims.count }
         var estimatedCachePayloadBytes: Int {
             stamps.keys.reduce(0) { $0 + $1.utf8.count + MemoryLayout<GenerationStamp>.stride } +
                 digests.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count } +
-                claims.reduce(0) { $0 + $1.key.utf8.count + $1.value.0.utf8.count + $1.value.1.utf8.count }
+                claims.reduce(0) { $0 + $1.key.utf8.count + $1.value.0.utf8.count + $1.value.1.utf8.count } +
+                sealedClaims.keys.reduce(0) { $0 + $1.utf8.count + MemoryLayout<Int>.stride }
         }
 
-        // One owner per synthetic root. External edits between transactions are detected;
-        // concurrent out-of-process mutation during a transaction is unsupported.
-        init(root: URL, cacheLimit: Int = 1024) {
+        // One owner per synthetic root. External edits to the active working set or to
+        // segment manifests between transactions are detected. External edits inside
+        // already sealed generations are detected at cold reconstruction or on any full
+        // verification pass, not on every publish; concurrent out-of-process mutation
+        // during a transaction is unsupported.
+        init(root: URL, cacheLimit: Int = 1024, segmentSize: Int = SyntheticShadowArchive.defaultSegmentSize) {
             self.root = root
             self.cacheLimit = max(0, min(cacheLimit, 1024))
+            self.segmentSize = max(1, segmentSize)
         }
 
         private func stamp(_ path: String) -> Stamp? {
@@ -180,72 +266,58 @@ public enum SyntheticShadowArchive {
             return GenerationStamp(manifest: manifest, records: records)
         }
 
-        fileprivate func check(_ generations: [String], id: String, digest: String,
-                               profile: (String, Double) -> Void) throws {
-            let tick = ContinuousClock.now
-            let names = Set(generations)
-            guard claims.keys.allSatisfy(names.contains) else { throw CocoaError(.fileReadCorruptFile) }
-            var current: [String: GenerationStamp] = [:]
-            if generations.count <= cacheLimit {
-                for name in generations { current[name] = stampGeneration(name) }
+        private func birthtimeThenName(_ names: [String]) -> [String] {
+            #if canImport(Darwin)
+            func birth(_ name: String) -> Int64 {
+                var info = stat()
+                guard lstat(root.path + "/" + name, &info) == 0 else { return 0 }
+                return Int64(info.st_birthtimespec.tv_sec) &* 1_000_000_000 &+ Int64(info.st_birthtimespec.tv_nsec)
             }
-            profile("cache_external_check", OfflineResearchVerification.elapsed(tick))
-            if current.count != generations.count || current != stamps || claims.count != names.count {
-                let start = ContinuousClock.now
-                var verified: [String: String] = [:]
-                var verifiedClaims: [String: (String, String)] = [:]
-                for name in generations {
-                    let (identity, hash) = try verify(name, profile: profile)
-                    if let prior = claims[name], prior.0 != identity || prior.1 != hash {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                    if names.count <= cacheLimit { verifiedClaims[name] = (identity, hash) }
-                    if let prior = verified.updateValue(hash, forKey: identity), prior != hash {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                }
-                rebuilds += 1
-                if current.count == generations.count, names.count <= cacheLimit {
-                    stamps = current
-                    digests = verified
-                    claims = verifiedClaims
-                } else {
-                    stamps = [:]
-                    digests = [:]
-                    claims = [:]
-                }
-                profile("cache_rebuild", OfflineResearchVerification.elapsed(start))
-                if let previous = verified[id], previous != digest { throw CocoaError(.fileWriteFileExists) }
-                return
-            }
-            let lookup = ContinuousClock.now
-            if let previous = digests[id], previous != digest {
-                throw CocoaError(.fileWriteFileExists)
-            }
-            profile("conflict", OfflineResearchVerification.elapsed(lookup))
+            return names.sorted { (birth($0), $0) < (birth($1), $1) }
+            #else
+            return names.sorted()
+            #endif
         }
 
-        fileprivate func register(_ name: String, id: String, digest: String) {
-            guard stamps.count < cacheLimit, let stamp = stampGeneration(name) else {
-                stamps = [:]
-                digests = [:]
-                claims = [:]
-                return
+        private func segmentFiles() throws -> [Int: String] {
+            let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            var files: [Int: String] = [:]
+            for entry in entries where entry.hasPrefix("segment_") && entry.hasSuffix(".json") {
+                let digits = entry.dropFirst("segment_".count).dropLast(".json".count)
+                guard let index = Int(digits), index >= 1 else { continue }
+                files[index] = entry
             }
-            stamps[name] = stamp
-            digests[id] = digest
-            claims[name] = (id, digest)
+            return files
         }
 
-        private func verify(_ name: String, profile: (String, Double) -> Void) throws -> (String, String) {
+        /// Loads segment manifests, reusing the validated parse cache when file
+        /// stamps are unchanged. Immutable manifests are only re-read and
+        /// re-validated when missing or externally modified. Chain linkage is
+        /// re-confirmed on every load without I/O.
+        private func loadSegments(files: [Int: String], stamps: [Int: Stamp]) throws -> [Int: ParsedSegment] {
+            var parsed: [Int: ParsedSegment] = [:]
+            var previous = ""
+            for index in files.keys.sorted() {
+                guard index == (parsed.count + 1), let path = files[index] else { throw CocoaError(.fileReadCorruptFile) }
+                if let cached = segments[index], let currentStamp = stamps[index],
+                   currentStamp == segmentStamps[index] {
+                    guard cached.previousSHA256 == previous else { throw CocoaError(.fileReadCorruptFile) }
+                    previous = cached.sha256
+                    parsed[index] = cached
+                    continue
+                }
+                let data = try Data(contentsOf: root.appendingPathComponent(path))
+                let segment = try SyntheticShadowArchive.parseSegment(data, expectedIndex: index, previousSHA256: previous)
+                previous = segment.sha256
+                parsed[index] = segment
+            }
+            return parsed
+        }
+
+        static func verifyStatic(root: URL, name: String) throws -> (String, String) {
             let generation = root.appendingPathComponent(name, isDirectory: true)
-            var tick = ContinuousClock.now
             let raw = try Data(contentsOf: generation.appendingPathComponent("archive_manifest.json"))
-            profile("manifest_read", OfflineResearchVerification.elapsed(tick))
-            tick = .now
             let body = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
-            profile("manifest_parse", OfflineResearchVerification.elapsed(tick))
-            tick = .now
             let payload = try Data(contentsOf: generation.appendingPathComponent("shadow_forecasts.jsonl"))
             guard let body, UUID(uuidString: name) != nil,
                   body["schema_version"] as? String == "aegis_shadow_archive_v2",
@@ -257,8 +329,194 @@ public enum SyntheticShadowArchive {
                   let id = record["record_id"] as? String, !id.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             let digest = SHA256Digest.hex(Data(payload.dropLast()))
             guard body["record_digests"] as? [String: String] == [id: digest] else { throw CocoaError(.fileReadCorruptFile) }
-            profile("historical_integrity", OfflineResearchVerification.elapsed(tick))
             return (id, digest)
+        }
+
+        private func verifyFull(_ name: String) throws -> (recordID: String, recordDigest: String, archiveSHA256: String) {
+            let generation = root.appendingPathComponent(name, isDirectory: true)
+            let payload = try Data(contentsOf: generation.appendingPathComponent("shadow_forecasts.jsonl"))
+            let (id, digest) = try Self.verifyStatic(root: root, name: name)
+            return (id, digest, SHA256Digest.hex(payload))
+        }
+
+        fileprivate func check(_ generations: [String], id: String, digest: String,
+                               profile: (String, Double) -> Void) throws {
+            let tick = ContinuousClock.now
+            let names = Set(generations)
+            let files = (try? segmentFiles()) ?? [:]
+            var parsed: [Int: ParsedSegment] = [:]
+            var membership: [String: Int] = [:]
+            var validLayout = true
+            var currentSegmentStamps: [Int: Stamp] = [:]
+            for (index, path) in files {
+                currentSegmentStamps[index] = stamp(root.path + "/" + path)
+            }
+            do {
+                parsed = try loadSegments(files: files, stamps: currentSegmentStamps)
+                for segment in parsed.values {
+                    for name in segment.generations.keys {
+                        if membership[name] != nil { validLayout = false }
+                        membership[name] = segment.index
+                    }
+                }
+                // Every sealed generation must still exist on disk.
+                if !membership.keys.allSatisfy({ names.contains($0) }) { validLayout = false }
+            } catch {
+                validLayout = false
+            }
+            let active = names.subtracting(membership.keys)
+            var currentStamps: [String: GenerationStamp] = [:]
+            if validLayout {
+                for name in active { currentStamps[name] = stampGeneration(name) }
+            }
+            profile("cache_external_check", OfflineResearchVerification.elapsed(tick))
+            let layoutUnchanged = validLayout
+                && membership == sealedClaims
+                && currentStamps.count == active.count && currentStamps == stamps
+                && currentSegmentStamps.count == files.count && currentSegmentStamps == segmentStamps
+                && claims.count == names.count
+                && claims.keys.allSatisfy(names.contains)
+            if !layoutUnchanged {
+                let start = ContinuousClock.now
+                guard validLayout else {
+                    // Detect inconsistent archive histories: an unparseable or
+                    // non-contiguous segment layout is corruption, not a rebuild cause.
+                    if !files.isEmpty { throw CocoaError(.fileReadCorruptFile) }
+                    // No segment files at all: fall through to a plain full rebuild below.
+                    try rebuild(generations: generations, membership: [:], segments: [:],
+                                files: files, id: id, digest: digest, profile: profile)
+                    profile("cache_rebuild", OfflineResearchVerification.elapsed(start))
+                    if let previous = digests[id], previous != digest { throw CocoaError(.fileWriteFileExists) }
+                    return
+                }
+                try rebuild(generations: generations, membership: membership, segments: parsed,
+                            files: files, id: id, digest: digest, profile: profile)
+                profile("cache_rebuild", OfflineResearchVerification.elapsed(start))
+            }
+            let lookup = ContinuousClock.now
+            if let previous = digests[id], previous != digest {
+                throw CocoaError(.fileWriteFileExists)
+            }
+            profile("conflict", OfflineResearchVerification.elapsed(lookup))
+        }
+
+        private func rebuild(generations: [String], membership: [String: Int], segments: [Int: ParsedSegment],
+                             files: [Int: String], id: String, digest: String,
+                             profile: (String, Double) -> Void) throws {
+            var verified: [String: String] = [:]
+            var verifiedClaims: [String: (String, String)] = [:]
+            for name in generations {
+                let full = try verifyFull(name)
+                if let segmentIndex = membership[name], let segment = segments[segmentIndex],
+                   let entry = segment.generations[name] {
+                    // Sealed constituents are re-validated against their records and
+                    // manifests on every full verification; the segment manifest never
+                    // substitutes for them.
+                    guard entry.recordID == full.recordID && entry.recordDigest == full.recordDigest
+                            && entry.archiveSHA256 == full.archiveSHA256 else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                }
+                if let prior = claims[name], prior.0 != full.recordID || prior.1 != full.recordDigest {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                verifiedClaims[name] = (full.recordID, full.recordDigest)
+                if let prior = verified.updateValue(full.recordDigest, forKey: full.recordID), prior != full.recordDigest {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                profile("historical_integrity", OfflineResearchVerification.elapsed(ContinuousClock.now))
+            }
+            rebuilds += 1
+            var activeStamps: [String: GenerationStamp] = [:]
+            let active = generations.filter { membership[$0] == nil }
+            if active.count <= cacheLimit {
+                for name in active { activeStamps[name] = stampGeneration(name) }
+                guard activeStamps.count == active.count else { throw CocoaError(.fileReadCorruptFile) }
+            }
+            var newSegmentStamps: [Int: Stamp] = [:]
+            for (index, path) in files {
+                guard let fileStamp = stamp(root.path + "/" + path) else { throw CocoaError(.fileReadCorruptFile) }
+                newSegmentStamps[index] = fileStamp
+            }
+            stamps = activeStamps
+            digests = verified
+            claims = verifiedClaims
+            sealedClaims = membership
+            self.segments = segments
+            segmentStamps = newSegmentStamps
+        }
+
+        fileprivate func register(_ name: String, id: String, digest: String) {
+            guard stamps.count < cacheLimit, let stamp = stampGeneration(name) else {
+                stamps = [:]
+                digests = [:]
+                claims = [:]
+                sealedClaims = [:]
+                segmentStamps = [:]
+                segments = [:]
+                return
+            }
+            stamps[name] = stamp
+            digests[id] = digest
+            claims[name] = (id, digest)
+        }
+
+        /// Seals the oldest unsealed generations once the active working set reaches
+        /// the segment size. Every constituent is fully re-verified at seal time.
+        /// Deterministic content makes interrupted sealing idempotently recoverable.
+        fileprivate func sealIfNeeded() throws {
+            // Seal repeatedly: bulk-populated archives can require several
+            // segments in one pass, keeping the active working set bounded.
+            while try sealOnce() {}
+        }
+
+        @discardableResult
+        private func sealOnce() throws -> Bool {
+            let unsealed = claims.keys.filter { sealedClaims[$0] == nil }
+            guard unsealed.count >= segmentSize else { return false }
+            let oldest = birthtimeThenName(Array(unsealed))
+            let selected = Array(oldest.prefix(segmentSize))
+            guard selected.count == segmentSize else { return false }
+            var contents: [String: [String: String]] = [:]
+            var identities: [String: String] = [:]
+            for name in selected {
+                let full = try verifyFull(name)
+                contents[name] = [
+                    "record_id": full.recordID,
+                    "record_digest": full.recordDigest,
+                    "archive_sha256": full.archiveSHA256,
+                ]
+                // Exact replays legitimately share a record identity across
+                // generations; the same identity with different content is a conflict.
+                if let prior = identities.updateValue(full.recordDigest, forKey: full.recordID), prior != full.recordDigest {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+            let nextIndex = (segments.keys.max() ?? 0) + 1
+            let previousSHA = segments[nextIndex - 1].map { $0.sha256 } ?? ""
+            let bytes = try SyntheticShadowArchive.segmentManifestBytes(
+                index: nextIndex, previousSegmentSHA256: previousSHA, generations: contents)
+            // Validate the bytes we are about to publish against the parsed contract.
+            let parsed = try SyntheticShadowArchive.parseSegment(bytes, expectedIndex: nextIndex, previousSHA256: previousSHA)
+            guard parsed.generations.count == segmentSize else { throw CocoaError(.fileReadCorruptFile) }
+            let finalName = SyntheticShadowArchive.segmentFileName(nextIndex)
+            let pending = root.appendingPathComponent("." + finalName + ".pending")
+            let final = root.appendingPathComponent(finalName)
+            try bytes.write(to: pending, options: .atomic)
+            guard (try? Data(contentsOf: pending)) == bytes else {
+                try? FileManager.default.removeItem(at: pending)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try FileManager.default.moveItem(at: pending, to: final)
+            guard let fileStamp = stamp(final.path) else { throw CocoaError(.fileReadCorruptFile) }
+            for name in selected {
+                sealedClaims[name] = nextIndex
+                stamps.removeValue(forKey: name)
+            }
+            segments[nextIndex] = parsed
+            segmentStamps[nextIndex] = fileStamp
+            seals += 1
+            return true
         }
     }
 }

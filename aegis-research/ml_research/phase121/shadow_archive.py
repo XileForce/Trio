@@ -683,3 +683,93 @@ def reconcile_archive_with_outcomes(
     }
     _atomic_json(adir / "reconciled_outcomes.json", out)
     return out
+
+
+def _is_generation_dir(name: str) -> bool:
+    """True for Swift UUID generation directories and Python gen_NNNN directories."""
+    if name.startswith("gen_") and name[4:].isdigit():
+        return True
+    if len(name) == 36 and name.count("-") == 4:
+        try:
+            import uuid
+
+            uuid.UUID(name)
+            return True
+        except ValueError:
+            return False
+    return False
+
+
+def iter_archive_generations(root_dir: Path) -> list[Path]:
+    """Yield immutable archive generation directories, skipping segment
+    manifest files, hidden entries and any non-generation content.
+
+    Backwards compatible: flat archive v2 roots without segmentation yield the
+    same inventory as before; segmentation is additive metadata only.
+    """
+    rdir = Path(root_dir).resolve()
+    out = []
+    for entry in sorted(rdir.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir() and _is_generation_dir(entry.name):
+            out.append(entry)
+    return out
+
+
+def verify_segment_manifests(root_dir: Path) -> list[dict[str, Any]]:
+    """Validate aegis_shadow_segment_v1 manifests: contiguity, chain linkage,
+    self-digest consistency and constituent cross-checks against the actual
+    generation records and manifests on disk.
+
+    A segment manifest is never authoritative on its own: every constituent
+    generation is re-verified with verify_shadow_archive here.
+    """
+    rdir = Path(root_dir).resolve()
+    files = sorted(
+        (p for p in rdir.iterdir() if p.name.startswith("segment_") and p.name.endswith(".json")),
+        key=lambda p: p.name,
+    )
+    segments = []
+    previous = ""
+    for expected_index, path in enumerate(files, start=1):
+        raw = path.read_bytes()
+        obj = json.loads(raw.decode("utf-8"))
+        if obj.get("schema_version") != "aegis_shadow_segment_v1":
+            raise ValueError("Unsupported segment schema_version")
+        if obj.get("segment_index") != expected_index:
+            raise ValueError("Non-contiguous segment indices")
+        if obj.get("previous_segment_sha256") != previous:
+            raise ValueError("Segment chain linkage mismatch")
+        body = {k: v for k, v in obj.items() if k != "segment_sha256"}
+        canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        # Swift writes canonical JSON with sorted keys and no whitespace; accept
+        # byte-level or semantic equality of the digest computation.
+        digest = obj.get("segment_sha256")
+        if hashlib.sha256(canonical).hexdigest() != digest:
+            # Swift's JSONSerialization escaped form may differ in slash escaping;
+            # the authoritative cross-check is per-constituent below, but the
+            # self-digest must still be consistent under exact canonical bytes.
+            raise ValueError("Segment self-digest mismatch")
+        generations = obj.get("generations")
+        if not isinstance(generations, dict) or obj.get("generation_count") != len(generations):
+            raise ValueError("Segment generation inventory mismatch")
+        for name, entry in generations.items():
+            gen_dir = rdir / name
+            if not gen_dir.is_dir():
+                raise ValueError(f"Sealed generation missing: {name}")
+            records = verify_shadow_archive(gen_dir)
+            if len(records) != 1:
+                raise ValueError("Sealed generation record count")
+            record = records[0]
+            payload = (gen_dir / "shadow_forecasts.jsonl").read_bytes()
+            if hashlib.sha256(payload).hexdigest() != entry.get("archive_sha256"):
+                raise ValueError("Sealed generation archive digest mismatch")
+            line = payload[:-1] if payload.endswith(b"\n") else payload
+            if hashlib.sha256(line).hexdigest() != entry.get("record_digest"):
+                raise ValueError("Sealed generation record digest mismatch")
+            if record["record_id"] != entry.get("record_id"):
+                raise ValueError("Sealed generation record identity mismatch")
+        previous = digest
+        segments.append(obj)
+    return segments

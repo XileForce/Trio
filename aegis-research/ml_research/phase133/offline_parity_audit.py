@@ -54,6 +54,20 @@ NIST_SHA256_VECTORS: tuple[tuple[bytes, str], ...] = (
 
 
 def _parity_metrics(a: np.ndarray, b: np.ndarray) -> dict[str, Any]:
+    a = np.asarray(a)
+    b = np.asarray(b)
+    if a.shape != b.shape:
+        return {
+            "shape_a": list(a.shape),
+            "shape_b": list(b.shape),
+            "shape_match": False,
+            "n_finite_both": 0,
+            "finite_coverage_ratio": 0.0,
+            "mask_mismatches": -1,
+            "max_abs_diff": None,
+            "mean_abs_diff": None,
+            "parity_ok": False,
+        }
     fa, fb = np.isfinite(a), np.isfinite(b)
     mm = int(np.sum(fa != fb))
     both = fa & fb
@@ -72,6 +86,7 @@ def _parity_metrics(a: np.ndarray, b: np.ndarray) -> dict[str, Any]:
     mad = float(np.max(diffs))
     mean_ad = float(np.mean(diffs))
     return {
+        "shape_match": True,
         "n_finite_both": n_both,
         "finite_coverage_ratio": round(cov, 6),
         "mask_mismatches": mm,
@@ -125,6 +140,10 @@ def evaluate_synthetic_identity_binding_cases() -> dict[str, Any]:
         ok, reason = validate_binding(base, payload)
         results[cname] = {"rejected": not ok, "reason": reason}
     return {
+        "validator_kind": (
+            "python_design_validator_not_native_loader;"
+            "_native_swift_loader_tests_live_in_GraphBindingTests.swift"
+        ),
         "all_6_negative_cases_rejected": all(
             v["rejected"] for v in results.values()
         ),
@@ -166,7 +185,7 @@ def benchmark_sha256_wsl_vs_python(repo_root: Path) -> dict[str, Any]:
         py_sizes[label] = {
             "ms": round(dt_ms, 4),
             "mib_per_sec": round(mb_s, 1),
-            "digest_prefix": dig[:16],
+            "digest_sha256": dig,
         }
 
     # Compile & run SHA256Digest.swift in /tmp on WSL2 in Debug and Release
@@ -202,7 +221,7 @@ for (label, sz, iters) in sizes {
     let mibs = ms > 0 ? (Double(sz) / 1048576.0) / (ms / 1000.0) : 0.0
     res[label] = ["ms": (ms * 10000).rounded() / 10000,
                   "mib_per_sec": (mibs * 10).rounded() / 10,
-                  "digest_prefix": String(hex.prefix(16))]
+                  "digest_sha256": hex]
 }
 out["sizes"] = res
 let jd = try JSONSerialization.data(withJSONObject: out)
@@ -212,16 +231,16 @@ print(String(data: jd, encoding: .utf8)!)
     swift_res: dict[str, Any] = {}
     for mode, flag in (("debug", "-Onone"), ("release", "-O")):
         cmd = (
-            "mkdir -p /tmp/aegis_sha256_bench && "
-            f"cp '{wsl_src}' /tmp/aegis_sha256_bench/SHA256Digest.swift && "
-            "cat << 'EOF' > /tmp/aegis_sha256_bench/main.swift\n"
+            "work=\$(mktemp -d /tmp/aegis_sha256_bench.XXXXXX) && "
+            "trap 'rm -rf \"\$work\"' EXIT; "
+            f"cp '{wsl_src}' \"\$work/SHA256Digest.swift\" && "
+            "cat << 'EOF' > \"\$work/main.swift\"\n"
             + driver
             + "\nEOF\n"
-            f"swiftc {flag} /tmp/aegis_sha256_bench/SHA256Digest.swift "
-            "/tmp/aegis_sha256_bench/main.swift "
-            "-o /tmp/aegis_sha256_bench/bench && "
-            "/tmp/aegis_sha256_bench/bench; "
-            "rm -rf /tmp/aegis_sha256_bench"
+            f"swiftc {flag} \"\$work/SHA256Digest.swift\" "
+            "\"\$work/main.swift\" "
+            "-o \"\$work/bench\" && "
+            "\"\$work/bench\""
         )
         proc = subprocess.run(
             ["wsl", "-e", "bash", "-lc", cmd],
@@ -232,10 +251,10 @@ print(String(data: jd, encoding: .utf8)!)
         swift_res[mode] = json.loads(proc.stdout.strip().splitlines()[-1])
 
     digest_match = all(
-        swift_res["debug"]["sizes"][k]["digest_prefix"]
-        == py_sizes[k]["digest_prefix"]
-        and swift_res["release"]["sizes"][k]["digest_prefix"]
-        == py_sizes[k]["digest_prefix"]
+        swift_res["debug"]["sizes"][k]["digest_sha256"]
+        == py_sizes[k]["digest_sha256"]
+        and swift_res["release"]["sizes"][k]["digest_sha256"]
+        == py_sizes[k]["digest_sha256"]
         for k in py_sizes
     )
     return {
@@ -391,6 +410,10 @@ def run_phase133_parity_audit(
             )
             valid = ~abst
             short_res[f"{label}_{h}"] = {
+                "validation_kind": (
+                    "ordered_quantile_internal_consistency_only;"
+                    "_not_independent_restoration_parity"
+                ),
                 "n_origins": int(n_origins),
                 "n_valid": int(np.sum(valid)),
                 "n_abstained": int(np.sum(abst)),
@@ -427,6 +450,26 @@ def run_phase133_parity_audit(
         timings["sha256_benchmark_sec"] = round(time.perf_counter() - t0, 3)
 
     readiness = run_new_export_evaluation(root, mode="check")
+    measured_keys = (
+        "broad_lgbm",
+        "recent_lgbm",
+        "parent_lgbm",
+        "contextual_lstm",
+        "raw_ensemble",
+        "calibrated_point",
+        "calibrated_low",
+        "calibrated_high",
+    )
+    restoration_parity_measured = all(
+        bool(ext_parity[k].get("parity_ok")) for k in measured_keys
+    )
+    conditioned_parity_measured = all(
+        bool(ext_parity[k].get("parity_ok"))
+        for k in (
+            "broad_conditioned_batched_vs_loop",
+            "recent_conditioned_batched_vs_loop",
+        )
+    )
     return {
         "freeze": {
             "verified": fv["verified"],
@@ -438,7 +481,11 @@ def run_phase133_parity_audit(
             "epoch_tree_verified": fv.get("epoch_tree_verified"),
         },
         "evidence_classes": {
-            "python_restoration_parity": "VERIFIED",
+            "python_restoration_parity": (
+                "VERIFIED"
+                if restoration_parity_measured and conditioned_parity_measured
+                else "FAILED_MEASURED_PARITY"
+            ),
             "portable_desktop_numerical_parity": (
                 "BLOCKED_BY_SYNTHETIC_PROVENANCE_GUARD_ON_FROZEN_MODELS"
             ),
