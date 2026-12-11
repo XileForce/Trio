@@ -24,6 +24,10 @@ public struct NativeExtendedResearchGraph: Sendable {
 
     public struct Residual: Sendable {
         let booster: Booster
+        /// Identity of the statistical dependency this residual booster is bound to.
+        /// Nil only for legacy synthetic fixtures that predate binding contracts;
+        /// strict graph binding verification rejects unbound residuals.
+        public let dependencyID: String?
         public let imputer: [Double]
         public let mean: [Double]
         public let scale: [Double]
@@ -31,22 +35,24 @@ public struct NativeExtendedResearchGraph: Sendable {
         public let intercept: Double
 
         public init(booster: CompiledLightweightModel, imputer: [Double], mean: [Double], scale: [Double],
-                    coefficients: [Double], intercept: Double) throws {
+                    coefficients: [Double], intercept: Double, dependencyID: String? = nil) throws {
             try self.init(booster: .legacy(booster), width: booster.artifact.featureNames.count,
-                          imputer: imputer, mean: mean, scale: scale, coefficients: coefficients, intercept: intercept)
+                          imputer: imputer, mean: mean, scale: scale, coefficients: coefficients, intercept: intercept,
+                          dependencyID: dependencyID)
         }
 
         public init(point: CompiledResearchPoint, imputer: [Double], mean: [Double], scale: [Double],
-                    coefficients: [Double], intercept: Double) throws {
+                    coefficients: [Double], intercept: Double, dependencyID: String? = nil) throws {
             try self.init(booster: .point(point), width: point.names.count, imputer: imputer, mean: mean,
-                          scale: scale, coefficients: coefficients, intercept: intercept)
+                          scale: scale, coefficients: coefficients, intercept: intercept, dependencyID: dependencyID)
         }
 
         init(booster: Booster, width: Int, imputer: [Double], mean: [Double], scale: [Double],
-             coefficients: [Double], intercept: Double) throws {
+             coefficients: [Double], intercept: Double, dependencyID: String? = nil) throws {
             guard [imputer, mean, scale, coefficients].allSatisfy({ $0.count == width && $0.allSatisfy(\.isFinite) }),
                   scale.allSatisfy({ $0 > 0 }), intercept.isFinite else { throw NativeResearchContractError.graphShape }
             self.booster = booster
+            self.dependencyID = dependencyID
             self.imputer = imputer
             self.mean = mean
             self.scale = scale
@@ -71,9 +77,9 @@ public struct NativeExtendedResearchGraph: Sendable {
     }
 
     public let schema: ResearchFeatureSchema
-    private let independent: [Booster?]
-    private let conditioned: Booster?
-    private let residual: [Residual?]
+    let independent: [Booster?]
+    let conditioned: Booster?
+    let residual: [Residual?]
     private let keep: [Int]
     private let weights: [[Double]]
 
