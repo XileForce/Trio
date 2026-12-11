@@ -48,6 +48,12 @@ public enum GraphBindingError: Error, Equatable, Sendable {
     case unexpectedArtifact(role: String, horizon: Int)
     case unboundLegacyArtifact(role: String, horizon: Int)
     case duplicateBinding(role: String, horizon: Int)
+    case dependencyReceiptMismatch
+    case dependencyIdentityMismatch(String)
+    case projectionMismatch
+    case componentWeightMismatch(horizon: Int)
+    case residualStatisticsMismatch(field: String, horizon: Int)
+    case missingDependency(horizon: Int)
 }
 
 extension NativeExtendedResearchGraph.Booster {

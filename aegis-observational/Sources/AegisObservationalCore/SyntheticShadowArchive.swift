@@ -122,7 +122,15 @@ public enum SyntheticShadowArchive {
         profile("publication", OfflineResearchVerification.elapsed(tick))
         if let writer {
             tick = .now
-            try writer.sealIfNeeded()
+            do {
+                try writer.sealIfNeeded()
+            } catch {
+                // The immutable record is already committed; it is never removed.
+                // Sealing stays pending and is retried idempotently on the next publish.
+                writer.enforceCapacity()
+                throw ArchivePublicationError.recordCommittedSealingPending(
+                    archiveSHA256: archiveDigest, generation: snapshot, reason: String(describing: error))
+            }
             writer.enforceCapacity()
             profile("sealing", OfflineResearchVerification.elapsed(tick))
         }
@@ -136,7 +144,7 @@ public enum SyntheticShadowArchive {
     /// and manifest is fully validated during sealing under the single-writer
     /// contract — never because it carries a self-generated checksum.
     static let segmentSchemaVersion = "aegis_shadow_segment_v1"
-    static let defaultSegmentSize = 512
+    public static let defaultSegmentSize = 512
 
     static func segmentFileName(_ index: Int) -> String {
         String(format: "segment_%04d.json", index)
@@ -225,6 +233,17 @@ public enum SyntheticShadowArchive {
         private var segments: [Int: ParsedSegment] = [:]
         private(set) var rebuilds = 0
         private(set) var seals = 0
+        /// Segment history this writer has observed or was given independently.
+        /// Survives cache invalidation, so deletion of known segments is never
+        /// silently reconstructed as an unsegmented history.
+        private var knownSegmentCount = 0
+        private var knownLastSegmentSHA256 = ""
+        /// Test hook: invoked after a pending segment is written, before it is published.
+        var sealFault: (() throws -> Void)?
+        var inventory: SegmentInventory {
+            SegmentInventory(segmentCount: knownSegmentCount, lastSegmentSHA256: knownLastSegmentSHA256,
+                             sealedGenerationCount: knownSegmentCount * segmentSize)
+        }
         var cacheEntries: Int { stamps.count }
         var sealedGenerationCount: Int { sealedClaims.count }
         var estimatedCachePayloadBytes: Int {
@@ -239,10 +258,15 @@ public enum SyntheticShadowArchive {
         // already sealed generations are detected at cold reconstruction or on any full
         // verification pass, not on every publish; concurrent out-of-process mutation
         // during a transaction is unsupported.
-        init(root: URL, cacheLimit: Int = 1024, segmentSize: Int = SyntheticShadowArchive.defaultSegmentSize) {
+        init(root: URL, cacheLimit: Int = 1024, segmentSize: Int = SyntheticShadowArchive.defaultSegmentSize,
+             expectedInventory: SegmentInventory? = nil) {
             self.root = root
             self.cacheLimit = max(0, min(cacheLimit, 1024))
             self.segmentSize = max(1, segmentSize)
+            if let expectedInventory {
+                knownSegmentCount = expectedInventory.segmentCount
+                knownLastSegmentSHA256 = expectedInventory.lastSegmentSHA256
+            }
         }
 
         private func stamp(_ path: String) -> Stamp? {
@@ -352,6 +376,9 @@ public enum SyntheticShadowArchive {
             for (index, path) in files {
                 currentSegmentStamps[index] = stamp(root.path + "/" + path)
             }
+            if files.count < knownSegmentCount {
+                throw ArchiveIntegrityError.segmentHistoryIncomplete(expectedSegments: knownSegmentCount, foundSegments: files.count)
+            }
             do {
                 parsed = try loadSegments(files: files, stamps: currentSegmentStamps)
                 for segment in parsed.values {
@@ -364,6 +391,9 @@ public enum SyntheticShadowArchive {
                 if !membership.keys.allSatisfy({ names.contains($0) }) { validLayout = false }
             } catch {
                 validLayout = false
+            }
+            if validLayout, knownSegmentCount > 0, parsed[knownSegmentCount]?.sha256 != knownLastSegmentSHA256 {
+                throw ArchiveIntegrityError.segmentInventoryMismatch
             }
             let active = names.subtracting(membership.keys)
             var currentStamps: [String: GenerationStamp] = [:]
@@ -445,6 +475,10 @@ public enum SyntheticShadowArchive {
             sealedClaims = membership
             self.segments = segments
             segmentStamps = newSegmentStamps
+            if let last = segments.keys.max(), let segment = segments[last] {
+                knownSegmentCount = last
+                knownLastSegmentSHA256 = segment.sha256
+            }
         }
 
         fileprivate func register(_ name: String, id: String, digest: String) {
@@ -518,6 +552,7 @@ public enum SyntheticShadowArchive {
                 try? FileManager.default.removeItem(at: pending)
                 throw CocoaError(.fileWriteUnknown)
             }
+            try sealFault?()
             try FileManager.default.moveItem(at: pending, to: final)
             guard let fileStamp = stamp(final.path) else { throw CocoaError(.fileReadCorruptFile) }
             for name in selected {
@@ -526,8 +561,147 @@ public enum SyntheticShadowArchive {
             }
             segments[nextIndex] = parsed
             segmentStamps[nextIndex] = fileStamp
+            knownSegmentCount = nextIndex
+            knownLastSegmentSHA256 = parsed.sha256
             seals += 1
             return true
         }
+    }
+}
+
+/// Independently retained synthetic receipt of a segmented archive's history.
+/// A caller that keeps this value outside the archive can detect deletion of
+/// trailing segments or of the entire segment history; without it, such
+/// deletion is indistinguishable from a shorter or legacy unsegmented history.
+public struct SegmentInventory: Codable, Equatable, Sendable {
+    public let segmentCount: Int
+    public let lastSegmentSHA256: String
+    public let sealedGenerationCount: Int
+
+    public init(segmentCount: Int, lastSegmentSHA256: String, sealedGenerationCount: Int) {
+        self.segmentCount = segmentCount
+        self.lastSegmentSHA256 = lastSegmentSHA256
+        self.sealedGenerationCount = sealedGenerationCount
+    }
+}
+
+public enum ArchiveIntegrityError: Error, Equatable, Sendable {
+    case segmentHistoryIncomplete(expectedSegments: Int, foundSegments: Int)
+    case segmentInventoryMismatch
+    case segmentLayout(String)
+    case segmentSizeOutOfBounds(index: Int, count: Int)
+    case duplicateSegmentMembership(String)
+    case missingSealedGeneration(String)
+    case sealedConstituentMismatch(String)
+    case conflictingRecordIdentity(String)
+    case corruptGeneration(String)
+    case unexpectedLink(String)
+}
+
+public enum ArchivePublicationError: Error, Equatable, Sendable {
+    /// The immutable record was committed at `generation`; segment sealing did
+    /// not complete and remains pending. Nothing was rolled back or deleted.
+    case recordCommittedSealingPending(archiveSHA256: String, generation: String, reason: String)
+}
+
+public struct ArchiveIntegrityReport: Equatable, Sendable {
+    public enum Status: String, Sendable {
+        /// Every record, manifest and segment verified, and the segment history
+        /// matches an independently retained inventory.
+        case verifiedAgainstIndependentInventory
+        /// Every record, manifest and segment verified; no independent inventory
+        /// was supplied, so deletion of trailing segments cannot be excluded.
+        case consistentWithoutIndependentInventory
+        /// No segment manifests and no inventory: a legacy unsegmented archive
+        /// cannot be distinguished from one whose entire segment history was
+        /// removed. Records verified; history completeness UNVERIFIED.
+        case unsegmentedHistoryUnverified
+    }
+
+    public let status: Status
+    public let generationCount: Int
+    public let sealedGenerationCount: Int
+    public let segmentCount: Int
+    public let inventory: SegmentInventory?
+}
+
+extension SyntheticShadowArchive {
+    /// Bounded, read-only full-integrity verification of a synthetic research
+    /// archive: one pass over every generation and segment manifest. Any
+    /// corruption throws; nothing is regenerated, rewritten or deleted.
+    public static func verifyIntegrity(root: URL, expectedInventory: SegmentInventory? = nil,
+                                       maxSegmentSize: Int = defaultSegmentSize) throws -> ArchiveIntegrityReport {
+        let fm = FileManager.default
+        let entries = try fm.contentsOfDirectory(atPath: root.path)
+        func isLink(_ name: String) -> Bool {
+            ((try? fm.attributesOfItem(atPath: root.appendingPathComponent(name).path)[.type]) as? FileAttributeType) == .typeSymbolicLink
+        }
+        var generations: [String: (recordID: String, recordDigest: String, archiveSHA256: String)] = [:]
+        var identities: [String: String] = [:]
+        for name in entries where !name.hasPrefix(".") && UUID(uuidString: name) != nil {
+            guard !isLink(name) else { throw ArchiveIntegrityError.unexpectedLink(name) }
+            for file in ["archive_manifest.json", "shadow_forecasts.jsonl"] where isLink(name + "/" + file) {
+                throw ArchiveIntegrityError.unexpectedLink(name + "/" + file)
+            }
+            let id: String, digest: String
+            do { (id, digest) = try Writer.verifyStatic(root: root, name: name) } catch {
+                throw ArchiveIntegrityError.corruptGeneration(name)
+            }
+            let payload = try Data(contentsOf: root.appendingPathComponent(name).appendingPathComponent("shadow_forecasts.jsonl"))
+            if let prior = identities.updateValue(digest, forKey: id), prior != digest {
+                throw ArchiveIntegrityError.conflictingRecordIdentity(id)
+            }
+            generations[name] = (id, digest, SHA256Digest.hex(payload))
+        }
+        var segmentFiles: [Int: String] = [:]
+        for name in entries where name.hasPrefix("segment_") && name.hasSuffix(".json") {
+            guard !isLink(name) else { throw ArchiveIntegrityError.unexpectedLink(name) }
+            guard let index = Int(name.dropFirst("segment_".count).dropLast(".json".count)), index >= 1,
+                  segmentFileName(index) == name else { throw ArchiveIntegrityError.segmentLayout(name) }
+            segmentFiles[index] = name
+        }
+        var previous = ""
+        var members = Set<String>()
+        var lastSHA = ""
+        let ordered = segmentFiles.keys.sorted()
+        guard ordered == Array(stride(from: 1, through: ordered.count, by: 1)) else {
+            throw ArchiveIntegrityError.segmentLayout("non_contiguous")
+        }
+        for index in ordered {
+            let data = try Data(contentsOf: root.appendingPathComponent(segmentFiles[index]!))
+            let segment: ParsedSegment
+            do { segment = try parseSegment(data, expectedIndex: index, previousSHA256: previous) } catch {
+                throw ArchiveIntegrityError.segmentLayout(segmentFiles[index]!)
+            }
+            guard (1...maxSegmentSize).contains(segment.generations.count) else {
+                throw ArchiveIntegrityError.segmentSizeOutOfBounds(index: index, count: segment.generations.count)
+            }
+            for (name, entry) in segment.generations {
+                guard members.insert(name).inserted else { throw ArchiveIntegrityError.duplicateSegmentMembership(name) }
+                guard let actual = generations[name] else { throw ArchiveIntegrityError.missingSealedGeneration(name) }
+                guard actual.recordID == entry.recordID, actual.recordDigest == entry.recordDigest,
+                      actual.archiveSHA256 == entry.archiveSHA256 else {
+                    throw ArchiveIntegrityError.sealedConstituentMismatch(name)
+                }
+            }
+            previous = segment.sha256
+            lastSHA = segment.sha256
+        }
+        let observed = SegmentInventory(segmentCount: ordered.count, lastSegmentSHA256: lastSHA,
+                                        sealedGenerationCount: members.count)
+        let status: ArchiveIntegrityReport.Status
+        if let expectedInventory {
+            guard ordered.count >= expectedInventory.segmentCount else {
+                throw ArchiveIntegrityError.segmentHistoryIncomplete(expectedSegments: expectedInventory.segmentCount,
+                                                                    foundSegments: ordered.count)
+            }
+            guard observed == expectedInventory else { throw ArchiveIntegrityError.segmentInventoryMismatch }
+            status = .verifiedAgainstIndependentInventory
+        } else {
+            status = ordered.isEmpty ? .unsegmentedHistoryUnverified : .consistentWithoutIndependentInventory
+        }
+        return ArchiveIntegrityReport(status: status, generationCount: generations.count,
+                                      sealedGenerationCount: members.count, segmentCount: ordered.count,
+                                      inventory: observed)
     }
 }

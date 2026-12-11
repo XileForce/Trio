@@ -80,8 +80,8 @@ public struct NativeExtendedResearchGraph: Sendable {
     let independent: [Booster?]
     let conditioned: Booster?
     let residual: [Residual?]
-    private let keep: [Int]
-    private let weights: [[Double]]
+    let keep: [Int]
+    let weights: [[Double]]
 
     public init(schema: ResearchFeatureSchema, independent: [CompiledLightweightModel?],
                 conditioned: CompiledLightweightModel?, residual: [Residual?], keep: [Bool], weights: [[Double]]) throws {

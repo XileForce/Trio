@@ -233,4 +233,191 @@ final class SegmentedArchiveTests: XCTestCase {
         XCTAssertThrowsError(try publish("post-edit", root: root, writer: writer))
         try original.write(to: payload, options: .atomic)
     }
+
+    // MARK: Phase 1.34A history-loss and integrity boundaries
+
+    private func sortedSegments(_ root: URL) -> [String] { segmentFiles(root).sorted() }
+
+    private func remove(_ name: String, _ root: URL) throws {
+        try FileManager.default.removeItem(at: root.appendingPathComponent(name))
+    }
+
+    func testRemovalOfFirstSegmentRejected() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(6, root: root, writer: writer)
+        try remove(sortedSegments(root)[0], root)
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root))
+        XCTAssertThrowsError(try publish("late", root: root, writer: writer))
+        XCTAssertThrowsError(try publish("late", root: root, writer: SyntheticShadowArchive.Writer(root: root, segmentSize: 2)))
+    }
+
+    func testRemovalOfIntermediateSegmentRejected() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(6, root: root, writer: writer)
+        try remove(sortedSegments(root)[1], root)
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentLayout("non_contiguous"))
+        }
+        XCTAssertThrowsError(try publish("late", root: root, writer: SyntheticShadowArchive.Writer(root: root, segmentSize: 2)))
+    }
+
+    func testRemovalOfNewestSegmentNeedsIndependentInventory() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(6, root: root, writer: writer)
+        let retained = writer.inventory
+        XCTAssertEqual(retained.segmentCount, 3)
+        XCTAssertEqual(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: retained).status,
+                       .verifiedAgainstIndependentInventory)
+        try remove(sortedSegments(root)[2], root)
+        // The writer that observed the history detects the loss.
+        XCTAssertThrowsError(try publish("late", root: root, writer: writer)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentHistoryIncomplete(expectedSegments: 3, foundSegments: 2))
+        }
+        // A cold writer given the retained inventory detects it too.
+        let cold = SyntheticShadowArchive.Writer(root: root, segmentSize: 2, expectedInventory: retained)
+        XCTAssertThrowsError(try publish("late", root: root, writer: cold))
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: retained)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentHistoryIncomplete(expectedSegments: 3, foundSegments: 2))
+        }
+        // Without independent evidence the loss is undetectable; status says so explicitly.
+        let report = try SyntheticShadowArchive.verifyIntegrity(root: root)
+        XCTAssertEqual(report.status, .consistentWithoutIndependentInventory)
+        XCTAssertEqual(report.segmentCount, 2)
+    }
+
+    func testRemovalOfAllSegmentsIsNotSilentlyDowngraded() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(4, root: root, writer: writer)
+        let retained = writer.inventory
+        for name in sortedSegments(root) { try remove(name, root) }
+        XCTAssertThrowsError(try publish("late", root: root, writer: writer)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentHistoryIncomplete(expectedSegments: 2, foundSegments: 0))
+        }
+        let cold = SyntheticShadowArchive.Writer(root: root, segmentSize: 2, expectedInventory: retained)
+        XCTAssertThrowsError(try publish("late", root: root, writer: cold))
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: retained))
+        XCTAssertEqual(try SyntheticShadowArchive.verifyIntegrity(root: root).status, .unsegmentedHistoryUnverified)
+        XCTAssertEqual(generationDirs(root).count, 4, "original records are preserved")
+    }
+
+    func testInconsistentExpectedInventoryRejected() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(4, root: root, writer: writer)
+        let wrong = SegmentInventory(segmentCount: 2, lastSegmentSHA256: String(repeating: "0", count: 64),
+                                     sealedGenerationCount: 4)
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: wrong)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentInventoryMismatch)
+        }
+        let cold = SyntheticShadowArchive.Writer(root: root, segmentSize: 2, expectedInventory: wrong)
+        XCTAssertThrowsError(try publish("late", root: root, writer: cold)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentInventoryMismatch)
+        }
+    }
+
+    func testLegitimateLegacyUnsegmentedArchive() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for i in 0..<3 { _ = try publish("legacy\(i)", root: root) }
+        let report = try SyntheticShadowArchive.verifyIntegrity(root: root)
+        XCTAssertEqual(report.status, .unsegmentedHistoryUnverified)
+        XCTAssertEqual(report.generationCount, 3)
+        let empty = SegmentInventory(segmentCount: 0, lastSegmentSHA256: "", sealedGenerationCount: 0)
+        XCTAssertEqual(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: empty).status,
+                       .verifiedAgainstIndependentInventory)
+        XCTAssertNoThrow(try publish("next", root: root, writer: SyntheticShadowArchive.Writer(root: root, segmentSize: 8)))
+    }
+
+    func testFullIntegrityDetectsEveryCorruptionClass() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(3, root: root, writer: writer)
+        XCTAssertEqual(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: writer.inventory).status,
+                       .verifiedAgainstIndependentInventory)
+        let segment = try SyntheticShadowArchive.parseSegment(
+            Data(contentsOf: root.appendingPathComponent(sortedSegments(root)[0])), expectedIndex: 1, previousSHA256: "")
+        let sealed = segment.generations.keys.sorted()[0]
+        let active = generationDirs(root).first { segment.generations[$0] == nil }!
+        for (generation, file) in [(sealed, "shadow_forecasts.jsonl"), (sealed, "archive_manifest.json"),
+                                   (active, "shadow_forecasts.jsonl"), (active, "archive_manifest.json")] {
+            let path = root.appendingPathComponent(generation).appendingPathComponent(file)
+            let original = try Data(contentsOf: path)
+            var mutated = original
+            mutated[mutated.startIndex + 5] ^= 0x01
+            try mutated.write(to: path)
+            XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root), "\(file) of \(generation == sealed ? "sealed" : "active")")
+            try original.write(to: path)
+        }
+        let segmentPath = root.appendingPathComponent(sortedSegments(root)[0])
+        let original = try Data(contentsOf: segmentPath)
+        try Data(original.dropLast(2)).write(to: segmentPath)
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root))
+        try original.write(to: segmentPath)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(sealed))
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .missingSealedGeneration(sealed))
+        }
+    }
+
+    func testWarmPublicationDoesNotRecheckSealedPayloads() throws {
+        // Documented boundary: warm publication trusts unchanged sealed segments;
+        // sealed constituent edits are caught by verifyIntegrity or cold reconstruction.
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        try fill(2, root: root, writer: writer)
+        let sealed = generationDirs(root)[0]
+        let path = root.appendingPathComponent(sealed).appendingPathComponent("shadow_forecasts.jsonl")
+        var data = try Data(contentsOf: path)
+        data[data.startIndex + 5] ^= 0x01
+        try data.write(to: path)
+        XCTAssertNoThrow(try publish("warm", root: root, writer: writer))
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root))
+        XCTAssertThrowsError(try publish("cold", root: root, writer: SyntheticShadowArchive.Writer(root: root, segmentSize: 2)))
+    }
+
+    func testSegmentSizeBoundEnforced() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try fill(2, root: root, writer: SyntheticShadowArchive.Writer(root: root, segmentSize: 2))
+        XCTAssertThrowsError(try SyntheticShadowArchive.verifyIntegrity(root: root, maxSegmentSize: 1)) { error in
+            XCTAssertEqual(error as? ArchiveIntegrityError, .segmentSizeOutOfBounds(index: 1, count: 2))
+        }
+    }
+
+    func testSealingFailureReportsCommittedRecordAndRecovers() throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SyntheticShadowArchive.Writer(root: root, segmentSize: 2)
+        _ = try publish("r0", root: root, writer: writer)
+        struct InjectedStorageFailure: Error {}
+        writer.sealFault = { throw InjectedStorageFailure() }
+        var committedGeneration: String?
+        XCTAssertThrowsError(try publish("r1", root: root, writer: writer)) { error in
+            guard case let .recordCommittedSealingPending(_, generation, _)? = error as? ArchivePublicationError else {
+                return XCTFail("expected recordCommittedSealingPending, got \(error)")
+            }
+            committedGeneration = generation
+        }
+        let generation = try XCTUnwrap(committedGeneration)
+        XCTAssertTrue(generationDirs(root).contains(generation), "committed record is not deleted")
+        XCTAssertEqual(segmentFiles(root).count, 0)
+        XCTAssertEqual(try SyntheticShadowArchive.verifyIntegrity(root: root).generationCount, 2)
+        // Identical replay of the committed record is accepted, not a conflict.
+        writer.sealFault = nil
+        XCTAssertNoThrow(try publish("r1", root: root, writer: writer))
+        XCTAssertEqual(segmentFiles(root).count, 1, "pending sealing completes idempotently")
+        XCTAssertEqual(try SyntheticShadowArchive.verifyIntegrity(root: root, expectedInventory: writer.inventory).status,
+                       .verifiedAgainstIndependentInventory)
+    }
 }

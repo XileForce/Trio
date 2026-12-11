@@ -55,6 +55,39 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+RESIDUAL_WIDTH = len(SUBSET)
+
+
+def write_numerical_dependencies(contract, contract_sha, horizons):
+    """Trusted synthetic numerical specification (independent of the loader).
+
+    Binds residual statistics, imputation, scaling, projection, intercepts and
+    horizon component weights to the contract's manifest, graph and generation.
+    """
+    residuals = [{
+        "horizonMinutes": h,
+        "residualDependencyID": DEPENDENCY_ID,
+        "imputer": [0.0] * RESIDUAL_WIDTH,
+        "mean": [0.0] * RESIDUAL_WIDTH,
+        "scale": [1.0] * RESIDUAL_WIDTH,
+        "coefficients": [0.01] * RESIDUAL_WIDTH,
+        "intercept": 0.0,
+    } for h in horizons]
+    spec = {
+        "version": "aegis.graph_numerical_dependencies.v1",
+        "manifestID": contract["manifestID"],
+        "graphID": contract["graphID"],
+        "generation": contract["generation"],
+        "contractSHA256": contract_sha,
+        "horizons": horizons,
+        "keepIndices": [i for i, k in enumerate(KEEP) if k],
+        "componentWeights": [[0.4, 0.3, 0.3] for _ in horizons],
+        "residuals": residuals,
+    }
+    data = write_json(ROOT / "numerical_dependencies_v1.json", spec)
+    (ROOT / "numerical_dependencies_v1.receipt").write_text(sha(data) + "\n")
+
+
 def main():
     ROOT.mkdir(parents=True, exist_ok=True)
     artifacts = {
@@ -123,6 +156,7 @@ def main():
         "contractSHA256": sha(contract_bytes),
     }
     write_json(ROOT / "meta.json", meta)
+    write_numerical_dependencies(contract, sha(contract_bytes), horizons)
     print("wrote fixture set; contract sha256:", sha(contract_bytes))
 
 

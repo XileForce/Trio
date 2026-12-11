@@ -18,3 +18,7 @@ aegis-research/tests/fixtures/evidence_contract_cases_v1.json text eol=lf
 aegis-observational/Tests/Fixtures/evidence_contract_cases_v1.json text eol=lf
 aegis-research/native_reference_kit/phase130_v2/*.json text eol=lf
 aegis-observational/Tests/Fixtures/native_contract_phase128_v1.json text eol=lf
+# Phase 1.34A: checksum-sensitive graph-binding and segment-archive fixtures.
+aegis-observational/Tests/Fixtures/graph_binding_v1/*.json text eol=lf
+aegis-observational/Tests/Fixtures/graph_binding_v1/*.receipt text eol=lf
+aegis-research/tests/fixtures/segment_archive_v1/** text eol=lf

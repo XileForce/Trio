@@ -717,59 +717,141 @@ def iter_archive_generations(root_dir: Path) -> list[Path]:
     return out
 
 
-def verify_segment_manifests(root_dir: Path) -> list[dict[str, Any]]:
-    """Validate aegis_shadow_segment_v1 manifests: contiguity, chain linkage,
-    self-digest consistency and constituent cross-checks against the actual
-    generation records and manifests on disk.
+SEGMENT_SCHEMA_VERSION = "aegis_shadow_segment_v1"
+MAX_SEGMENT_SIZE = 512
 
-    A segment manifest is never authoritative on its own: every constituent
-    generation is re-verified with verify_shadow_archive here.
+
+def _segment_index_from_name(name: str) -> int:
+    stem = name[len("segment_"):-len(".json")]
+    if not stem.isdigit() or name != f"segment_{int(stem):04d}.json" or int(stem) < 1:
+        raise ValueError(f"Unsafe or malformed segment filename: {name!r}")
+    return int(stem)
+
+
+def _reject_links(rdir: Path) -> None:
+    for entry in rdir.iterdir():
+        if entry.is_symlink():
+            raise ValueError(f"Unexpected filesystem link: {entry.name}")
+        if entry.is_dir() and _is_generation_dir(entry.name):
+            for child in entry.iterdir():
+                if child.is_symlink():
+                    raise ValueError(f"Unexpected filesystem link: {entry.name}/{child.name}")
+
+
+def verify_segment_manifests(
+    root_dir: Path,
+    expected_inventory: dict[str, Any] | None = None,
+    max_segment_size: int = MAX_SEGMENT_SIZE,
+) -> list[dict[str, Any]]:
+    """Validate aegis_shadow_segment_v1 manifests: schema, filenames, contiguity,
+    chain linkage, self-digest, size bounds, unique membership, and constituent
+    cross-checks against the actual generation records and manifests on disk.
+
+    A segment manifest is never authoritative on its own: every generation in
+    the archive is re-verified with verify_shadow_archive, and record identity
+    is checked globally (identical replay accepted, conflicting duplicates
+    rejected). When an independently retained `expected_inventory`
+    (segmentCount, lastSegmentSHA256, sealedGenerationCount) is supplied, missing
+    or substituted segment history is rejected.
     """
     rdir = Path(root_dir).resolve()
-    files = sorted(
-        (p for p in rdir.iterdir() if p.name.startswith("segment_") and p.name.endswith(".json")),
-        key=lambda p: p.name,
-    )
+    _reject_links(rdir)
+    actual: dict[str, tuple[str, str, str]] = {}
+    identities: dict[str, str] = {}
+    for gen_dir in iter_archive_generations(rdir):
+        records = verify_shadow_archive(gen_dir)
+        if len(records) != 1:
+            raise ValueError(f"Generation record count: {gen_dir.name}")
+        payload = (gen_dir / "shadow_forecasts.jsonl").read_bytes()
+        line = payload[:-1] if payload.endswith(b"\n") else payload
+        record_id = records[0]["record_id"]
+        record_digest = hashlib.sha256(line).hexdigest()
+        prior = identities.setdefault(record_id, record_digest)
+        if prior != record_digest:
+            raise ValueError(f"Conflicting duplicate record identity: {record_id}")
+        actual[gen_dir.name] = (record_id, record_digest, hashlib.sha256(payload).hexdigest())
+
+    files = {}
+    for p in rdir.iterdir():
+        if p.name.startswith("segment_") and p.name.endswith(".json"):
+            files[_segment_index_from_name(p.name)] = p
+    indices = sorted(files)
+    if indices != list(range(1, len(indices) + 1)):
+        raise ValueError("Non-contiguous segment indices")
     segments = []
     previous = ""
-    for expected_index, path in enumerate(files, start=1):
-        raw = path.read_bytes()
-        obj = json.loads(raw.decode("utf-8"))
-        if obj.get("schema_version") != "aegis_shadow_segment_v1":
+    members: set[str] = set()
+    for index in indices:
+        obj = json.loads(files[index].read_bytes().decode("utf-8"))
+        if obj.get("schema_version") != SEGMENT_SCHEMA_VERSION:
             raise ValueError("Unsupported segment schema_version")
-        if obj.get("segment_index") != expected_index:
-            raise ValueError("Non-contiguous segment indices")
+        if obj.get("segment_index") != index:
+            raise ValueError("Segment index does not match filename")
         if obj.get("previous_segment_sha256") != previous:
             raise ValueError("Segment chain linkage mismatch")
         body = {k: v for k, v in obj.items() if k != "segment_sha256"}
         canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        # Swift writes canonical JSON with sorted keys and no whitespace; accept
-        # byte-level or semantic equality of the digest computation.
         digest = obj.get("segment_sha256")
         if hashlib.sha256(canonical).hexdigest() != digest:
-            # Swift's JSONSerialization escaped form may differ in slash escaping;
-            # the authoritative cross-check is per-constituent below, but the
-            # self-digest must still be consistent under exact canonical bytes.
             raise ValueError("Segment self-digest mismatch")
         generations = obj.get("generations")
         if not isinstance(generations, dict) or obj.get("generation_count") != len(generations):
             raise ValueError("Segment generation inventory mismatch")
+        if not 1 <= len(generations) <= max_segment_size:
+            raise ValueError(f"Segment size out of bounds: {files[index].name}")
         for name, entry in generations.items():
-            gen_dir = rdir / name
-            if not gen_dir.is_dir():
+            if not _is_generation_dir(name) or "/" in name or "\\" in name:
+                raise ValueError(f"Unsafe generation path in segment: {name!r}")
+            if name in members:
+                raise ValueError(f"Duplicate segment membership: {name}")
+            members.add(name)
+            if name not in actual:
                 raise ValueError(f"Sealed generation missing: {name}")
-            records = verify_shadow_archive(gen_dir)
-            if len(records) != 1:
-                raise ValueError("Sealed generation record count")
-            record = records[0]
-            payload = (gen_dir / "shadow_forecasts.jsonl").read_bytes()
-            if hashlib.sha256(payload).hexdigest() != entry.get("archive_sha256"):
+            record_id, record_digest, archive_sha = actual[name]
+            if archive_sha != entry.get("archive_sha256"):
                 raise ValueError("Sealed generation archive digest mismatch")
-            line = payload[:-1] if payload.endswith(b"\n") else payload
-            if hashlib.sha256(line).hexdigest() != entry.get("record_digest"):
+            if record_digest != entry.get("record_digest"):
                 raise ValueError("Sealed generation record digest mismatch")
-            if record["record_id"] != entry.get("record_id"):
+            if record_id != entry.get("record_id"):
                 raise ValueError("Sealed generation record identity mismatch")
         previous = digest
         segments.append(obj)
+
+    if expected_inventory is not None:
+        if len(segments) < int(expected_inventory.get("segmentCount", -1)):
+            raise ValueError("Segment history incomplete relative to expected inventory")
+        observed = {
+            "segmentCount": len(segments),
+            "lastSegmentSHA256": previous,
+            "sealedGenerationCount": len(members),
+        }
+        if observed != {k: expected_inventory.get(k) for k in observed}:
+            raise ValueError("Segment history inconsistent with expected inventory")
     return segments
+
+
+def verify_segmented_archive(
+    root_dir: Path,
+    expected_inventory: dict[str, Any] | None = None,
+    max_segment_size: int = MAX_SEGMENT_SIZE,
+) -> dict[str, Any]:
+    """Full read-only integrity verification with an explicit history status.
+
+    Status values mirror the Swift ArchiveIntegrityReport:
+    verified_against_independent_inventory, consistent_without_independent_inventory,
+    unsegmented_history_unverified (a legacy unsegmented archive cannot be
+    distinguished from one whose entire segment history was removed).
+    """
+    segments = verify_segment_manifests(root_dir, expected_inventory, max_segment_size)
+    if expected_inventory is not None:
+        status = "verified_against_independent_inventory"
+    elif segments:
+        status = "consistent_without_independent_inventory"
+    else:
+        status = "unsegmented_history_unverified"
+    return {
+        "status": status,
+        "segment_count": len(segments),
+        "generation_count": len(iter_archive_generations(Path(root_dir))),
+        "sealed_generation_count": sum(s["generation_count"] for s in segments),
+    }
