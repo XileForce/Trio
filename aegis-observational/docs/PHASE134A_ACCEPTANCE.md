@@ -130,7 +130,7 @@ raw transformations kept separate from unsupported model representations.
 | macOS observational Swift (staged synthetic Core ML fixtures) | 166 | 0 | 0 |
 | macOS telemetry Swift | 3 | 0 | 0 |
 | iPhone 17 simulator, iOS 26.5 | 166 | 0 | 0 |
-| Python portable archive, integrity and parity | ? | 0 | 0 |
+| Python portable archive, integrity and parity | 39 | 0 | 7 |
 | Scratch `core.autocrlf=true` fixture integrity | 28 files | 0 | — |
 | Research isolation (files outside `aegis-*` and `.gitattributes`; HealthKit/insulin additions) | 0 | 0 | — |
 
