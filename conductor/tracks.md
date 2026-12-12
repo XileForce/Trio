@@ -107,3 +107,7 @@
 ---
 - [x] **Track: Phase 1.35 & 2AF — Research Baseline Acceptance and Independent Validation Readiness**
   *Link: [./tracks/phase1_35_2af_baseline_acceptance_20261211/index.md](./tracks/phase1_35_2af_baseline_acceptance_20261211/index.md)*
+
+---
+- [x] **Track: Phase 1.36A — Portable Regression Closure**
+  *Link: [./tracks/phase1_36a_portable_regression_closure_20261211/index.md](./tracks/phase1_36a_portable_regression_closure_20261211/index.md)*

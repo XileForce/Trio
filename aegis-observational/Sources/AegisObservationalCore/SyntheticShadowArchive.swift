@@ -7,6 +7,10 @@ import Glibc
 import Musl
 #endif
 
+public enum ArchiveFilesystemError: Error, Sendable, Equatable {
+    case unsupportedPlatform
+}
+
 public enum SyntheticShadowArchive {
     private static let publicationLock = NSLock()
 
@@ -52,6 +56,8 @@ public enum SyntheticShadowArchive {
         guard rootDirectory >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { close(rootDirectory) }
         guard flock(rootDirectory, LOCK_EX | LOCK_NB) == 0 else { throw CocoaError(.fileWriteFileExists) }
+        #else
+        throw ArchiveFilesystemError.unsupportedPlatform
         #endif
         let recordDigest = SHA256Digest.hex(line)
         var tick = ContinuousClock.now
@@ -288,7 +294,8 @@ public enum SyntheticShadowArchive {
                          size: Int64(info.st_size), changedSeconds: Int64(info.st_ctim.tv_sec),
                          changedNanoseconds: Int64(info.st_ctim.tv_nsec))
             #else
-            return nil  // Unsupported platform: no stamps, so the cache always fully re-verifies.
+            // Unsupported platform fails closed before reconstruction in publish().
+            return nil
             #endif
         }
 
