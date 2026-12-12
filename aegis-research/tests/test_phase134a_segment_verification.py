@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -170,9 +173,25 @@ def test_symlinked_generation_rejected(archive, tmp_path):
     gen = iter_archive_generations(archive)[0]
     moved = tmp_path / "elsewhere"
     shutil.move(str(gen), moved)
-    gen.symlink_to(moved, target_is_directory=True)
-    with pytest.raises(ValueError, match="link"):
-        verify_segment_manifests(archive)
+    is_junction = False
+    try:
+        gen.symlink_to(moved, target_is_directory=True)
+    except OSError as exc:
+        if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(gen), str(moved)],
+                check=True,
+                capture_output=True,
+            )
+            is_junction = True
+        else:
+            raise
+    try:
+        with pytest.raises(ValueError, match="link"):
+            verify_segment_manifests(archive)
+    finally:
+        if is_junction and gen.exists():
+            os.rmdir(gen)
 
 
 def test_corrupted_generation_manifest_rejected(archive):

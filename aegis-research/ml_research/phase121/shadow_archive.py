@@ -728,14 +728,31 @@ def _segment_index_from_name(name: str) -> int:
     return int(stem)
 
 
+def _is_symlink_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junc = getattr(path, "is_junction", None)
+    if callable(is_junc) and is_junc():
+        return True
+    try:
+        attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+        if attrs & 0x400:
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _reject_links(rdir: Path) -> None:
     for entry in rdir.iterdir():
-        if entry.is_symlink():
+        if _is_symlink_or_junction(entry):
             raise ValueError(f"Unexpected filesystem link: {entry.name}")
         if entry.is_dir() and _is_generation_dir(entry.name):
             for child in entry.iterdir():
-                if child.is_symlink():
-                    raise ValueError(f"Unexpected filesystem link: {entry.name}/{child.name}")
+                if _is_symlink_or_junction(child):
+                    raise ValueError(
+                        f"Unexpected filesystem link: {entry.name}/{child.name}"
+                    )
 
 
 def verify_segment_manifests(

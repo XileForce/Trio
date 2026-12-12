@@ -63,6 +63,14 @@ final class SegmentedArchiveBenchTests: XCTestCase {
         print("SEGMENT_BENCH \(String(decoding: data, as: UTF8.self))")
     }
 
+    private func withAutoreleasePool<T>(_ body: () throws -> T) rethrows -> T {
+        #if canImport(ObjectiveC)
+        return try autoreleasepool(invoking: body)
+        #else
+        return try body()
+        #endif
+    }
+
     /// Fresh-process memory isolation: one population per process
     /// (AEGIS_PHASE134A_MEMORY_POP=<population dir>).
     func testFreshProcessArchiveMemory() throws {
@@ -74,7 +82,7 @@ final class SegmentedArchiveBenchTests: XCTestCase {
         var writerSlot: SyntheticShadowArchive.Writer? = SyntheticShadowArchive.Writer(root: root)
         unowned let writer = writerSlot!
         let start = ContinuousClock.now
-        try autoreleasepool {
+        try withAutoreleasePool {
             _ = try SyntheticShadowArchive.publish(record: ["record_id": "mem-cold", "evidence_classification": "synthetic_fixture"],
                                                    id: "mem-cold", root: root, writer: writer)
         }
@@ -85,7 +93,7 @@ final class SegmentedArchiveBenchTests: XCTestCase {
         #endif
         report["post_reconstruction_after_allocator_relief_rss_bytes"] = rss()
         for i in 0..<11 {
-            try autoreleasepool {
+            try withAutoreleasePool {
                 _ = try SyntheticShadowArchive.publish(record: ["record_id": "mem-warm-\(i)", "evidence_classification": "synthetic_fixture"],
                                                        id: "mem-warm-\(i)", root: root, writer: writer)
             }
