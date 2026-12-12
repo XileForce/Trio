@@ -60,7 +60,7 @@ public struct SyntheticIntegratedResearch {
         Observation(minute: -30, glucoseMgDl: 103),
     ]
 
-    private struct Example: Decodable {
+    struct Example: Decodable {
         let id: String
         let raw: [Double?]
         let packed: [Float]
@@ -114,12 +114,12 @@ public struct SyntheticIntegratedResearch {
         let files: [String: Entry]
     }
 
-    private let examples: [Example]
+    let examples: [Example]
     private let trees: [CompiledLightweightModel]
     private let treeDocument: TreeDocument
     private let treeSHA: String
     private let models: [String: MLModel]
-    private let fixtures: URL
+    let fixtures: URL
     public let initialization: [String: Double]
 
     public init(fixtures: URL) throws {
@@ -206,19 +206,23 @@ public struct SyntheticIntegratedResearch {
         try require(verified == Set(files), "missing model package files")
     }
 
-    private static func load(fixtures: URL, precision: String) throws -> MLModel {
+    static func load(fixtures: URL, precision: String, computeUnits: MLComputeUnits = .cpuOnly) throws -> MLModel {
         try verifyArtifact(fixtures: fixtures, precision: precision)
         let package = fixtures.appendingPathComponent("\(architecture)_\(precision).mlpackage")
         let compiled = try MLModel.compileModel(at: package)
         defer { try? FileManager.default.removeItem(at: compiled) }
         let config = MLModelConfiguration()
-        config.computeUnits = .cpuOnly
+        config.computeUnits = computeUnits
         return try MLModel(contentsOf: compiled, configuration: config)
     }
 
     public func predictPreparedContext(_ packed: [Float], precision: String) throws -> [Double] {
         try Self.require(packed.count == 288 * 38 && packed.allSatisfy(\.isFinite), "Core ML input shape or values")
         guard let model = models[precision] else { throw SyntheticResearchError.invalidFixture("model unavailable") }
+        return try Self.predict(model: model, packed: packed)
+    }
+
+    static func predict(model: MLModel, packed: [Float]) throws -> [Double] {
         let input = try MLMultiArray(shape: [1, 288, 38], dataType: .float32)
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in
             _ = buffer.initialize(from: packed)

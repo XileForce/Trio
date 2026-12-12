@@ -1,5 +1,6 @@
 """Phase 1.34A: Python verification of the compact Swift-written segmented
 archive fixture (tests/fixtures/segment_archive_v1). Synthetic data only."""
+
 from __future__ import annotations
 
 import hashlib
@@ -60,14 +61,18 @@ def _write_generation(root: Path, record: dict) -> Path:
         "schema_version": "aegis_shadow_archive_v2",
         "snapshot_id": name,
         "record_count": 1,
-        "record_digests": {record["record_id"]: hashlib.sha256(line).hexdigest()},
+        "record_digests": {
+            record["record_id"]: hashlib.sha256(line).hexdigest()
+        },
         "archive_sha256": hashlib.sha256(payload).hexdigest(),
         "healthkit_write_prohibited": True,
         "treatment_authority": False,
         "provenance_note": "self_generated_checksum_integrity_only",
     }
     (gen / "shadow_forecasts.jsonl").write_bytes(payload)
-    (gen / "archive_manifest.json").write_bytes(json.dumps(manifest, sort_keys=True).encode())
+    (gen / "archive_manifest.json").write_bytes(
+        json.dumps(manifest, sort_keys=True).encode()
+    )
     return gen
 
 
@@ -84,11 +89,17 @@ def test_swift_written_fixture_verifies_with_inventory(archive, inventory):
     assert report["status"] == "verified_against_independent_inventory"
     assert report["segment_count"] == 3
     assert report["generation_count"] == 7
-    assert verify_segmented_archive(archive)["status"] == "consistent_without_independent_inventory"
+    assert (
+        verify_segmented_archive(archive)["status"]
+        == "consistent_without_independent_inventory"
+    )
 
 
 def test_identical_replay_accepted(archive):
-    ids = [json.loads((g / "shadow_forecasts.jsonl").read_text())["record_id"] for g in iter_archive_generations(archive)]
+    ids = [
+        json.loads((g / "shadow_forecasts.jsonl").read_text())["record_id"]
+        for g in iter_archive_generations(archive)
+    ]
     assert ids.count("swift-record-0") == 2
     verify_segment_manifests(archive)
 
@@ -122,7 +133,10 @@ def test_all_segments_removed(archive, inventory):
         path.unlink()
     with pytest.raises(ValueError, match="incomplete"):
         verify_segment_manifests(archive, inventory)
-    assert verify_segmented_archive(archive)["status"] == "unsegmented_history_unverified"
+    assert (
+        verify_segmented_archive(archive)["status"]
+        == "unsegmented_history_unverified"
+    )
 
 
 def test_inconsistent_inventory_rejected(archive, inventory):
@@ -136,9 +150,19 @@ def test_legacy_unsegmented_archive(tmp_path):
     root.mkdir()
     for gen in iter_archive_generations(FIXTURE)[:2]:
         shutil.copytree(gen, root / gen.name)
-    assert verify_segmented_archive(root)["status"] == "unsegmented_history_unverified"
-    empty = {"segmentCount": 0, "lastSegmentSHA256": "", "sealedGenerationCount": 0}
-    assert verify_segmented_archive(root, empty)["status"] == "verified_against_independent_inventory"
+    assert (
+        verify_segmented_archive(root)["status"]
+        == "unsegmented_history_unverified"
+    )
+    empty = {
+        "segmentCount": 0,
+        "lastSegmentSHA256": "",
+        "sealedGenerationCount": 0,
+    }
+    assert (
+        verify_segmented_archive(root, empty)["status"]
+        == "verified_against_independent_inventory"
+    )
 
 
 def test_segment_size_bound(archive):
@@ -149,7 +173,10 @@ def test_segment_size_bound(archive):
 def test_duplicate_membership_rejected(archive):
     first = json.loads(_segments(archive)[0].read_text())
     name, entry = next(iter(first["generations"].items()))
-    _resign_segment(_segments(archive)[1], lambda obj: obj["generations"].update({name: entry}))
+    _resign_segment(
+        _segments(archive)[1],
+        lambda obj: obj["generations"].update({name: entry}),
+    )
     with pytest.raises(ValueError, match="Duplicate segment membership"):
         verify_segment_manifests(archive)
 
@@ -158,6 +185,7 @@ def test_unsafe_generation_path_rejected(archive):
     def mutate(obj):
         name, entry = obj["generations"].popitem()
         obj["generations"]["../" + name] = entry
+
     _resign_segment(_segments(archive)[-1], mutate)
     with pytest.raises(ValueError, match="Unsafe generation path"):
         verify_segment_manifests(archive)
@@ -205,7 +233,9 @@ def test_corrupted_generation_manifest_rejected(archive):
 
 
 def test_resigned_constituent_contradicts_segment(archive):
-    sealed = next(iter(json.loads(_segments(archive)[0].read_text())["generations"]))
+    sealed = next(
+        iter(json.loads(_segments(archive)[0].read_text())["generations"])
+    )
     gen = archive / sealed
     rec = json.loads((gen / "shadow_forecasts.jsonl").read_text())
     rec["bench_index"] = 12345
@@ -214,6 +244,8 @@ def test_resigned_constituent_contradicts_segment(archive):
     new.rename(gen)
     manifest = json.loads((gen / "archive_manifest.json").read_text())
     manifest["snapshot_id"] = sealed
-    (gen / "archive_manifest.json").write_text(json.dumps(manifest, sort_keys=True))
+    (gen / "archive_manifest.json").write_text(
+        json.dumps(manifest, sort_keys=True)
+    )
     with pytest.raises(ValueError, match="digest mismatch"):
         verify_segment_manifests(archive)

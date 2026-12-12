@@ -1,6 +1,10 @@
 import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 
 public enum SyntheticShadowArchive {
@@ -43,7 +47,7 @@ public enum SyntheticShadowArchive {
         let fm = FileManager.default
         try Task.checkCancellation()
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        #if canImport(Darwin)
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         let rootDirectory = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard rootDirectory >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { close(rootDirectory) }
@@ -275,8 +279,16 @@ public enum SyntheticShadowArchive {
             guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
             return Stamp(inode: UInt64(info.st_ino), device: Int64(info.st_dev), size: info.st_size,
                          changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanoseconds: Int64(info.st_ctimespec.tv_nsec))
+            #elseif canImport(Glibc) || canImport(Musl)
+            // POSIX equivalent: non-following lstat, regular file only, inode/device
+            // identity, size and nanosecond status-change time (st_ctim).
+            var info = stat()
+            guard lstat(path, &info) == 0, (UInt32(info.st_mode) & 0o170000) == 0o100000 else { return nil }
+            return Stamp(inode: UInt64(truncatingIfNeeded: info.st_ino), device: Int64(truncatingIfNeeded: info.st_dev),
+                         size: Int64(info.st_size), changedSeconds: Int64(info.st_ctim.tv_sec),
+                         changedNanoseconds: Int64(info.st_ctim.tv_nsec))
             #else
-            return nil
+            return nil  // Unsupported platform: no stamps, so the cache always fully re-verifies.
             #endif
         }
 
@@ -285,6 +297,9 @@ public enum SyntheticShadowArchive {
             #if canImport(Darwin)
             var info = stat()
             guard lstat(base, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+            #elseif canImport(Glibc) || canImport(Musl)
+            var info = stat()
+            guard lstat(base, &info) == 0, (UInt32(info.st_mode) & 0o170000) == 0o040000 else { return nil }
             #endif
             guard let manifest = stamp(base + "/archive_manifest.json"),
                   let records = stamp(base + "/shadow_forecasts.jsonl") else { return nil }
@@ -299,6 +314,16 @@ public enum SyntheticShadowArchive {
                 return Int64(info.st_birthtimespec.tv_sec) &* 1_000_000_000 &+ Int64(info.st_birthtimespec.tv_nsec)
             }
             return names.sorted { (birth($0), $0) < (birth($1), $1) }
+            #elseif canImport(Glibc) || canImport(Musl)
+            // Linux stat exposes no birth time; the generation directory's status-change
+            // time is set when it is renamed into place (publication) and its contents are
+            // immutable afterwards. Ties and missing entries order by name.
+            func published(_ name: String) -> Int64 {
+                var info = stat()
+                guard lstat(root.path + "/" + name, &info) == 0 else { return 0 }
+                return Int64(info.st_ctim.tv_sec) &* 1_000_000_000 &+ Int64(info.st_ctim.tv_nsec)
+            }
+            return names.sorted { (published($0), $0) < (published($1), $1) }
             #else
             return names.sorted()
             #endif

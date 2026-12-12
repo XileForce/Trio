@@ -32,10 +32,13 @@ final class IsolationTests: XCTestCase {
             "SwiftUI",
             "AegisObservationalCore",
             "Darwin",
+            "Glibc",
+            "Musl",
             "UIKit",
         ]
         let scopedImports = [
             "Sources/AegisObservationalCore/SyntheticIntegratedResearch.swift": "CoreML",
+            "Sources/AegisObservationalCore/SyntheticComputeUnitComparison.swift": "CoreML",
             "Sources/AegisObservationalHarness/SyntheticResearchView.swift": "Charts",
             "Sources/AegisObservationalCore/SHA256Digest.swift": "CryptoKit",
             "SyntheticResearchApp/App.swift": "AegisObservationalHarness",

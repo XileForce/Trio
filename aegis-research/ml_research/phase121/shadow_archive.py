@@ -686,7 +686,7 @@ def reconcile_archive_with_outcomes(
 
 
 def _is_generation_dir(name: str) -> bool:
-    """True for Swift UUID generation directories and Python gen_NNNN directories."""
+    """True for Swift UUID and Python gen_NNNN generation directories."""
     if name.startswith("gen_") and name[4:].isdigit():
         return True
     if len(name) == 36 and name.count("-") == 4:
@@ -723,7 +723,11 @@ MAX_SEGMENT_SIZE = 512
 
 def _segment_index_from_name(name: str) -> int:
     stem = name[len("segment_"):-len(".json")]
-    if not stem.isdigit() or name != f"segment_{int(stem):04d}.json" or int(stem) < 1:
+    if (
+        not stem.isdigit()
+        or name != f"segment_{int(stem):04d}.json"
+        or int(stem) < 1
+    ):
         raise ValueError(f"Unsafe or malformed segment filename: {name!r}")
     return int(stem)
 
@@ -760,7 +764,8 @@ def verify_segment_manifests(
     expected_inventory: dict[str, Any] | None = None,
     max_segment_size: int = MAX_SEGMENT_SIZE,
 ) -> list[dict[str, Any]]:
-    """Validate aegis_shadow_segment_v1 manifests: schema, filenames, contiguity,
+    """Validate aegis_shadow_segment_v1 manifests: schema, filenames,
+    contiguity,
     chain linkage, self-digest, size bounds, unique membership, and constituent
     cross-checks against the actual generation records and manifests on disk.
 
@@ -768,7 +773,8 @@ def verify_segment_manifests(
     the archive is re-verified with verify_shadow_archive, and record identity
     is checked globally (identical replay accepted, conflicting duplicates
     rejected). When an independently retained `expected_inventory`
-    (segmentCount, lastSegmentSHA256, sealedGenerationCount) is supplied, missing
+    (segmentCount, lastSegmentSHA256, sealedGenerationCount) is supplied,
+    missing
     or substituted segment history is rejected.
     """
     rdir = Path(root_dir).resolve()
@@ -785,8 +791,11 @@ def verify_segment_manifests(
         record_digest = hashlib.sha256(line).hexdigest()
         prior = identities.setdefault(record_id, record_digest)
         if prior != record_digest:
-            raise ValueError(f"Conflicting duplicate record identity: {record_id}")
-        actual[gen_dir.name] = (record_id, record_digest, hashlib.sha256(payload).hexdigest())
+            raise ValueError(
+                f"Conflicting duplicate record identity: {record_id}"
+            )
+        archive_sha = hashlib.sha256(payload).hexdigest()
+        actual[gen_dir.name] = (record_id, record_digest, archive_sha)
 
     files = {}
     for p in rdir.iterdir():
@@ -807,12 +816,16 @@ def verify_segment_manifests(
         if obj.get("previous_segment_sha256") != previous:
             raise ValueError("Segment chain linkage mismatch")
         body = {k: v for k, v in obj.items() if k != "segment_sha256"}
-        canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        canonical = json.dumps(
+            body, sort_keys=True, separators=(",", ":")
+        ).encode()
         digest = obj.get("segment_sha256")
         if hashlib.sha256(canonical).hexdigest() != digest:
             raise ValueError("Segment self-digest mismatch")
         generations = obj.get("generations")
-        if not isinstance(generations, dict) or obj.get("generation_count") != len(generations):
+        if not isinstance(generations, dict) or obj.get(
+            "generation_count"
+        ) != len(generations):
             raise ValueError("Segment generation inventory mismatch")
         if not 1 <= len(generations) <= max_segment_size:
             raise ValueError(f"Segment size out of bounds: {files[index].name}")
@@ -836,14 +849,18 @@ def verify_segment_manifests(
 
     if expected_inventory is not None:
         if len(segments) < int(expected_inventory.get("segmentCount", -1)):
-            raise ValueError("Segment history incomplete relative to expected inventory")
+            raise ValueError(
+                "Segment history incomplete relative to expected inventory"
+            )
         observed = {
             "segmentCount": len(segments),
             "lastSegmentSHA256": previous,
             "sealedGenerationCount": len(members),
         }
         if observed != {k: expected_inventory.get(k) for k in observed}:
-            raise ValueError("Segment history inconsistent with expected inventory")
+            raise ValueError(
+                "Segment history inconsistent with expected inventory"
+            )
     return segments
 
 
@@ -855,11 +872,14 @@ def verify_segmented_archive(
     """Full read-only integrity verification with an explicit history status.
 
     Status values mirror the Swift ArchiveIntegrityReport:
-    verified_against_independent_inventory, consistent_without_independent_inventory,
+    verified_against_independent_inventory,
+    consistent_without_independent_inventory,
     unsegmented_history_unverified (a legacy unsegmented archive cannot be
     distinguished from one whose entire segment history was removed).
     """
-    segments = verify_segment_manifests(root_dir, expected_inventory, max_segment_size)
+    segments = verify_segment_manifests(
+        root_dir, expected_inventory, max_segment_size
+    )
     if expected_inventory is not None:
         status = "verified_against_independent_inventory"
     elif segments:

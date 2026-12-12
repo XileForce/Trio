@@ -27,3 +27,21 @@ Because neither Xcode 26.6 nor Xcode 27.0 RC includes an iPhone Duo simulator pr
 - **Numerical Precision:** Preserve FP32 as the reference parity baseline (`<= 1e-5` / existing tolerances); keep FP16 strictly comparison-only.
 - **System Constraints:** Measure warm/cold latency, peak RSS / memory pressure, energy impact, thermal throttling, `FileProtectionType.complete` behavior under locked-device state, iOS background execution time limits, and long-duration segmented archive reconstruction RSS (`> 8,064` generations).
 - **iPhone Duo Adaptive UI:** Validate layout, readability, and state isolation across both cover (folded) and inner (unfolded) display geometries within Trio's research/observational boundary.
+
+## 3. Phase 1.36 update — hardware and Neural Engine validation requirements
+
+Requirements only. No deployment package, signing configuration or physical-device
+installation exists. Never use the owner's active treatment device.
+
+| Requirement | What must be measured | Phase 1.36 macOS/simulator evidence |
+|---|---|---|
+| CPU-only numerical reference | FP32 `.cpuOnly` outputs vs independent Python references (limit 0.001); FP16 comparison-only (limit 0.05) | Reference loader asserted `.cpuOnly`; `SyntheticComputeUnitComparison` reports per-policy differences |
+| Accelerator attribution | Which compute device actually ran each layer, via Xcode Instruments (Core ML template) and the Core ML performance report on physical hardware | `ACCELERATOR_EXECUTION_NOT_MEASURED`; a requested policy is not proof of execution |
+| Energy | Energy impact at representative synthetic workloads (single origin, batched origins, archive reconstruction) | NOT_MEASURED |
+| Cold initialization and warm inference | Release build, per stage, on physical hardware | macOS only: 606 ms cold, 4.43 / 4.63 ms warm median / p95 (Phase 1.34) |
+| Peak process memory | Fresh-process peak RSS and memory-pressure behavior | macOS only: 242 MB fresh-process peak at 8,064 generations (Phase 1.34A) |
+| Thermal behavior | Sustained synthetic workload thermal state and throttling | NOT_MEASURED |
+| Locked-device storage protection | `FileProtectionType.complete` read/write while locked | Simulator cannot report protection state |
+| Background execution constraints | Background task time limits, suspension during publication or sealing | NOT_MEASURED |
+| Long-duration archive reconstruction | Cold reconstruction time and RSS beyond 8,064 generations on device storage | macOS only |
+| Duo-specific display behavior | Folded and unfolded layouts, transitions, safe areas, size classes, state preservation | See Phase 1.36 acceptance report |
