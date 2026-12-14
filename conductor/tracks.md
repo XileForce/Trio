@@ -172,3 +172,7 @@
 ---
 - [x] **Track: Phase 1.50 — Native Historical Feature Preparation**
   *Link: [./tracks/phase1_50_native_historical_feature_preparation_20261214/index.md](./tracks/phase1_50_native_historical_feature_preparation_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.51 — Personalized Historical Input Acceptance**
+  *Link: [./tracks/phase1_51_personalized_historical_input_acceptance_20261214/index.md](./tracks/phase1_51_personalized_historical_input_acceptance_20261214/index.md)*

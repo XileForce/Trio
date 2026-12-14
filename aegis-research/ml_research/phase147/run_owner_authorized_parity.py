@@ -114,7 +114,15 @@ def evaluate_preprocessing_acceptance(
     expected_origins: int,
     tolerance: float = 1e-6,
 ) -> dict[str, Any]:
-    """Enforce shape, finiteness, mask, and tolerance for preprocessing."""
+    """Enforce shape, finiteness, binary mask, and tolerance."""
+    if expected_origins <= 0:
+        return {
+            "status": "PREPROCESSING_PARITY_FAIL",
+            "max_abs_error": None,
+            "mask_mismatches": None,
+            "total_cells": 0,
+            "reasons": [f"INVALID_EXPECTED_ORIGINS:{expected_origins}"],
+        }
     expected_shape = (int(expected_origins), 288, 38)
     reasons: list[str] = []
     if packed_swift.shape != expected_shape:
@@ -145,12 +153,16 @@ def evaluate_preprocessing_acceptance(
             "total_cells": int(packed_swift.size),
             "reasons": reasons,
         }
+    sw_masks = packed_swift[:, :, 19:]
+    py_masks = packed_python[:, :, 19:]
+    if not np.all((sw_masks == 0.0) | (sw_masks == 1.0)):
+        reasons.append("NONBINARY_SWIFT_OBSERVATION_MASK")
+    if not np.all((py_masks == 0.0) | (py_masks == 1.0)):
+        reasons.append("NONBINARY_PYTHON_OBSERVATION_MASK")
     val_diff = float(
         np.max(np.abs(packed_swift[:, :, :19] - packed_python[:, :, :19]))
     )
-    mask_mismatches = int(
-        np.sum(packed_swift[:, :, 19:] != packed_python[:, :, 19:])
-    )
+    mask_mismatches = int(np.sum(sw_masks != py_masks))
     if not np.isfinite(val_diff):
         reasons.append("NONFINITE_PREPROCESSING_ERROR_METRIC")
     elif val_diff > tolerance:
@@ -205,10 +217,15 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
     if len(ref_man.get("component_identities", [])) != 11:
         raise ValueError("Expected 11 components in reference manifest")
     origin_ids = list(ref_man["origin_ids"])
-    if len(origin_ids) != 32:
+    if len(origin_ids) != 32 or int(ref_man.get("n_origins", -1)) != 32:
         raise ValueError(
             f"Expected bounded 32-origin inventory, got {len(origin_ids)}"
         )
+    expected_origin_binding = _sha256_bytes(
+        "\n".join(origin_ids).encode("utf-8")
+    )
+    if ref_man.get("origin_binding_sha256") != expected_origin_binding:
+        raise ValueError("Reference manifest origin_binding_sha256 mismatch")
     conv_manifest_sha256 = _sha256_file(
         conv_dir / "conversion_provenance_manifest.json"
     )
@@ -560,15 +577,20 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
         staged_sc_path = bdir / "contextual_lstm.sidecar.json"
         staged_sc = json.loads(staged_sc_path.read_text(encoding="utf-8"))
         conv_lstm_entry = conv_man["components"]["contextual_lstm"]
-        if (
-            conv_lstm_entry.get("sidecar_sha256")
-            and conv_lstm_entry["sidecar_sha256"]
-            != _sha256_file(staged_sc_path)
-        ):
-            raise ValueError("LSTM sidecar provenance digest mismatch")
-        staged_sc["sourceSidecarSHA256"] = conv_lstm_entry.get(
-            "sidecar_sha256"
-        )
+        req_src_sc = conv_lstm_entry.get("source_sidecar_sha256")
+        req_drv_sc = conv_lstm_entry.get("derived_sidecar_sha256")
+        if not req_src_sc or not req_drv_sc:
+            raise ValueError(
+                "Missing required LSTM sidecar provenance fields "
+                "(source_sidecar_sha256 / derived_sidecar_sha256)"
+            )
+        src_sc_path = ep / "lstm/model.sidecar.json"
+        if not src_sc_path.is_file() or _sha256_file(src_sc_path) != req_src_sc:
+            raise ValueError("LSTM source_sidecar_sha256 mismatch")
+        if _sha256_file(staged_sc_path) != req_drv_sc:
+            raise ValueError("LSTM derived_sidecar_sha256 mismatch")
+        staged_sc["sourceSidecarSHA256"] = req_src_sc
+        staged_sc["derivedSidecarSHA256"] = req_drv_sc
         staged_sc["channelRoles"] = swift_roles
         staged_sc["channelStats"] = swift_stats
         staged_sc_bytes = json.dumps(
