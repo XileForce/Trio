@@ -551,6 +551,7 @@ public enum PhysicalHardwareProfile {
     }
 
     private static func readBattery(since origin: ContinuousClock.Instant) -> BatteryReading? {
+        #if os(macOS)
         let sampleStart = ContinuousClock.now
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
@@ -584,6 +585,9 @@ public enum PhysicalHardwareProfile {
             isCharging: isCharging,
             sampleDurationSeconds: sampleDuration
         )
+        #else
+        return nil
+        #endif
     }
 
     // MARK: - Suite
@@ -809,6 +813,7 @@ public enum PhysicalHardwareProfile {
     }
 
     public static func detectInstrumentsCapability() -> InstrumentsCapability {
+        #if os(macOS)
         func runTool(_ path: String, _ args: [String]) -> (status: Int32, stdout: String) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -836,6 +841,14 @@ public enum PhysicalHardwareProfile {
             hasCoreMLTemplate: hasCoreML,
             summary: summary
         )
+        #else
+        return InstrumentsCapability(
+            available: false,
+            developerDirectory: "iOS",
+            hasCoreMLTemplate: false,
+            summary: "xctrace unavailable on iOS. MLComputePlan placement is not observed execution."
+        )
+        #endif
     }
 
     private static func loadCases(_ fixtures: URL) throws -> [FixtureCase] {
@@ -872,6 +885,7 @@ public enum PhysicalHardwareProfile {
     }
 
     private static func runChild(_ args: [String]) throws -> Data {
+        #if os(macOS)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         process.arguments = args
@@ -887,6 +901,11 @@ public enum PhysicalHardwareProfile {
             ])
         }
         return data
+        #else
+        throw NSError(domain: "PhysicalHardwareProfile", code: -1, userInfo: [
+            NSLocalizedDescriptionKey: "child process execution unavailable on iOS",
+        ])
+        #endif
     }
 
     private static func summary(_ values: [Double]) -> LatencySummary {

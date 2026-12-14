@@ -3,20 +3,21 @@
 **Branch:** `aegis` (baseline `4339ecbc332412098cf96a4bf5b00ec0631d6729`)  
 **Hardware:** Physical MacBook Pro, Apple M5 Pro (18-core CPU, 20-core GPU, 16-core Neural Engine, 24 GB unified memory)  
 **OS / Toolchains:** macOS 27.2.1 (Build `26B8132`), Swift 6.4.2 (`swiftlang-6.4.2.1.9`), Python 3.12.12 (`.venv`), Restic 0.20.0  
-**Developer Directory:** `/Library/Developer/CommandLineTools` (Full Xcode not yet installed)
+**Developer Directory:** `/Applications/Xcode.app/Contents/Developer` (Xcode 27.2, Build `27B52`)
 
 ---
 
 ## 1. Stage A — Xcode & Simulator Status
 
-Verification commands executed on host:
-- `xcode-select -p` -> `/Library/Developer/CommandLineTools`
-- `xcodebuild -version` / `xcodebuild -showsdks` -> error: requires full Xcode (`Xcode.app` absent from `/Applications` and Spotlight).
-- `xcrun simctl list ...` / `xcrun xctrace list templates` -> unavailable (`simctl` and `xctrace` are not present in Command Line Tools).
-- `swift test` on `aegis-observational` -> fails compiling `AegisObservationalHarness` due to missing `SwiftUIMacros` plugin (`SwiftUIMacros.StateMacro`).
-- `swift test` on `aegis-telemetry` -> fails compiling `TelemetryTests.swift` due to missing `XCTest` module in Command Line Tools.
-
-Unattended Xcode installation was not attempted because Mac App Store / Apple Developer portal download requires interactive owner authentication. Full Xcode, SwiftUI macro plugin, XCTest bundles, Instruments (`xctrace`), iPhone 17 simulator, and Official iPhone Duo simulator remain **owner-dependent**.
+Verification commands executed on host after Xcode installation:
+- `xcode-select -p` -> `/Applications/Xcode.app/Contents/Developer`
+- `xcodebuild -version` -> `Xcode 27.2` (Build `27B52`)
+- `xcodebuild -showsdks` -> `macosx27.2`, `iphoneos27.2`, `iphonesimulator27.2` (plus tvOS, visionOS, watchOS, DriverKit 27.2)
+- `xcrun simctl list runtimes` -> `iOS 27.2 (27.2 - 24B8117)`
+- `xcrun simctl list devicetypes` -> lists `iPhone Duo` (`com.apple.CoreSimulator.SimDeviceType.iPhone-Duo`) and `iPhone 17` (`com.apple.CoreSimulator.SimDeviceType.iPhone-17`)
+- `xcrun simctl list devices available` -> `iPhone 17` (`0ADAAB66-E091-4EA8-960C-306FD1C64B26`) available; `xcrun simctl create "iPhone Duo" com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2` failed with `SimError` code 403 (`Incompatible device` for iOS 27.2 runtime).
+- `xcrun xctrace list templates` -> available, including `Core ML`, `Core AI`, `Allocations`, `Leaks`, `Power Profiler`, `CPU Profiler`, `Time Profiler`.
+- `SwiftUIMacros` and `XCTest`: available and verified via `swift test` and `xcodebuild test`.
 
 ---
 
@@ -48,10 +49,13 @@ Unattended Xcode installation was not attempted because Mac App Store / Apple De
 
 ## 3. Stage C — Apple-Native Regression Status
 
+- **macOS `AegisObservationalTests` (`swift test` with `AEGIS_INTEGRATED_FIXTURES`):** **170 executed, 0 skipped, 0 failed** (4.023s; includes all 168 baseline tests + 2 new/updated `ComputeUnitComparisonTests` tests).
+- **macOS `AegisTelemetryTests` (`swift test`):** **3 executed, 0 skipped, 0 failed** (0.004s).
+- **iOS Simulator `AegisObservationalTests` (`iPhone 17`, iOS 27.2, `xcodebuild test -scheme AegisObservational-Package`):** **170 executed, 165 passed, 5 skipped (fixture-env-gated inside simulator sandbox), 0 failed** (`** TEST SUCCEEDED **`, 135.96s). Fixed `#if os(macOS)` guards in `PhysicalHardwareProfile.swift` and `iOS 17.4` availability check in `AegisSyntheticHarness/main.swift` for iOS Simulator compatibility.
+- **Official `iPhone Duo` Simulator:** **UNAVAILABLE** (`com.apple.CoreSimulator.SimDeviceType.iPhone-Duo` rejected by `iOS 27.2` runtime with `SimError` 403 `Incompatible device`).
 - **Release `AegisSyntheticHarness` (`AegisObservationalCore` + `AegisSyntheticHarness`):** Built cleanly in Debug and Release (`swift build -c release --product AegisSyntheticHarness`).
 - **Full-scale synthetic prediction digest (`--point-scale`):** `3129d7cc4d22fd75981224d9195c6177297468f2b621989edad7710e9e5f566e` (exact match; 2 graphs, 194 boosters, 5,840 trees, 356,240 compiled nodes, 22,288,564 bytes, cold 467.5 ms, warm median 3.56 ms).
 - **Hardware-profile suite (`--hardware-profile --mode suite`):** `fp32` and `fp16` cold (`NUMERICAL_PARITY_PASS`) and warm (`NUMERICAL_PARITY_PASS`) complete with 0 errors.
-- **XCTest bundles (`AegisObservationalTests` 168+ tests, `AegisTelemetryTests` 3 tests, iPhone 17 / Duo simulators):** **NOT_EXECUTED** (blocked on full Xcode installation for `XCTest`, `SwiftUIMacros`, and `simctl`).
 
 ---
 
@@ -119,7 +123,7 @@ Retained heap (`mallocInUseBytes`) scales modestly with generation metadata (1.1
 
 ## 6. Stage F — Physical Hardware Profiling
 
-- **F1 (Accelerator attribution):** `xctrace` unavailable without full Xcode; `MLComputePlan` previously established `ios18.lstm` unsupported on Neural Engine. Runtime attribution remains `ACCELERATOR_EXECUTION_NOT_MEASURED`.
+- **F1 (Accelerator attribution):** `xcrun xctrace` is available (`Core ML` template present), but `DevToolsSecurity -status` reported `Developer mode is currently disabled`, blocking non-interactive `xctrace record` launches. `MLComputePlan` previously established `ios18.lstm` unsupported on Neural Engine. Runtime attribution remains `ACCELERATOR_EXECUTION_NOT_MEASURED`.
 - **F2 (Energy measurement):** Improved `measureEnergy` to use monotonic `ContinuousClock`, validate `ExternalConnected == false`, `IsCharging == false`, signed `Amperage < 0`, and account for `ioreg` sampling overhead (`0.870s`). Host MacBook was connected to AC power (`charging`, 94%), so energy remains `ENERGY_DIFFERENCE_INCONCLUSIVE` (`external_or_charging`).
 
 ---
@@ -165,9 +169,9 @@ Known frozen baseline: receipt `94afb3a35848ae8c92d1bd5972509ae3330697245d7c27e9
 ## 8. Dispositions & Retained Invariants
 
 ```text
-Xcode environment: BLOCKED_ON_OWNER_XCODE_INSTALL (CommandLineTools only; full Xcode/SwiftUIMacros/XCTest/simctl/xctrace absent)
-Official Duo simulator: UNAVAILABLE_NO_XCODE
-Apple-native XCTest: NOT_EXECUTED_NO_XCODE (AegisSyntheticHarness Release verified; XCTest bundles require full Xcode)
+Xcode environment: VERIFIED (Xcode 27.2 Build 27B52, macOS/iOS/iOS Simulator 27.2 SDKs, SwiftUIMacros, XCTest, xctrace)
+Official Duo simulator: UNAVAILABLE_INCOMPATIBLE_RUNTIME (SimDeviceType.iPhone-Duo rejected by iOS-27-2 with SimError 403)
+Apple-native XCTest: VERIFIED (macOS AegisObservationalTests 170/170 passed; macOS AegisTelemetryTests 3/3 passed; iPhone 17 Simulator 165 passed, 5 fixture-env skipped, 0 failed)
 Compute-unit acceptance completeness: VERIFIED (strict evaluateSuite implemented and passing)
 Cross-precision reference verification: VERIFIED (FP32 vs CPU-only FP32, FP16 vs CPU-only FP16, FP16 vs canonical CPU-only FP32 separated)
 Warm inference parity: VERIFIED (post-timed-loop warmOutputs, shape, finiteness, identity, drift checked and passing)

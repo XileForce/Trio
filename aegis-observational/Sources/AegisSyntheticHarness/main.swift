@@ -461,7 +461,7 @@ if CommandLine.arguments.contains("--point-scale") {
 } else {
 #if canImport(CoreML)
     if CommandLine.arguments.contains("--hardware-profile") {
-        if #available(macOS 14.4, *) {
+        if #available(macOS 14.4, iOS 17.4, *) {
             try await PhysicalHardwareProfile.runCommand()
         } else {
             throw NSError(domain: "AegisSyntheticHarness", code: 14, userInfo: [
