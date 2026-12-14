@@ -18,6 +18,7 @@ private struct BundleExecutionDescriptor: Codable {
         let expectedManifestSHA256: String
         let expectedManifestIdentity: String
         let expectedArtifactSHA256: String
+        let expectedPackageFilesSHA256: [String: String]?
         let expectedComponentRole: String
         let expectedGraphRole: String
         let expectedFeatureSchemaID: String
@@ -33,14 +34,25 @@ private struct BundleExecutionDescriptor: Codable {
         let maxAllowedTolerance: Double
     }
 
+    struct PortfolioGraphParams: Codable {
+        let parentBlendWeights: [Double]
+        let calibrationOffsets: [Double]
+        let methodCIntercepts: [Double]
+        let methodCSlopes: [Double]
+        let methodCMultipliers: [Double]
+    }
+
     let evidenceClassification: String
     let referenceProvenance: String
     let expectedFreezeReceiptSHA256: String
     let expectedOriginIDs: [String]
     let lstmComponentID: String?
-    let lstmMLPackageRelPath: String?
+    let lstmInputName: String?
+    let lstmOutputName: String?
+    let lstmCompareAllThreeChannels: Bool?
     let lstmWindows: [[[Double]]]?
     let lightgbmComponents: [String: [[Double?]]]?
+    let portfolioGraphParams: PortfolioGraphParams?
     let artifacts: [ComponentArtifactEntry]
 }
 
@@ -85,12 +97,14 @@ struct AegisOfflineParityCLI {
                     DiskArtifactSubmission(
                         artifactURL: artURL,
                         manifestURL: manURL,
+                        allowedRootURL: bundleDir,
                         expected: ExpectedArtifactContract(
                             componentID: item.componentID,
                             expectedFreezeReceiptSHA256: item.expectedFreezeReceiptSHA256,
                             expectedManifestSHA256: item.expectedManifestSHA256,
                             expectedManifestIdentity: item.expectedManifestIdentity,
                             expectedArtifactSHA256: item.expectedArtifactSHA256,
+                            expectedPackageFilesSHA256: item.expectedPackageFilesSHA256,
                             expectedComponentRole: item.expectedComponentRole,
                             expectedGraphRole: item.expectedGraphRole,
                             expectedFeatureSchemaID: item.expectedFeatureSchemaID,
@@ -125,15 +139,20 @@ struct AegisOfflineParityCLI {
                 expectedFeatures[item.componentID] = item.expectedFeatureOrder
 
                 if item.componentID == desc.lstmComponentID,
-                   let pkgRel = desc.lstmMLPackageRelPath,
+                   let inName = desc.lstmInputName,
+                   let outName = desc.lstmOutputName,
                    let windows = desc.lstmWindows {
-                    let pkgURL = bundleDir.appendingPathComponent(pkgRel, isDirectory: true)
                     executions[item.componentID] = PreparedComponentExecution(
                         componentID: item.componentID,
                         featureOrder: item.expectedFeatureOrder,
                         inputShape: item.inputShape,
                         outputShape: item.outputShape,
-                        executable: .coreMLLSTM(mlpackageURL: pkgURL, windows: windows)
+                        executable: .coreMLLSTM(
+                            inputFeatureName: inName,
+                            outputFeatureName: outName,
+                            compareAllThreeChannels: desc.lstmCompareAllThreeChannels ?? true,
+                            windows: windows
+                        )
                     )
                 } else if let rows = desc.lightgbmComponents?[item.componentID] {
                     executions[item.componentID] = PreparedComponentExecution(
@@ -141,8 +160,73 @@ struct AegisOfflineParityCLI {
                         featureOrder: item.expectedFeatureOrder,
                         inputShape: item.inputShape,
                         outputShape: item.outputShape,
-                        executable: .lightGBMJSON(artifactURL: artURL, featureRows: rows)
+                        executable: .lightGBMJSON(featureRows: rows)
                     )
+                } else if let gParams = desc.portfolioGraphParams {
+                    switch item.componentID {
+                    case "parent_lightgbm":
+                        executions[item.componentID] = PreparedComponentExecution(
+                            componentID: item.componentID,
+                            featureOrder: item.expectedFeatureOrder,
+                            inputShape: item.inputShape,
+                            outputShape: item.outputShape,
+                            executable: .derivedPortfolioNode(dependencies: ["broad_lightgbm", "recent_lightgbm"]) { up in
+                                try NativePortfolioCombiner.parentBlend(
+                                    broad: up["broad_lightgbm"]!,
+                                    recent: up["recent_lightgbm"]!,
+                                    weights: gParams.parentBlendWeights
+                                )
+                            }
+                        )
+                    case "extended_ensemble":
+                        executions[item.componentID] = PreparedComponentExecution(
+                            componentID: item.componentID,
+                            featureOrder: item.expectedFeatureOrder,
+                            inputShape: item.inputShape,
+                            outputShape: item.outputShape,
+                            executable: .derivedPortfolioNode(dependencies: ["parent_lightgbm", "contextual_lstm_q50"]) { up in
+                                try NativePortfolioCombiner.extendedEnsemble5050(
+                                    parent: up["parent_lightgbm"]!,
+                                    lstm: up["contextual_lstm_q50"]!
+                                )
+                            }
+                        )
+                    case "calibrated_forecast":
+                        executions[item.componentID] = PreparedComponentExecution(
+                            componentID: item.componentID,
+                            featureOrder: item.expectedFeatureOrder,
+                            inputShape: item.inputShape,
+                            outputShape: item.outputShape,
+                            executable: .derivedPortfolioNode(dependencies: ["extended_ensemble"]) { up in
+                                try NativePortfolioCombiner.applyCalibration(
+                                    raw: up["extended_ensemble"]!,
+                                    offsets: gParams.calibrationOffsets
+                                )
+                            }
+                        )
+                    case "method_c_uncertainty":
+                        executions[item.componentID] = PreparedComponentExecution(
+                            componentID: item.componentID,
+                            featureOrder: item.expectedFeatureOrder,
+                            inputShape: item.inputShape,
+                            outputShape: item.outputShape,
+                            executable: .derivedPortfolioNode(
+                                dependencies: ["parent_lightgbm", "contextual_lstm_q50", "calibrated_forecast"]
+                            ) { up in
+                                let mc = try NativePortfolioCombiner.methodCUncertainty(
+                                    lgbm: up["parent_lightgbm"]!,
+                                    lstm: up["contextual_lstm_q50"]!,
+                                    calibratedPoint: up["calibrated_forecast"]!,
+                                    intercepts: gParams.methodCIntercepts,
+                                    slopes: gParams.methodCSlopes,
+                                    multipliers: gParams.methodCMultipliers
+                                )
+                                return mc.halfWidth
+                            }
+                        )
+                    default:
+                        break
+                    }
                 }
             }
 
@@ -171,7 +255,7 @@ struct AegisOfflineParityCLI {
             )
             let out = try encoder.encode(report)
             print(String(decoding: out, as: UTF8.self))
-            if report.disposition != .syntheticExecutionPassed {
+            if report.disposition != .syntheticNativeExecutionPass {
                 Foundation.exit(1)
             }
             return

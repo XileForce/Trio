@@ -25,8 +25,11 @@ public enum ArtifactAuthenticationStatus: String, Codable, Sendable, Equatable {
     case authenticatedSynthetic = "AUTHENTICATED_SYNTHETIC"
     case authenticatedReviewedPrivate = "AUTHENTICATED_REVIEWED_PRIVATE"
     case awaitingIndependentReview = "PRIVATE_EXECUTION_AWAITING_INDEPENDENT_REVIEW"
+    case unsafeArtifactPath = "UNSAFE_ARTIFACT_PATH"
+    case duplicateComponent = "DUPLICATE_AUTHENTICATED_COMPONENT"
     case freezeReceiptMismatch = "FREEZE_RECEIPT_MISMATCH"
     case artifactDigestMismatch = "ARTIFACT_DIGEST_MISMATCH"
+    case packageContentsMismatch = "PACKAGE_CONTENTS_MISMATCH"
     case manifestDigestMismatch = "MANIFEST_DIGEST_MISMATCH"
     case roleMismatch = "COMPONENT_OR_GRAPH_ROLE_MISMATCH"
     case dependencyMismatch = "DEPENDENCY_OR_CALIBRATION_MISMATCH"
@@ -44,6 +47,8 @@ public struct ExpectedArtifactContract: Sendable, Equatable {
     public let expectedManifestSHA256: String
     public let expectedManifestIdentity: String
     public let expectedArtifactSHA256: String
+    /// Optional relative-path -> SHA-256 map for directory/package artifacts (e.g. `.mlpackage`).
+    public let expectedPackageFilesSHA256: [String: String]?
     public let expectedComponentRole: String
     public let expectedGraphRole: String
     public let expectedFeatureSchemaID: String
@@ -62,6 +67,7 @@ public struct ExpectedArtifactContract: Sendable, Equatable {
         expectedManifestSHA256: String,
         expectedManifestIdentity: String,
         expectedArtifactSHA256: String,
+        expectedPackageFilesSHA256: [String: String]? = nil,
         expectedComponentRole: String,
         expectedGraphRole: String,
         expectedFeatureSchemaID: String,
@@ -79,6 +85,7 @@ public struct ExpectedArtifactContract: Sendable, Equatable {
         self.expectedManifestSHA256 = expectedManifestSHA256
         self.expectedManifestIdentity = expectedManifestIdentity
         self.expectedArtifactSHA256 = expectedArtifactSHA256
+        self.expectedPackageFilesSHA256 = expectedPackageFilesSHA256
         self.expectedComponentRole = expectedComponentRole
         self.expectedGraphRole = expectedGraphRole
         self.expectedFeatureSchemaID = expectedFeatureSchemaID
@@ -142,15 +149,18 @@ public struct DiskArtifactManifest: Codable, Sendable, Equatable {
 public struct DiskArtifactSubmission: Sendable {
     public let artifactURL: URL
     public let manifestURL: URL
+    public let allowedRootURL: URL?
     public let expected: ExpectedArtifactContract
 
     public init(
         artifactURL: URL,
         manifestURL: URL,
+        allowedRootURL: URL? = nil,
         expected: ExpectedArtifactContract
     ) {
         self.artifactURL = artifactURL
         self.manifestURL = manifestURL
+        self.allowedRootURL = allowedRootURL
         self.expected = expected
     }
 }
@@ -159,6 +169,7 @@ public struct ArtifactAuthenticationReport: Codable, Sendable, Equatable {
     public let status: ArtifactAuthenticationStatus
     public let authenticated: Bool
     public let componentID: String
+    public let authenticatedArtifactPath: String?
     public let computedArtifactSHA256: String?
     public let computedManifestSHA256: String?
     public let reasons: [String]
@@ -171,6 +182,56 @@ public enum ArtifactAuthenticator {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    public static func isSafePath(_ url: URL, under rootURL: URL?) -> Bool {
+        let path = url.path
+        if path.contains("\0") || path.split(separator: "/").contains("..") {
+            return false
+        }
+        let fm = FileManager.default
+        if let attrs = try? fm.attributesOfItem(atPath: path),
+           let ftype = attrs[.type] as? FileAttributeType,
+           ftype == .typeSymbolicLink {
+            return false
+        }
+        if let rootURL {
+            let resolvedRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+            let resolvedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+            if resolvedPath != resolvedRoot && !resolvedPath.hasPrefix(resolvedRoot + "/") {
+                return false
+            }
+        }
+        return true
+    }
+
+    public static func packageFilesSHA256(packageURL: URL) throws -> [String: String] {
+        let fm = FileManager.default
+        let resolvedPkg = packageURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let enumerator = fm.enumerator(
+            at: resolvedPkg,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            throw NSError(domain: "ArtifactVerification", code: 1)
+        }
+        var result: [String: String] = [:]
+        let basePrefix = resolvedPkg.path.hasSuffix("/") ? resolvedPkg.path : resolvedPkg.path + "/"
+        while let item = enumerator.nextObject() as? URL {
+            let vals = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            if vals.isSymbolicLink == true {
+                throw NSError(domain: "ArtifactVerification", code: 2)
+            }
+            if vals.isRegularFile == true {
+                let full = item.resolvingSymlinksInPath().standardizedFileURL.path
+                guard full.hasPrefix(basePrefix) else {
+                    throw NSError(domain: "ArtifactVerification", code: 3)
+                }
+                let rel = String(full.dropFirst(basePrefix.count))
+                result[rel] = try sha256Hex(fileURL: item)
+            }
+        }
+        return result
+    }
+
     /// Rejects any attempt to load a non-synthetic artifact through the
     /// synthetic-only admission path (preserving existing provenance guards).
     public static func enforceSyntheticOnlyLoaderGuard(
@@ -180,6 +241,27 @@ public enum ArtifactAuthenticator {
             return .syntheticLoaderRejectedPrivate
         }
         return nil
+    }
+
+    public static func authenticateBatch(
+        _ submissions: [DiskArtifactSubmission],
+        policy: ArtifactTrustPolicy
+    ) -> [ArtifactAuthenticationReport] {
+        var seenIDs = Set<String>()
+        return submissions.map { sub in
+            if !seenIDs.insert(sub.expected.componentID).inserted {
+                return ArtifactAuthenticationReport(
+                    status: .duplicateComponent,
+                    authenticated: false,
+                    componentID: sub.expected.componentID,
+                    authenticatedArtifactPath: nil,
+                    computedArtifactSHA256: nil,
+                    computedManifestSHA256: nil,
+                    reasons: ["duplicate_component_submission:\(sub.expected.componentID)"]
+                )
+            }
+            return authenticate(sub, policy: policy)
+        }
     }
 
     public static func authenticate(
@@ -197,14 +279,22 @@ public enum ArtifactAuthenticator {
                 status: status,
                 authenticated: false,
                 componentID: exp.componentID,
+                authenticatedArtifactPath: nil,
                 computedArtifactSHA256: artifactSHA,
                 computedManifestSHA256: manifestSHA,
                 reasons: [reason]
             )
         }
 
-        guard FileManager.default.fileExists(atPath: submission.artifactURL.path),
-              FileManager.default.fileExists(atPath: submission.manifestURL.path) else {
+        guard isSafePath(submission.artifactURL, under: submission.allowedRootURL),
+              isSafePath(submission.manifestURL, under: submission.allowedRootURL) else {
+            return fail(.unsafeArtifactPath, "unsafe_or_escaping_artifact_path")
+        }
+
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: submission.artifactURL.path, isDirectory: &isDir),
+              fm.fileExists(atPath: submission.manifestURL.path) else {
             return fail(.missingArtifact, "missing_artifact_or_manifest_file")
         }
 
@@ -213,9 +303,27 @@ public enum ArtifactAuthenticator {
         let manifest: DiskArtifactManifest
         do {
             actualManifestSHA = try sha256Hex(fileURL: submission.manifestURL)
-            actualArtifactSHA = try sha256Hex(fileURL: submission.artifactURL)
             let data = try Data(contentsOf: submission.manifestURL)
             manifest = try JSONDecoder().decode(DiskArtifactManifest.self, from: data)
+
+            if isDir.boolValue {
+                let pkgMap = try packageFilesSHA256(packageURL: submission.artifactURL)
+                guard let expectedPkgMap = exp.expectedPackageFilesSHA256,
+                      pkgMap == expectedPkgMap else {
+                    return fail(
+                        .packageContentsMismatch,
+                        manifestSHA: actualManifestSHA,
+                        "package_contents_sha256_mismatch"
+                    )
+                }
+                let canonicalPkgString = pkgMap.keys.sorted()
+                    .map { "\($0):\(pkgMap[$0] ?? "")" }
+                    .joined(separator: "\n")
+                let digest = SHA256.hash(data: Data(canonicalPkgString.utf8))
+                actualArtifactSHA = digest.map { String(format: "%02x", $0) }.joined()
+            } else {
+                actualArtifactSHA = try sha256Hex(fileURL: submission.artifactURL)
+            }
         } catch {
             return fail(.missingArtifact, "unreadable_artifact_or_manifest:\(error)")
         }
@@ -345,6 +453,7 @@ public enum ArtifactAuthenticator {
             status: status,
             authenticated: true,
             componentID: exp.componentID,
+            authenticatedArtifactPath: submission.artifactURL.resolvingSymlinksInPath().standardizedFileURL.path,
             computedArtifactSHA256: actualArtifactSHA,
             computedManifestSHA256: actualManifestSHA,
             reasons: []

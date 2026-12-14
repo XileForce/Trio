@@ -144,3 +144,7 @@
 ---
 - [x] **Track: Phase 1.43 — Actual Native Inference Verification**
   *Link: [./tracks/phase1_43_actual_native_inference_20261214/index.md](./tracks/phase1_43_actual_native_inference_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.44 — Complete Offline Portfolio Execution**
+  *Link: [./tracks/phase1_44_complete_portfolio_execution_20261214/index.md](./tracks/phase1_44_complete_portfolio_execution_20261214/index.md)*

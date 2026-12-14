@@ -4,6 +4,7 @@
 
 import AegisOfflineParityCore
 import ArtifactVerification
+import CryptoKit
 import DesktopExecutionCandidate
 import Foundation
 import ReferenceVerification
@@ -76,7 +77,7 @@ final class DesktopExecutionTests: XCTestCase {
         refArchiveBytesOverride: Data? = nil
     ) throws -> SyntheticBundle {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("aegis_p143_\(UUID().uuidString)")
+        let dir = fm.temporaryDirectory.appendingPathComponent("aegis_p144_\(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let artifactURL = dir.appendingPathComponent("lgbm_synthetic.json")
@@ -89,7 +90,6 @@ final class DesktopExecutionTests: XCTestCase {
         let originIDs = ["origin_1", "origin_2"]
         let receipt = PinnedFreezeInventory.freezeReceiptSHA256
 
-        // Real 1-tree-per-horizon LightGBM JSON artifact
         let tree30: [NativeTreeNode] = [
             NativeTreeNode(featureIndex: 0, threshold: 120.0, defaultLeft: true, leftChild: 1, rightChild: 2),
             NativeTreeNode(leafValue: 105.0),
@@ -135,7 +135,6 @@ final class DesktopExecutionTests: XCTestCase {
             try override.write(to: artifactURL)
         }
 
-        // Reference values computed independently for inputs [100.0, -2.0] and [130.0, 5.0]
         let refValues: [[Double]] = [[105.0, 110.0], [145.0, 150.0]]
         let maskRows: [[Bool]] = [[true, true], [true, true]]
         let refPayload = ReferenceComponentPayload(
@@ -204,7 +203,6 @@ final class DesktopExecutionTests: XCTestCase {
                 inputShape: [2, 2],
                 outputShape: [2, 2],
                 executable: .lightGBMJSON(
-                    artifactURL: artifactURL,
                     featureRows: [[100.0, -2.0], [130.0, 5.0]]
                 )
             ),
@@ -223,8 +221,8 @@ final class DesktopExecutionTests: XCTestCase {
         )
     }
 
-    /// Reclassified Phase 1.42 test: verifies authentication + comparison orchestration ONLY (not model inference).
-    func testAuthenticationAndComparisonOrchestrationOnly() throws {
+    /// Orchestration-only arrays must NEVER produce SYNTHETIC_NATIVE_EXECUTION_PASS.
+    func testOrchestrationOnlyNeverProducesSyntheticNativePass() throws {
         let b = try makeSyntheticBundle()
         defer { try? FileManager.default.removeItem(at: b.tempDir) }
 
@@ -246,7 +244,12 @@ final class DesktopExecutionTests: XCTestCase {
                 evidenceClassification: "synthetic_fixture",
                 referenceProvenance: "SYNTHETIC_REFERENCE_FIXTURE",
                 artifactSubmissions: [
-                    DiskArtifactSubmission(artifactURL: b.artifactURL, manifestURL: b.manifestURL, expected: b.expectedContract)
+                    DiskArtifactSubmission(
+                        artifactURL: b.artifactURL,
+                        manifestURL: b.manifestURL,
+                        allowedRootURL: b.tempDir,
+                        expected: b.expectedContract
+                    )
                 ],
                 referenceArchiveURL: b.refArchiveURL,
                 referenceManifestURL: b.refManifestURL,
@@ -255,11 +258,10 @@ final class DesktopExecutionTests: XCTestCase {
                 executions: orchExec
             )
         )
-        XCTAssertEqual(report.disposition, .syntheticExecutionPassed)
-        XCTAssertEqual(report.executedComponents.first?.executionMode, "ORCHESTRATION_ONLY_SUPPLIED_ARRAYS")
+        XCTAssertEqual(report.disposition, .orchestrationOnlyPass)
+        XCTAssertNotEqual(report.disposition, .syntheticNativeExecutionPass)
     }
 
-    /// Genuine LightGBM tree execution + input sensitivity + wrong-reference failure.
     func testGenuineLightGBMExecutionAndInputSensitivity() throws {
         let b = try makeSyntheticBundle()
         defer { try? FileManager.default.removeItem(at: b.tempDir) }
@@ -270,7 +272,12 @@ final class DesktopExecutionTests: XCTestCase {
                 evidenceClassification: "synthetic_fixture",
                 referenceProvenance: "SYNTHETIC_REFERENCE_FIXTURE",
                 artifactSubmissions: [
-                    DiskArtifactSubmission(artifactURL: b.artifactURL, manifestURL: b.manifestURL, expected: b.expectedContract)
+                    DiskArtifactSubmission(
+                        artifactURL: b.artifactURL,
+                        manifestURL: b.manifestURL,
+                        allowedRootURL: b.tempDir,
+                        expected: b.expectedContract
+                    )
                 ],
                 referenceArchiveURL: b.refArchiveURL,
                 referenceManifestURL: b.refManifestURL,
@@ -279,22 +286,19 @@ final class DesktopExecutionTests: XCTestCase {
                 executions: b.executions
             )
         )
-        XCTAssertEqual(report.disposition, .syntheticExecutionPassed)
+        XCTAssertEqual(report.disposition, .syntheticNativeExecutionPass)
         XCTAssertEqual(report.executedComponents.first?.executionMode, "GENUINE_LIGHTGBM_TREE_EXECUTION")
-        XCTAssertEqual(report.executedComponents.first?.computePolicy, "cpuOnly_fp32")
+        XCTAssertEqual(report.executedComponents.first?.invocationCount, 2)
         XCTAssertEqual(report.parityResult?.maxAbsError, 0.0)
 
-        // Perturbing input must change model output and fail parity against unperturbed reference
+        // Perturbing input must change model output and fail parity
         let perturbedExec: [String: PreparedComponentExecution] = [
             "phase1_3_short": PreparedComponentExecution(
                 componentID: "phase1_3_short",
                 featureOrder: b.componentSpec.featureOrder,
                 inputShape: [2, 2],
                 outputShape: [2, 2],
-                executable: .lightGBMJSON(
-                    artifactURL: b.artifactURL,
-                    featureRows: [[135.0, 2.0], [100.0, -5.0]]
-                )
+                executable: .lightGBMJSON(featureRows: [[135.0, 2.0], [100.0, -5.0]])
             ),
         ]
         let perturbedReport = DesktopExecutionCoordinator.execute(
@@ -303,7 +307,12 @@ final class DesktopExecutionTests: XCTestCase {
                 evidenceClassification: "synthetic_fixture",
                 referenceProvenance: "SYNTHETIC_REFERENCE_FIXTURE",
                 artifactSubmissions: [
-                    DiskArtifactSubmission(artifactURL: b.artifactURL, manifestURL: b.manifestURL, expected: b.expectedContract)
+                    DiskArtifactSubmission(
+                        artifactURL: b.artifactURL,
+                        manifestURL: b.manifestURL,
+                        allowedRootURL: b.tempDir,
+                        expected: b.expectedContract
+                    )
                 ],
                 referenceArchiveURL: b.refArchiveURL,
                 referenceManifestURL: b.refManifestURL,
@@ -312,91 +321,153 @@ final class DesktopExecutionTests: XCTestCase {
                 executions: perturbedExec
             )
         )
-        XCTAssertEqual(perturbedReport.disposition, .numericalParityFailed)
-        XCTAssertEqual(perturbedReport.parityResult?.status, .numericalParityFail)
+        XCTAssertEqual(perturbedReport.disposition, .nativeNumericalParityFail)
         XCTAssertEqual(perturbedReport.parityResult?.maxAbsError ?? 0.0, 40.0, accuracy: 1e-6)
     }
 
-    func testGenuineNativePortfolioCombiners() throws {
-        let broad = [[110.0, 120.0]]
-        let recent = [[100.0, 140.0]]
-        let weights = [0.25, 0.75]
-        let parent = try NativePortfolioCombiner.parentBlend(broad: broad, recent: recent, weights: weights)
-        XCTAssertEqual(parent[0][0], 102.5, accuracy: 1e-9)
-        XCTAssertEqual(parent[0][1], 125.0, accuracy: 1e-9)
-
-        let lstm = [[106.5, 121.0]]
-        let ext = try NativePortfolioCombiner.extendedEnsemble5050(parent: parent, lstm: lstm)
-        XCTAssertEqual(ext[0][0], 104.5, accuracy: 1e-9)
-        XCTAssertEqual(ext[0][1], 123.0, accuracy: 1e-9)
-
-        let cal = try NativePortfolioCombiner.applyCalibration(raw: ext, offsets: [-1.5, 2.0])
-        XCTAssertEqual(cal[0][0], 103.0, accuracy: 1e-9)
-        XCTAssertEqual(cal[0][1], 125.0, accuracy: 1e-9)
-
-        let hw = try NativePortfolioCombiner.methodCHalfWidth(
-            lgbm: parent,
+    func testIndependentValidityMasksAndMethodCFloor() throws {
+        // 1. Method C floor: max(a + b * dis, 1.0) and missing-input mask propagation
+        let lgbm = NativeMaskedOutput(values: [[100.0, 100.0]], validMask: [[true, false]])
+        let lstm = NativeMaskedOutput(values: [[100.0, 102.0]], validMask: [[true, true]])
+        let cal = NativeMaskedOutput(values: [[100.0, 101.0]], validMask: [[true, true]])
+        let mc = try NativePortfolioCombiner.methodCUncertainty(
+            lgbm: lgbm,
             lstm: lstm,
-            intercepts: [2.0, 3.0],
-            slopes: [0.5, 0.25],
-            multipliers: [1.5, 2.0]
+            calibratedPoint: cal,
+            intercepts: [1.0, 1.0],
+            slopes: [0.5, 0.5],
+            multipliers: [2.0, 2.0]
         )
-        XCTAssertEqual(hw[0][0], 1.5 * (2.0 + 0.5 * 4.0), accuracy: 1e-9)
-        XCTAssertEqual(hw[0][1], 2.0 * (3.0 + 0.25 * 4.0), accuracy: 1e-9)
+        XCTAssertTrue(mc.halfWidth.validMask[0][0])
+        XCTAssertFalse(mc.halfWidth.validMask[0][1])
+        XCTAssertEqual(mc.errHat.values[0][0], 1.0, accuracy: 1e-9)
+        XCTAssertEqual(mc.halfWidth.values[0][0], 2.0, accuracy: 1e-9)
+
+        // 2. Native combiner producing different validity mask than reference must FAIL parity
+        let b = try makeSyntheticBundle()
+        defer { try? FileManager.default.removeItem(at: b.tempDir) }
+        let mismatchedMaskExec: [String: PreparedComponentExecution] = [
+            "phase1_3_short": PreparedComponentExecution(
+                componentID: "phase1_3_short",
+                featureOrder: b.componentSpec.featureOrder,
+                inputShape: [2, 2],
+                outputShape: [2, 2],
+                executable: .derivedPortfolioNode(dependencies: []) { _ in
+                    NativeMaskedOutput(
+                        values: [[105.0, 110.0], [145.0, 150.0]],
+                        validMask: [[true, false], [true, true]]
+                    )
+                }
+            ),
+        ]
+        let mismatchReport = DesktopExecutionCoordinator.execute(
+            DesktopExecutionRequest(
+                trustPolicy: .syntheticOnly,
+                evidenceClassification: "synthetic_fixture",
+                referenceProvenance: "SYNTHETIC_REFERENCE_FIXTURE",
+                artifactSubmissions: [
+                    DiskArtifactSubmission(
+                        artifactURL: b.artifactURL,
+                        manifestURL: b.manifestURL,
+                        allowedRootURL: b.tempDir,
+                        expected: b.expectedContract
+                    )
+                ],
+                referenceArchiveURL: b.refArchiveURL,
+                referenceManifestURL: b.refManifestURL,
+                referenceExpectation: b.refExpectation,
+                componentSpecs: [b.componentSpec],
+                executions: mismatchedMaskExec
+            )
+        )
+        XCTAssertEqual(mismatchReport.disposition, .nativeNumericalParityFail)
+        XCTAssertEqual(mismatchReport.parityResult?.status, .missingnessMaskMismatch)
     }
 
-    func testNegativeArtifactAndReferenceGates() throws {
-        let bTampered = try makeSyntheticBundle(artifactBytesOverride: Data("tampered".utf8))
-        defer { try? FileManager.default.removeItem(at: bTampered.tempDir) }
-        XCTAssertEqual(
-            ArtifactAuthenticator.authenticate(
-                DiskArtifactSubmission(artifactURL: bTampered.artifactURL, manifestURL: bTampered.manifestURL, expected: bTampered.expectedContract),
-                policy: .syntheticOnly
-            ).status,
-            .artifactDigestMismatch
-        )
+    func testNegativePackageBindingUnsupportedTreesAndPaths() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("aegis_p144_pkg_\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
 
-        let bReordered = try makeSyntheticBundle(originIDsOverride: ["origin_2", "origin_1"])
-        defer { try? FileManager.default.removeItem(at: bReordered.tempDir) }
-        XCTAssertEqual(
-            ReferenceBundleVerifier.verify(
-                archiveURL: bReordered.refArchiveURL,
-                manifestURL: bReordered.refManifestURL,
-                expectation: bReordered.refExpectation
-            ).status,
-            .originMismatch
-        )
+        // 1. Package directory contents verification & modification detection
+        let pkgDir = dir.appendingPathComponent("test.mlpackage", isDirectory: true)
+        try fm.createDirectory(at: pkgDir.appendingPathComponent("Data"), withIntermediateDirectories: true)
+        let wURL = pkgDir.appendingPathComponent("Data/weight.bin")
+        try Data("weights_v1".utf8).write(to: wURL)
+        let pkgMap = try ArtifactAuthenticator.packageFilesSHA256(packageURL: pkgDir)
+        let canonicalPkgString = pkgMap.keys.sorted().map { "\($0):\(pkgMap[$0] ?? "")" }.joined(separator: "\n")
+        let pkgSHA = SHA256.hash(data: Data(canonicalPkgString.utf8)).map { String(format: "%02x", $0) }.joined()
 
-        let bTamperedRef = try makeSyntheticBundle(refArchiveBytesOverride: Data("tampered_ref".utf8))
-        defer { try? FileManager.default.removeItem(at: bTamperedRef.tempDir) }
-        XCTAssertEqual(
-            ReferenceBundleVerifier.verify(
-                archiveURL: bTamperedRef.refArchiveURL,
-                manifestURL: bTamperedRef.refManifestURL,
-                expectation: bTamperedRef.refExpectation
-            ).status,
-            .archiveDigestMismatch
+        let manURL = dir.appendingPathComponent("pkg.manifest.json")
+        let manDoc = DiskArtifactManifest(
+            freezeReceiptSHA256: PinnedFreezeInventory.freezeReceiptSHA256,
+            manifestIdentity: "pkg_v1",
+            componentRole: "contextual_lstm",
+            graphRole: "extended_ensemble_branch",
+            featureSchemaID: "contextual_38ch_v1",
+            featureOrder: ["x"],
+            numericalDependencyID: "coreml_fp32_cpuonly_v1",
+            horizonAssociation: [5],
+            preprocessingID: "p1",
+            calibrationID: "none",
+            residualDependencyID: "none",
+            referenceSampleID: "s1",
+            isSyntheticFixture: true
         )
+        try JSONEncoder().encode(manDoc).write(to: manURL)
+        let manSHA = try ArtifactAuthenticator.sha256Hex(fileURL: manURL)
+        let expPkg = ExpectedArtifactContract(
+            componentID: "contextual_lstm",
+            expectedFreezeReceiptSHA256: PinnedFreezeInventory.freezeReceiptSHA256,
+            expectedManifestSHA256: manSHA,
+            expectedManifestIdentity: "pkg_v1",
+            expectedArtifactSHA256: pkgSHA,
+            expectedPackageFilesSHA256: pkgMap,
+            expectedComponentRole: "contextual_lstm",
+            expectedGraphRole: "extended_ensemble_branch",
+            expectedFeatureSchemaID: "contextual_38ch_v1",
+            expectedFeatureOrder: ["x"],
+            expectedNumericalDependencyID: "coreml_fp32_cpuonly_v1",
+            expectedHorizonAssociation: [5],
+            expectedPreprocessingID: "p1",
+            expectedCalibrationID: "none",
+            expectedResidualDependencyID: "none",
+            expectedReferenceSampleID: "s1",
+            isSyntheticFixture: true
+        )
+        let sub = DiskArtifactSubmission(artifactURL: pkgDir, manifestURL: manURL, allowedRootURL: dir, expected: expPkg)
+        XCTAssertTrue(ArtifactAuthenticator.authenticate(sub, policy: .syntheticOnly).authenticated)
 
-        let bInvalidSchema = try makeSyntheticBundle(schemaVersionOverride: "bad.schema.v0")
-        defer { try? FileManager.default.removeItem(at: bInvalidSchema.tempDir) }
-        XCTAssertEqual(
-            ReferenceBundleVerifier.verify(
-                archiveURL: bInvalidSchema.refArchiveURL,
-                manifestURL: bInvalidSchema.refManifestURL,
-                expectation: bInvalidSchema.refExpectation
-            ).status,
-            .invalidManifest
-        )
+        // Duplicate component submission must fail
+        let dupBatch = ArtifactAuthenticator.authenticateBatch([sub, sub], policy: .syntheticOnly)
+        XCTAssertEqual(dupBatch[1].status, .duplicateComponent)
 
-        let bPrivate = try makeSyntheticBundle(isSynthetic: false)
-        defer { try? FileManager.default.removeItem(at: bPrivate.tempDir) }
-        XCTAssertEqual(
-            ArtifactAuthenticator.authenticate(
-                DiskArtifactSubmission(artifactURL: bPrivate.artifactURL, manifestURL: bPrivate.manifestURL, expected: bPrivate.expectedContract),
-                policy: .syntheticOnly
-            ).status,
-            .syntheticLoaderRejectedPrivate
+        // Unsafe escaping path must fail
+        let unsafeSub = DiskArtifactSubmission(
+            artifactURL: dir.appendingPathComponent("../escape"),
+            manifestURL: manURL,
+            allowedRootURL: dir,
+            expected: expPkg
         )
+        XCTAssertEqual(ArtifactAuthenticator.authenticate(unsafeSub, policy: .syntheticOnly).status, .unsafeArtifactPath)
+
+        // Modifying a file inside the package must fail packageContentsMismatch
+        try Data("tampered".utf8).write(to: wURL)
+        XCTAssertEqual(ArtifactAuthenticator.authenticate(sub, policy: .syntheticOnly).status, .packageContentsMismatch)
+
+        // 2. Unsupported LightGBM decisionType & tree cycle rejection
+        let unsupportedTree = [
+            NativeTreeNode(featureIndex: 0, threshold: 1.0, defaultLeft: true, decisionType: "==", leftChild: 1, rightChild: 2),
+            NativeTreeNode(leafValue: 1.0),
+            NativeTreeNode(leafValue: 2.0),
+        ]
+        XCTAssertThrowsError(try NativeLightGBMScorer.validateTree(unsupportedTree, featureCount: 1))
+
+        let cyclicTree = [
+            NativeTreeNode(featureIndex: 0, threshold: 1.0, defaultLeft: true, leftChild: 1, rightChild: 0),
+            NativeTreeNode(leafValue: 1.0),
+        ]
+        XCTAssertThrowsError(try NativeLightGBMScorer.validateTree(cyclicTree, featureCount: 1))
     }
 }

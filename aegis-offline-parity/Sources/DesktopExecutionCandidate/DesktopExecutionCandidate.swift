@@ -20,25 +20,33 @@ public enum PortfolioFeatureDimensions {
 }
 
 public enum DesktopExecutionDisposition: String, Codable, Sendable, Equatable {
-    case syntheticExecutionPassed = "SYNTHETIC_EXECUTION_PASSED"
-    case awaitingIndependentReview = "PRIVATE_EXECUTION_AWAITING_INDEPENDENT_REVIEW"
+    case syntheticNativeExecutionPass = "SYNTHETIC_NATIVE_EXECUTION_PASS"
+    case orchestrationOnlyPass = "ORCHESTRATION_ONLY_PASS"
+    case incompleteNativeComponentCoverage = "INCOMPLETE_NATIVE_COMPONENT_COVERAGE"
+    case nativeNumericalParityFail = "NATIVE_NUMERICAL_PARITY_FAIL"
+    case referenceUnavailable = "REFERENCE_UNAVAILABLE"
+    case privateExecutionNotAuthorized = "PRIVATE_EXECUTION_NOT_AUTHORIZED"
     case artifactAuthenticationFailed = "ARTIFACT_AUTHENTICATION_FAILED"
-    case referenceIntegrityFailed = "REFERENCE_INTEGRITY_FAILED"
     case featureContractFailed = "FEATURE_CONTRACT_FAILED"
     case nativeExecutionFailed = "NATIVE_EXECUTION_FAILED"
-    case numericalParityFailed = "NUMERICAL_PARITY_FAILED"
 }
 
 public enum NativeComponentExecutable: Sendable {
-    /// Genuine Core ML FP32 cpuOnly execution on [N][288][38] windows.
-    case coreMLLSTM(mlpackageURL: URL, windows: [[[Double]]])
-    /// Genuine LightGBM JSON tree execution on [N][F] feature rows.
-    case lightGBMJSON(artifactURL: URL, featureRows: [[Double?]])
-    /// Genuine native portfolio math (parent blend, 50/50 ensemble, calibration, Method C).
-    case portfolioCombiner(
-        compute: @Sendable () throws -> [[Double]]
+    /// Genuine Core ML FP32 cpuOnly execution on [N][288][38] windows using the authenticated package path.
+    case coreMLLSTM(
+        inputFeatureName: String,
+        outputFeatureName: String,
+        compareAllThreeChannels: Bool,
+        windows: [[[Double]]]
     )
-    /// Explicitly labeled orchestration-only test mode (NOT model inference).
+    /// Genuine LightGBM JSON tree execution on [N][F] feature rows using the authenticated artifact path.
+    case lightGBMJSON(featureRows: [[Double?]])
+    /// Genuine native portfolio graph node derived from upstream native outputs.
+    case derivedPortfolioNode(
+        dependencies: [String],
+        compute: @Sendable ([String: NativeMaskedOutput]) throws -> NativeMaskedOutput
+    )
+    /// Explicitly labeled orchestration-only test mode (NEVER produces SYNTHETIC_NATIVE_EXECUTION_PASS).
     case orchestrationOnlyArrays(values: [[Double]], mask: [[Bool]])
 }
 
@@ -67,8 +75,11 @@ public struct PreparedComponentExecution: Sendable {
 public struct ExecutedComponentEvidence: Codable, Sendable, Equatable {
     public let componentID: String
     public let executionMode: String
+    public let authenticatedArtifactPath: String
     public let executedArtifactSHA256: String
     public let computePolicy: String
+    public let invocationCount: Int
+    public let outputChannels: Int
 }
 
 public struct DesktopExecutionRequest: Sendable {
@@ -122,23 +133,37 @@ public enum DesktopExecutionCoordinator {
     }
 
     public static func execute(_ request: DesktopExecutionRequest) -> DesktopExecutionReport {
+        func earlyFail(
+            _ disposition: DesktopExecutionDisposition,
+            artifactReports: [ArtifactAuthenticationReport] = [],
+            referenceReport: ReferenceVerificationReport = ReferenceVerificationReport(
+                status: .missingFile,
+                verified: false,
+                computedArchiveSHA256: nil,
+                reasons: ["not_evaluated"]
+            ),
+            executed: [ExecutedComponentEvidence] = [],
+            reasons: [String]
+        ) -> DesktopExecutionReport {
+            DesktopExecutionReport(
+                disposition: disposition,
+                artifactReports: artifactReports,
+                referenceReport: referenceReport,
+                executedComponents: executed,
+                parityResult: nil,
+                canonicalPolicy: "cpuOnly_fp32",
+                clinicalValidityClaimed: false,
+                reasons: reasons
+            )
+        }
+
+        // 1. Trust boundary check
         if case let .privateOffline(approved, reviewer) = request.trustPolicy {
             guard approved,
                   let reviewer,
                   !reviewer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return DesktopExecutionReport(
-                    disposition: .awaitingIndependentReview,
-                    artifactReports: [],
-                    referenceReport: ReferenceVerificationReport(
-                        status: .missingFile,
-                        verified: false,
-                        computedArchiveSHA256: nil,
-                        reasons: ["skipped_due_to_missing_review_authorization"]
-                    ),
-                    executedComponents: [],
-                    parityResult: nil,
-                    canonicalPolicy: "cpuOnly_fp32",
-                    clinicalValidityClaimed: false,
+                return earlyFail(
+                    .privateExecutionNotAuthorized,
                     reasons: [
                         "NATIVE_EXECUTION_CANDIDATE_IMPLEMENTED",
                         "PRIVATE_EXECUTION_AWAITING_INDEPENDENT_REVIEW",
@@ -147,181 +172,197 @@ public enum DesktopExecutionCoordinator {
                 )
             }
         }
-
         if request.evidenceClassification == "authorized_private_offline" {
-            return DesktopExecutionReport(
-                disposition: .awaitingIndependentReview,
-                artifactReports: [],
-                referenceReport: ReferenceVerificationReport(
-                    status: .missingFile,
-                    verified: false,
-                    computedArchiveSHA256: nil,
-                    reasons: ["unreviewed_private_evidence_classification"]
-                ),
-                executedComponents: [],
-                parityResult: nil,
-                canonicalPolicy: "cpuOnly_fp32",
-                clinicalValidityClaimed: false,
+            return earlyFail(
+                .privateExecutionNotAuthorized,
                 reasons: ["unreviewed_private_evidence_classification"]
             )
         }
 
-        // 1. Authenticate all disk artifacts
-        let artifactReports = request.artifactSubmissions.map {
-            ArtifactAuthenticator.authenticate($0, policy: request.trustPolicy)
-        }
+        // 2. Authenticate all disk artifacts (no duplicates, no missing components, no fallbacks)
+        let artifactReports = ArtifactAuthenticator.authenticateBatch(
+            request.artifactSubmissions,
+            policy: request.trustPolicy
+        )
         guard !artifactReports.isEmpty, artifactReports.allSatisfy({ $0.authenticated }) else {
             let awaiting = artifactReports.contains { $0.status == .awaitingIndependentReview }
             let reasons = artifactReports.flatMap { $0.reasons }
-            return DesktopExecutionReport(
-                disposition: awaiting ? .awaitingIndependentReview : .artifactAuthenticationFailed,
+            return earlyFail(
+                awaiting ? .privateExecutionNotAuthorized : .artifactAuthenticationFailed,
                 artifactReports: artifactReports,
-                referenceReport: ReferenceVerificationReport(
-                    status: .missingFile,
-                    verified: false,
-                    computedArchiveSHA256: nil,
-                    reasons: ["skipped_due_to_artifact_authentication_failure"]
-                ),
-                executedComponents: [],
-                parityResult: nil,
-                canonicalPolicy: "cpuOnly_fp32",
-                clinicalValidityClaimed: false,
                 reasons: reasons.isEmpty ? ["missing_artifact_submissions"] : reasons
             )
         }
 
-        // 2. Verify & load cross-language reference bundle (references originate ONLY from here)
+        var authByComponent: [String: ArtifactAuthenticationReport] = [:]
+        for report in artifactReports {
+            authByComponent[report.componentID] = report
+        }
+
+        // 3. Verify & load cross-language reference bundle (references originate ONLY from here)
         let verifiedRef = ReferenceBundleVerifier.verifyAndLoad(
             archiveURL: request.referenceArchiveURL,
             manifestURL: request.referenceManifestURL,
             expectation: request.referenceExpectation
         )
         guard verifiedRef.report.verified, let refArchive = verifiedRef.archive else {
-            return DesktopExecutionReport(
-                disposition: .referenceIntegrityFailed,
+            return earlyFail(
+                .referenceUnavailable,
                 artifactReports: artifactReports,
                 referenceReport: verifiedRef.report,
-                executedComponents: [],
-                parityResult: nil,
-                canonicalPolicy: "cpuOnly_fp32",
-                clinicalValidityClaimed: false,
                 reasons: verifiedRef.report.reasons
             )
         }
 
-        // 3. Execute each component natively & pair with verified reference arrays
+        // 4. Execute each component in dependency order using ONLY authenticated paths & upstream outputs
         var observations: [ComponentObservation] = []
         var executedEvidence: [ExecutedComponentEvidence] = []
+        var upstreamOutputs: [String: NativeMaskedOutput] = [:]
+        var usedOrchestrationOnly = false
 
         for spec in request.componentSpecs {
-            guard let exec = request.executions[spec.componentID] else {
-                return DesktopExecutionReport(
-                    disposition: .nativeExecutionFailed,
+            guard let authReport = authByComponent[spec.componentID],
+                  let authPath = authReport.authenticatedArtifactPath,
+                  let authSHA = authReport.computedArtifactSHA256 else {
+                return earlyFail(
+                    .artifactAuthenticationFailed,
                     artifactReports: artifactReports,
                     referenceReport: verifiedRef.report,
-                    executedComponents: executedEvidence,
-                    parityResult: nil,
-                    canonicalPolicy: "cpuOnly_fp32",
-                    clinicalValidityClaimed: false,
+                    executed: executedEvidence,
+                    reasons: ["missing_authenticated_artifact:\(spec.componentID)"]
+                )
+            }
+            guard let exec = request.executions[spec.componentID] else {
+                return earlyFail(
+                    .incompleteNativeComponentCoverage,
+                    artifactReports: artifactReports,
+                    referenceReport: verifiedRef.report,
+                    executed: executedEvidence,
                     reasons: ["missing_execution_spec:\(spec.componentID)"]
                 )
             }
             guard exec.featureOrder == spec.featureOrder else {
-                return DesktopExecutionReport(
-                    disposition: .featureContractFailed,
+                return earlyFail(
+                    .featureContractFailed,
                     artifactReports: artifactReports,
                     referenceReport: verifiedRef.report,
-                    executedComponents: executedEvidence,
-                    parityResult: nil,
-                    canonicalPolicy: "cpuOnly_fp32",
-                    clinicalValidityClaimed: false,
+                    executed: executedEvidence,
                     reasons: ["feature_order_mismatch:\(spec.componentID)"]
                 )
             }
             guard exec.inputShape == spec.expectedInputShape else {
-                return DesktopExecutionReport(
-                    disposition: .featureContractFailed,
+                return earlyFail(
+                    .featureContractFailed,
                     artifactReports: artifactReports,
                     referenceReport: verifiedRef.report,
-                    executedComponents: executedEvidence,
-                    parityResult: nil,
-                    canonicalPolicy: "cpuOnly_fp32",
-                    clinicalValidityClaimed: false,
+                    executed: executedEvidence,
                     reasons: ["input_tensor_shape_mismatch:\(spec.componentID)"]
                 )
             }
             guard let refPayload = refArchive.components[spec.componentID] else {
-                return DesktopExecutionReport(
-                    disposition: .referenceIntegrityFailed,
+                return earlyFail(
+                    .referenceUnavailable,
                     artifactReports: artifactReports,
                     referenceReport: verifiedRef.report,
-                    executedComponents: executedEvidence,
-                    parityResult: nil,
-                    canonicalPolicy: "cpuOnly_fp32",
-                    clinicalValidityClaimed: false,
+                    executed: executedEvidence,
                     reasons: ["missing_verified_reference_component:\(spec.componentID)"]
                 )
             }
 
-            let actualValues: [[Double]]
-            let actualMask: [[Bool]]
+            let authenticatedURL = URL(fileURLWithPath: authPath)
+            let nativeOut: NativeMaskedOutput
             let executionMode: String
             let computePolicy: String
+            let invocationCount: Int
+            let outputChannels: Int
+
             do {
                 switch exec.executable {
-                case let .coreMLLSTM(mlpackageURL, windows):
+                case let .coreMLLSTM(inName, outName, compareAllThreeChannels, windows):
                     let res = try CoreMLLSTMExecutor.executeFP32(
-                        mlpackageURL: mlpackageURL,
+                        authenticatedPackageURL: authenticatedURL,
+                        inputFeatureName: inName,
+                        outputFeatureName: outName,
                         inputs: windows
                     )
-                    actualValues = res.point48
-                    actualMask = res.point48.map { Array(repeating: true, count: $0.count) }
+                    upstreamOutputs["\(spec.componentID)_q50"] = NativeMaskedOutput(
+                        values: res.point48,
+                        validMask: res.pointValidMask48
+                    )
+                    if compareAllThreeChannels {
+                        nativeOut = NativeMaskedOutput(
+                            values: res.allChannels144,
+                            validMask: res.allChannelsValidMask144
+                        )
+                        outputChannels = 3
+                    } else {
+                        nativeOut = NativeMaskedOutput(
+                            values: res.point48,
+                            validMask: res.pointValidMask48
+                        )
+                        outputChannels = 1
+                    }
                     executionMode = "GENUINE_COREML_FP32_EXECUTION"
                     computePolicy = res.computePolicy
-                case let .lightGBMJSON(artifactURL, featureRows):
-                    let vals = try NativeLightGBMScorer.execute(
-                        artifactURL: artifactURL,
+                    invocationCount = windows.count
+                case let .lightGBMJSON(featureRows):
+                    let expectedSlots = refPayload.horizons.count
+                    let res = try NativeLightGBMScorer.execute(
+                        authenticatedArtifactURL: authenticatedURL,
                         inputs: featureRows,
                         expectedFeatureOrder: spec.featureOrder,
-                        expectedHorizons: spec.horizons
+                        expectedOutputSlots: expectedSlots
                     )
-                    actualValues = vals
-                    actualMask = vals.map { Array(repeating: true, count: $0.count) }
+                    nativeOut = NativeMaskedOutput(values: res.values, validMask: res.validMask)
                     executionMode = "GENUINE_LIGHTGBM_TREE_EXECUTION"
                     computePolicy = "cpuOnly_fp32"
-                case let .portfolioCombiner(compute):
-                    let vals = try compute()
-                    actualValues = vals
-                    actualMask = refPayload.validMask
-                    executionMode = "GENUINE_NATIVE_COMBINER_EXECUTION"
+                    invocationCount = featureRows.count
+                    outputChannels = 1
+                case let .derivedPortfolioNode(dependencies, compute):
+                    for dep in dependencies {
+                        guard upstreamOutputs[dep] != nil else {
+                            return earlyFail(
+                                .incompleteNativeComponentCoverage,
+                                artifactReports: artifactReports,
+                                referenceReport: verifiedRef.report,
+                                executed: executedEvidence,
+                                reasons: ["missing_upstream_native_output:\(dep)_for_\(spec.componentID)"]
+                            )
+                        }
+                    }
+                    nativeOut = try compute(upstreamOutputs)
+                    executionMode = "GENUINE_NATIVE_PORTFOLIO_GRAPH"
                     computePolicy = "cpuOnly_fp32"
+                    invocationCount = nativeOut.values.count
+                    outputChannels = 1
                 case let .orchestrationOnlyArrays(values, mask):
-                    actualValues = values
-                    actualMask = mask
+                    usedOrchestrationOnly = true
+                    nativeOut = NativeMaskedOutput(values: values, validMask: mask)
                     executionMode = "ORCHESTRATION_ONLY_SUPPLIED_ARRAYS"
                     computePolicy = "cpuOnly_fp32"
+                    invocationCount = values.count
+                    outputChannels = 1
                 }
             } catch {
-                return DesktopExecutionReport(
-                    disposition: .nativeExecutionFailed,
+                return earlyFail(
+                    .nativeExecutionFailed,
                     artifactReports: artifactReports,
                     referenceReport: verifiedRef.report,
-                    executedComponents: executedEvidence,
-                    parityResult: nil,
-                    canonicalPolicy: "cpuOnly_fp32",
-                    clinicalValidityClaimed: false,
+                    executed: executedEvidence,
                     reasons: ["native_execution_error:\(spec.componentID):\(error)"]
                 )
             }
 
-            let authSHA = artifactReports.first { $0.componentID == spec.componentID }?.computedArtifactSHA256
-                ?? spec.artifactSHA256
+            upstreamOutputs[spec.componentID] = nativeOut
             executedEvidence.append(
                 ExecutedComponentEvidence(
                     componentID: spec.componentID,
                     executionMode: executionMode,
+                    authenticatedArtifactPath: authPath,
                     executedArtifactSHA256: authSHA,
-                    computePolicy: computePolicy
+                    computePolicy: computePolicy,
+                    invocationCount: invocationCount,
+                    outputChannels: outputChannels
                 )
             )
 
@@ -338,15 +379,15 @@ public enum DesktopExecutionCoordinator {
                     outputShape: exec.outputShape,
                     horizons: refPayload.horizons,
                     originIDs: refArchive.originIDs,
-                    actualValues: actualValues,
-                    actualMask: actualMask,
+                    actualValues: nativeOut.values,
+                    actualMask: nativeOut.validMask,
                     referenceValues: refPayload.values,
                     referenceMask: refPayload.validMask
                 )
             )
         }
 
-        // 4. Evaluate numerical parity against verified reference bundle
+        // 5. Evaluate numerical parity against verified reference bundle
         let contract = ParityInputContract(
             evidenceClassification: request.evidenceClassification,
             referenceProvenance: request.referenceProvenance,
@@ -358,9 +399,18 @@ public enum DesktopExecutionCoordinator {
             ParityRequest(contract: contract, executed: true, observations: observations)
         )
 
-        let disposition: DesktopExecutionDisposition = parityResult.status == .numericalParityPass
-            ? .syntheticExecutionPassed
-            : .numericalParityFailed
+        let disposition: DesktopExecutionDisposition
+        if parityResult.status == .numericalParityPass {
+            if usedOrchestrationOnly {
+                disposition = .orchestrationOnlyPass
+            } else if executedEvidence.count == request.componentSpecs.count {
+                disposition = .syntheticNativeExecutionPass
+            } else {
+                disposition = .incompleteNativeComponentCoverage
+            }
+        } else {
+            disposition = .nativeNumericalParityFail
+        }
 
         return DesktopExecutionReport(
             disposition: disposition,

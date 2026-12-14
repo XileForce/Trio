@@ -27,6 +27,16 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _package_hashes(pkg_dir: Path) -> tuple[dict[str, str], str]:
+    pkg_map: dict[str, str] = {}
+    for p in sorted(pkg_dir.rglob("*")):
+        if p.is_file() and not p.name.startswith("."):
+            rel = p.relative_to(pkg_dir).as_posix()
+            pkg_map[rel] = _sha256(p)
+    canonical = "\n".join(f"{k}:{pkg_map[k]}" for k in sorted(pkg_map.keys()))
+    return pkg_map, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _parity_bin() -> Path:
     res = subprocess.run(
         [
@@ -115,7 +125,7 @@ def test_python_to_swift_genuine_coreml_and_lightgbm_parity(
 
     lstm_features = [f"ch_{i}" for i in range(38)]
     lstm_horizons = [5 * (i + 1) for i in range(48)]
-    lstm_weight = dst_pkg / "Data/com.apple.CoreML/weights/weight.bin"
+    pkg_map, pkg_sha = _package_hashes(dst_pkg)
     lstm_man_path = bundle_dir / "lstm.manifest.json"
     lstm_man_sha = _write_artifact_manifest(
         lstm_man_path,
@@ -219,22 +229,22 @@ def test_python_to_swift_genuine_coreml_and_lightgbm_parity(
         "expectedFreezeReceiptSHA256": PINNED_RECEIPT,
         "expectedOriginIDs": origin_ids,
         "lstmComponentID": "contextual_lstm",
-        "lstmMLPackageRelPath": "lstm_typed_step_v1_fp32.mlpackage",
+        "lstmInputName": "features",
+        "lstmOutputName": "var_102",
+        "lstmCompareAllThreeChannels": False,
         "lstmWindows": x_windows.tolist(),
         "lightgbmComponents": {"phase1_3_short": lgbm_rows},
         "artifacts": [
             {
                 "componentID": "contextual_lstm",
                 "role": "contextual_lstm",
-                "artifactRelPath": (
-                    "lstm_typed_step_v1_fp32.mlpackage/"
-                    "Data/com.apple.CoreML/weights/weight.bin"
-                ),
+                "artifactRelPath": "lstm_typed_step_v1_fp32.mlpackage",
                 "manifestRelPath": "lstm.manifest.json",
                 "expectedFreezeReceiptSHA256": PINNED_RECEIPT,
                 "expectedManifestSHA256": lstm_man_sha,
                 "expectedManifestIdentity": "synth_lstm_fp32_v1",
-                "expectedArtifactSHA256": _sha256(lstm_weight),
+                "expectedArtifactSHA256": pkg_sha,
+                "expectedPackageFilesSHA256": pkg_map,
                 "expectedComponentRole": "contextual_lstm",
                 "expectedGraphRole": "extended_ensemble_branch",
                 "expectedFeatureSchemaID": "contextual_38ch_v1",
@@ -285,7 +295,7 @@ def test_python_to_swift_genuine_coreml_and_lightgbm_parity(
         check=True,
     )
     report = json.loads(pos.stdout)
-    assert report["disposition"] == "SYNTHETIC_EXECUTION_PASSED"
+    assert report["disposition"] == "SYNTHETIC_NATIVE_EXECUTION_PASS"
     assert report["canonicalPolicy"] == "cpuOnly_fp32"
     assert report["clinicalValidityClaimed"] is False
     assert report["parityResult"]["status"] == "NUMERICAL_PARITY_PASS"
@@ -310,7 +320,7 @@ def test_python_to_swift_genuine_coreml_and_lightgbm_parity(
     )
     assert sens.returncode != 0
     sens_report = json.loads(sens.stdout)
-    assert sens_report["disposition"] == "NUMERICAL_PARITY_FAILED"
+    assert sens_report["disposition"] == "NATIVE_NUMERICAL_PARITY_FAIL"
     assert sens_report["parityResult"]["maxAbsError"] > 0.001
 
     # Restore valid descriptor, then Negative 2: deliberately wrong reference
@@ -335,7 +345,7 @@ def test_python_to_swift_genuine_coreml_and_lightgbm_parity(
     )
     assert bad_ref.returncode != 0
     bad_ref_report = json.loads(bad_ref.stdout)
-    assert bad_ref_report["disposition"] == "NUMERICAL_PARITY_FAILED"
+    assert bad_ref_report["disposition"] == "NATIVE_NUMERICAL_PARITY_FAIL"
     assert bad_ref_report["parityResult"]["maxAbsError"] >= 0.49
 
     # Negative 3: tampered reference archive fails cryptographic verification
@@ -348,7 +358,7 @@ def test_python_to_swift_genuine_coreml_and_lightgbm_parity(
     )
     assert tampered.returncode != 0
     tampered_report = json.loads(tampered.stdout)
-    assert tampered_report["disposition"] == "REFERENCE_INTEGRITY_FAILED"
+    assert tampered_report["disposition"] == "REFERENCE_UNAVAILABLE"
     assert (
         tampered_report["referenceReport"]["status"]
         == "REFERENCE_ARCHIVE_DIGEST_MISMATCH"
