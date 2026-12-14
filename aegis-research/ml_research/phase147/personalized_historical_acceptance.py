@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import tempfile
 import time
@@ -141,13 +142,18 @@ def _slice_tables_for_swift(
         if en_i < min_ts - 604_800 or st_i > max_ts or av_i > max_ts:
             continue
         kcal_f = float(wk_tbl["total_kcal"][i])
+        if not math.isfinite(kcal_f):
+            raise ValueError(
+                "Non-finite workout total_kcal in bounded window; "
+                "refusing silent 0.0 substitution"
+            )
         workouts.append(
             {
                 "kind": str(wk_tbl["activity_type"][i]),
                 "start": st_i,
                 "end": en_i,
                 "available": av_i,
-                "value": kcal_f if math.isfinite(kcal_f) else 0.0,
+                "value": kcal_f,
                 "category": str(wk_tbl["activity_type"][i]),
             }
         )
@@ -177,6 +183,103 @@ def _slice_tables_for_swift(
         "workouts": workouts,
         "manual": manual,
     }
+
+
+def evaluate_historical_preparation_acceptance(
+    summary: dict[str, Any],
+    *,
+    expected_origins: int = 32,
+    expected_raw_features: int = 47,
+    expected_channels: int = 19,
+    raw_feature_tol: float = 1e-9,
+    raw_context_tol: float = 1e-5,
+) -> dict[str, Any]:
+    """Fail-closed acceptance check for native historical preparation."""
+    reasons: list[str] = []
+    if expected_origins <= 0 or summary.get("origin_count") != expected_origins:
+        reasons.append(
+            f"ORIGIN_COUNT_MISMATCH:{summary.get('origin_count')}!={expected_origins}"
+        )
+    if not summary.get("origin_source_verified"):
+        reasons.append("ORIGIN_SOURCE_UNVERIFIED")
+
+    hf = summary.get("historical_features") or {}
+    if hf.get("supported_count") != expected_raw_features:
+        reasons.append(
+            f"SUPPORTED_FEATURE_COUNT_MISMATCH:{hf.get('supported_count')}"
+        )
+    if hf.get("unsupported_count") != 25:
+        reasons.append(
+            f"UNSUPPORTED_FEATURE_COUNT_MISMATCH:{hf.get('unsupported_count')}"
+        )
+    if hf.get("expected_cells") != expected_origins * expected_raw_features:
+        reasons.append("HISTORICAL_EXPECTED_CELLS_MISMATCH")
+    if int(hf.get("compared_available_cells") or 0) <= 0:
+        reasons.append("NO_AVAILABLE_HISTORICAL_FEATURE_CELLS")
+    if int(hf.get("missingness_mismatches") or 0) != 0:
+        reasons.append(
+            f"HISTORICAL_MISSINGNESS_MISMATCH:{hf.get('missingness_mismatches')}"
+        )
+    hf_max = hf.get("max_abs_diff")
+    hf_mean = hf.get("mean_abs_diff")
+    if (
+        hf_max is None
+        or hf_mean is None
+        or not math.isfinite(float(hf_max))
+        or not math.isfinite(float(hf_mean))
+    ):
+        reasons.append("NONFINITE_HISTORICAL_FEATURE_METRICS")
+    elif float(hf_max) > raw_feature_tol:
+        reasons.append(
+            f"HISTORICAL_FEATURE_TOL_EXCEEDED:{hf_max}>{raw_feature_tol}"
+        )
+
+    cs = summary.get("contextual_sequence") or {}
+    if not cs.get("channel_order_verified"):
+        reasons.append("CONTEXTUAL_CHANNEL_ORDER_MISMATCH")
+    if cs.get("raw_shape") != [expected_origins, 288, expected_channels]:
+        reasons.append(f"RAW_CONTEXT_SHAPE_MISMATCH:{cs.get('raw_shape')}")
+    if (
+        cs.get("expected_raw_cells")
+        != expected_origins * 288 * expected_channels
+    ):
+        reasons.append("RAW_CONTEXT_EXPECTED_CELLS_MISMATCH")
+    if int(cs.get("compared_valid_raw_cells") or 0) <= 0:
+        reasons.append("NO_VALID_RAW_CONTEXT_CELLS")
+    if int(cs.get("raw_nan_mismatches") or 0) != 0:
+        reasons.append(f"RAW_CONTEXT_NAN_MISMATCH:{cs.get('raw_nan_mismatches')}")
+    rc_max = cs.get("raw_max_abs_diff")
+    if rc_max is None or not math.isfinite(float(rc_max)):
+        reasons.append("NONFINITE_RAW_CONTEXT_DIFF")
+    elif float(rc_max) > raw_context_tol:
+        reasons.append(
+            f"RAW_CONTEXT_TOL_EXCEEDED:{rc_max}>{raw_context_tol}"
+        )
+    pa = cs.get("packed_acceptance") or {}
+    if pa.get("status") != "PREPROCESSING_PARITY_PASS":
+        reasons.append(f"PACKED_PREPROCESSING_FAILED:{pa.get('status')}")
+
+    tb = summary.get("treatment_boundary") or {}
+    if int(tb.get("mask_prepared_mismatches_72cols") or 0) != 0:
+        reasons.append(
+            f"MASK_PREPARED_MISMATCH:{tb.get('mask_prepared_mismatches_72cols')}"
+        )
+
+    return {
+        "status": (
+            "HISTORICAL_PREPARATION_PASS"
+            if not reasons
+            else "HISTORICAL_PREPARATION_FAIL"
+        ),
+        "reasons": reasons,
+    }
+
+
+def _restricted_local_tmpdir(aegis_root: Path) -> Path:
+    base = aegis_root / "data_local/.tmp_phase152"
+    base.mkdir(parents=True, exist_ok=True)
+    os.chmod(base, 0o700)
+    return base
 
 
 def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
@@ -213,6 +316,18 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
         raise ValueError("Reference archive digest mismatch")
 
     origins_int = np.asarray([int(o) for o in origin_ids], dtype=np.int64)
+    src_origins_path = (
+        aegis_root / "data_local/phase114_real_eval/artifacts/causal_prep.npz"
+    )
+    if not src_origins_path.is_file():
+        raise FileNotFoundError(
+            f"Missing bounded origin source: {src_origins_path}"
+        )
+    with np.load(src_origins_path, allow_pickle=False) as src_npz:
+        src_origins = src_npz["origins"][:32].astype(np.int64)
+    origin_source_verified = bool(np.array_equal(origins_int, src_origins))
+    if not origin_source_verified:
+        raise ValueError("Reference origins do not match phase114_real_eval")
     tbl = load_processed_tables(aegis_root / "data_local/processed_v2")
     mat, py_names, _ = build_feature_matrix(tbl, origins_int, Phase1Config())
     masked_py = mask_unobserved_treatments(mat.copy(), list(py_names))
@@ -264,7 +379,8 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
     ]
 
     exe, git_head_sha, exe_sha256 = _parity_bin(aegis_root.parent)
-    with tempfile.TemporaryDirectory() as td:
+    tmp_base = _restricted_local_tmpdir(aegis_root)
+    with tempfile.TemporaryDirectory(dir=tmp_base) as td:
         req_path = Path(td) / "personalized_prep.json"
         req_path.write_text(
             json.dumps(
@@ -340,6 +456,18 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
     raw_mean_diff = (
         float(np.mean(raw_abs_diffs)) if raw_abs_diffs.size else 0.0
     )
+    raw_f32_max_diff = (
+        float(
+            np.max(
+                np.abs(
+                    raw_swift[valid_raw_mask].astype(np.float32)
+                    - raw_py[valid_raw_mask].astype(np.float32)
+                )
+            )
+        )
+        if raw_abs_diffs.size
+        else 0.0
+    )
     per_channel_max: dict[str, float] = {}
     for c_idx, ch_name in enumerate(out["contextChannelNames"]):
         cm = valid_raw_mask[:, :, c_idx]
@@ -387,8 +515,9 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
         per_feature_max.items(), key=lambda kv: kv[1], reverse=True
     )[:5]
 
-    return {
+    summary = {
         "origin_count": len(origins_int),
+        "origin_source_verified": origin_source_verified,
         "git_head_sha": git_head_sha,
         "executable_sha256": exe_sha256,
         "historical_features": {
@@ -405,10 +534,15 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
             "top_feature_diffs": top_feature_diffs,
         },
         "contextual_sequence": {
+            "channel_order_verified": (
+                list(out["contextChannelNames"]) == list(sidecar_raw["names"])
+            ),
+            "raw_shape": list(raw_swift.shape),
             "expected_raw_cells": int(raw_py.size),
             "compared_valid_raw_cells": int(raw_abs_diffs.size),
             "raw_nan_mismatches": raw_nan_mismatches,
             "raw_max_abs_diff": raw_max_diff,
+            "raw_f32_max_abs_diff": raw_f32_max_diff,
             "raw_mean_abs_diff": raw_mean_diff,
             "per_channel_max_abs_diff": per_channel_max,
             "packed_acceptance": packed_acc,
@@ -423,6 +557,10 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
         },
         "elapsed_sec": round(time.perf_counter() - t0, 3),
     }
+    summary["historical_acceptance"] = (
+        evaluate_historical_preparation_acceptance(summary)
+    )
+    return summary
 
 
 if __name__ == "__main__":

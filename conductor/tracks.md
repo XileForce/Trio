@@ -176,3 +176,7 @@
 ---
 - [x] **Track: Phase 1.51 — Personalized Historical Input Acceptance**
   *Link: [./tracks/phase1_51_personalized_historical_input_acceptance_20261214/index.md](./tracks/phase1_51_personalized_historical_input_acceptance_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.52 — Final Desktop Acceptance & Device Research Readiness**
+  *Link: [./tracks/phase1_52_final_desktop_acceptance_20261214/index.md](./tracks/phase1_52_final_desktop_acceptance_20261214/index.md)*

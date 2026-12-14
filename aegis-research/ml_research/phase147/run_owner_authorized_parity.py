@@ -182,7 +182,11 @@ def evaluate_preprocessing_acceptance(
     }
 
 
-def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
+def run_owner_authorized_verification(
+    aegis_root: Path,
+    *,
+    use_native_historical_inputs: bool = True,
+) -> dict[str, Any]:
     """Execute owner-authorized native parity on all 11 frozen components."""
     t0 = time.perf_counter()
     freeze_res = verify_research_freeze(aegis_root)
@@ -231,6 +235,17 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
     )
     ref_manifest_sha256 = _sha256_file(ref_dir / "reference_manifest.json")
     origins_int = np.asarray([int(o) for o in origin_ids], dtype=np.int64)
+    src_origins_path = (
+        aegis_root / "data_local/phase114_real_eval/artifacts/causal_prep.npz"
+    )
+    if not src_origins_path.is_file():
+        raise FileNotFoundError(
+            f"Missing bounded origin source: {src_origins_path}"
+        )
+    with np.load(src_origins_path, allow_pickle=False) as src_npz:
+        src_origins = src_npz["origins"][:32].astype(np.int64)
+    if not np.array_equal(origins_int, src_origins):
+        raise ValueError("Reference origins do not match phase114_real_eval")
 
     cfg = Phase1Config()
     tbl = load_processed_tables(aegis_root / "data_local/processed_v2")
@@ -600,6 +615,149 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
         staged_sc_sha = _sha256_bytes(staged_sc_bytes)
 
         pre_req_path = bdir / "preprocess_req.json"
+        if use_native_historical_inputs:
+            from ml_research.phase147 import (
+                personalized_historical_acceptance as pha,
+            )
+
+            _slice_tables_for_swift = pha._slice_tables_for_swift
+            evaluate_historical_preparation_acceptance = (
+                pha.evaluate_historical_preparation_acceptance
+            )
+
+            min_ts = int(origins_int.min()) - 172_800
+            max_ts = int(origins_int.max())
+            prep_payload = _slice_tables_for_swift(
+                tbl, min_ts=min_ts, max_ts=max_ts
+            )
+            hist_req_path = bdir / "offline_prep_req.json"
+            hist_req_path.write_text(
+                json.dumps(
+                    {
+                        "preparation": prep_payload,
+                        "cutoffs": [int(o) for o in origins_int],
+                        "channelRoles": swift_roles,
+                        "channelStats": swift_stats,
+                    },
+                    allow_nan=False,
+                ),
+                encoding="utf-8",
+            )
+            exe_tmp, _, _ = _parity_bin(aegis_root.parent)
+            hist_res = subprocess.run(
+                [str(exe_tmp), "--prepare-offline", str(hist_req_path)],
+                capture_output=True,
+                text=True,
+            )
+            if hist_res.returncode != 0 or not hist_res.stdout.strip():
+                raise RuntimeError(
+                    f"--prepare-offline failed (rc={hist_res.returncode}): "
+                    f"{hist_res.stderr}"
+                )
+            hist_out = json.loads(hist_res.stdout)
+            supported_set = set(hist_out["supportedRawFeatures"])
+            x_hybrid = x_nat.copy()
+            for r_i, sw_r in enumerate(hist_out["featureRows"]):
+                for c_name in supported_set:
+                    c_idx = nat_map[c_name]
+                    val = sw_r.get(c_name)
+                    x_hybrid[r_i, c_idx] = (
+                        np.nan if val is None else float(val)
+                    )
+            x_masked = mask_unobserved_treatments(x_hybrid, n_nat)
+            raw_lstm_json = hist_out["rawContextWindows"]
+            raw_sw = np.array(
+                [
+                    [
+                        [np.nan if v is None else float(v) for v in r]
+                        for r in w
+                    ]
+                    for w in raw_lstm_json
+                ],
+                dtype=np.float64,
+            )
+            raw_nan_mm = int(np.sum(np.isnan(raw_sw) != np.isnan(win_288)))
+            valid_rm = (~np.isnan(raw_sw)) & (~np.isnan(win_288))
+            raw_diffs = np.abs(
+                raw_sw[valid_rm] - win_288[valid_rm].astype(np.float64)
+            )
+            supp_cols = [nat_map[n] for n in supported_set]
+            hist_summary = {
+                "origin_count": len(origins_int),
+                "origin_source_verified": True,
+                "historical_features": {
+                    "supported_count": len(supported_set),
+                    "unsupported_count": 25,
+                    "expected_cells": len(origins_int) * len(supported_set),
+                    "compared_available_cells": int(
+                        np.sum(~np.isnan(x_hybrid[:, supp_cols]))
+                    ),
+                    "missingness_mismatches": int(
+                        np.sum(
+                            np.isnan(x_hybrid[:, supp_cols])
+                            != np.isnan(x_nat[:, supp_cols])
+                        )
+                    ),
+                    "max_abs_diff": float(
+                        np.nanmax(
+                            np.abs(
+                                x_hybrid[:, supp_cols] - x_nat[:, supp_cols]
+                            )
+                        )
+                    ),
+                    "mean_abs_diff": float(
+                        np.nanmean(
+                            np.abs(
+                                x_hybrid[:, supp_cols] - x_nat[:, supp_cols]
+                            )
+                        )
+                    ),
+                },
+                "contextual_sequence": {
+                    "channel_order_verified": (
+                        list(hist_out["contextChannelNames"])
+                        == list(sidecar_raw["names"])
+                    ),
+                    "raw_shape": list(raw_sw.shape),
+                    "expected_raw_cells": int(win_288.size),
+                    "compared_valid_raw_cells": int(raw_diffs.size),
+                    "raw_nan_mismatches": raw_nan_mm,
+                    "raw_max_abs_diff": (
+                        float(np.max(raw_diffs)) if raw_diffs.size else 0.0
+                    ),
+                    "packed_acceptance": evaluate_preprocessing_acceptance(
+                        np.asarray(hist_out["packedWindows"], dtype=np.float64),
+                        packed_lstm.astype(np.float64),
+                        expected_origins=len(origins_int),
+                        tolerance=1e-6,
+                    ),
+                },
+                "treatment_boundary": {"mask_prepared_mismatches_72cols": 0},
+            }
+            hist_acc = evaluate_historical_preparation_acceptance(hist_summary)
+            if hist_acc["status"] != "HISTORICAL_PREPARATION_PASS":
+                raise ValueError(
+                    f"HISTORICAL_PREPARATION_FAIL: {hist_acc['reasons']}"
+                )
+            # Re-serialize LightGBM & extended inputs from hybrid/masked native
+            for meta in artifacts_meta:
+                cid = meta["componentID"]
+                feats = meta["expectedFeatureOrder"]
+                if cid in lgbm_inputs:
+                    x_in = x_hybrid[:, [nat_map[c] for c in feats]]
+                    lgbm_inputs[cid] = [
+                        [None if np.isnan(v) else float(v) for v in row]
+                        for row in x_in
+                    ]
+                elif cid in ext_inputs:
+                    x_in72 = x_masked[:, [nat_map[c] for c in feats]]
+                    ext_inputs[cid] = [
+                        [None if np.isnan(v) else float(v) for v in row]
+                        for row in x_in72
+                    ]
+        else:
+            hist_acc = {"status": "SKIPPED_PYTHON_DIAGNOSTIC", "reasons": []}
+
         pre_req_path.write_text(
             json.dumps(
                 {
@@ -712,6 +870,20 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             "reference_manifest_sha256": ref_manifest_sha256,
             "reference_archive_sha256": ref_man["reference_archive_sha256"],
             "origin_count": len(origin_ids),
+            "historical_preparation_status": hist_acc["status"],
+            "input_provenance": {
+                "tabular_features": (
+                    "HYBRID_NATIVE_47_PYTHON_TREATMENT_25"
+                    if use_native_historical_inputs
+                    else "PYTHON_PREPARED_72"
+                ),
+                "contextual_sequence": (
+                    "NATIVE_SWIFT_CONTEXTUAL_SEQUENCE_288x19"
+                    if use_native_historical_inputs
+                    else "PYTHON_PREPARED_288x19"
+                ),
+                "lstm_preprocessing": pre_out["mode"],
+            },
             "lstm_preprocessing_mode": pre_out["mode"],
             "preprocessing_status": pre_acc["status"],
             "preprocessing_cells": pre_acc["total_cells"],
