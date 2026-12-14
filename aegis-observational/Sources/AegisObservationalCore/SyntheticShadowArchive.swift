@@ -14,6 +14,14 @@ public enum ArchiveFilesystemError: Error, Sendable, Equatable {
 public enum SyntheticShadowArchive {
     private static let publicationLock = NSLock()
 
+    private static func withAutoreleasePool<T>(_ body: () throws -> T) rethrows -> T {
+        #if canImport(ObjectiveC)
+        return try autoreleasepool(invoking: body)
+        #else
+        return try body()
+        #endif
+    }
+
     static func publish(record: [String: Any], id: String, root: URL, writer: Writer? = nil,
                         profile: (String, Double) -> Void = { _, _ in },
                         beforeCommit: () -> Void = {}) throws -> String {
@@ -72,12 +80,14 @@ public enum SyntheticShadowArchive {
             // Unified with the cached writer's historical verification: payloads and
             // manifests are fully validated, not merely scanned.
             for generation in generations {
-                tick = .now
-                let (existingID, existingDigest) = try Writer.verifyStatic(root: root, name: generation)
-                profile("historical_integrity", OfflineResearchVerification.elapsed(tick))
-                tick = .now
-                if existingID == id, existingDigest != recordDigest { throw CocoaError(.fileWriteFileExists) }
-                profile("conflict", OfflineResearchVerification.elapsed(tick))
+                try withAutoreleasePool {
+                    tick = .now
+                    let (existingID, existingDigest) = try Writer.verifyStatic(root: root, name: generation)
+                    profile("historical_integrity", OfflineResearchVerification.elapsed(tick))
+                    tick = .now
+                    if existingID == id, existingDigest != recordDigest { throw CocoaError(.fileWriteFileExists) }
+                    profile("conflict", OfflineResearchVerification.elapsed(tick))
+                }
             }
         }
         if writer != nil {

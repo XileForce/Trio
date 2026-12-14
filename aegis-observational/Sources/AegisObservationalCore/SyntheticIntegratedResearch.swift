@@ -39,6 +39,7 @@ public struct SyntheticIntegratedResearch {
         public let tree: [Double?]
         public let forecasts: [Forecast]
         public let timings: [String: Double]
+        public let archiveRecordID: String?
         public let archiveSHA256: String?
         public let archiveStatus: String
     }
@@ -261,6 +262,10 @@ public struct SyntheticIntegratedResearch {
     }
 
     public func run(_ scenario: SyntheticResearchScenario, exportRoot: URL?) throws -> Result {
+        try run(scenario, exportRoot: exportRoot, writer: nil)
+    }
+
+    func run(_ scenario: SyntheticResearchScenario, exportRoot: URL?, writer: SyntheticShadowArchive.Writer?) throws -> Result {
         let start = ContinuousClock.now
         try Task.checkCancellation()
         let example = examples[scenario == .missingContext ? 3 : 0]
@@ -361,12 +366,15 @@ public struct SyntheticIntegratedResearch {
         if scenario == .interrupted { withUnsafeCurrentTask { $0?.cancel() } }
         try Task.checkCancellation()
         let exportStart = ContinuousClock.now
+        var recordID: String?
         var digest: String?
         var archiveStatus = "Not exported"
         if let exportRoot {
             do {
-                digest = try export(forecast: forecast, scenario: scenario, contextStatus: contextStatus,
-                    latency: Self.elapsed(start), root: exportRoot)
+                let exported = try export(forecast: forecast, scenario: scenario, contextStatus: contextStatus,
+                    latency: Self.elapsed(start), root: exportRoot, writer: writer)
+                recordID = exported.recordID
+                digest = exported.digest
                 archiveStatus = "Archive checksums verified"
             } catch is CancellationError {
                 throw CancellationError()
@@ -380,11 +388,11 @@ public struct SyntheticIntegratedResearch {
             missingContextCells: example.raw.filter { $0 == nil }.count, tree: treePoints, forecasts: forecast,
             timings: ["preprocessing_ms": prepMs, "tree_ms": treeMs, "lstm_ms": lstmMs,
                 "ensemble_uncertainty_ms": combineMs, "serialization_ms": Self.elapsed(exportStart),
-                "complete_ms": Self.elapsed(start)], archiveSHA256: digest, archiveStatus: archiveStatus)
+                "complete_ms": Self.elapsed(start)], archiveRecordID: recordID, archiveSHA256: digest, archiveStatus: archiveStatus)
     }
 
     private func export(forecast: [Forecast], scenario: SyntheticResearchScenario, contextStatus: String,
-                        latency: Double, root: URL) throws -> String {
+                        latency: Double, root: URL, writer: SyntheticShadowArchive.Writer? = nil) throws -> (recordID: String, digest: String) {
         let recordID = "sim-synthetic-\(scenario.rawValue)-\(UUID().uuidString)"
         let pairs = forecast.map { ("\($0.horizon)m", $0) }
         let point: [String: Any] = Dictionary(uniqueKeysWithValues: pairs.map { ($0, $1.point as Any? ?? NSNull()) })
@@ -404,7 +412,8 @@ public struct SyntheticIntegratedResearch {
             "input_availability": ["synthetic_cgm": true, "contextual_lstm_reason": contextStatus],
             "inference_perf_ms": latency, "evidence_classification": "synthetic_fixture",
         ]
-        return try SyntheticShadowArchive.publish(record: record, id: recordID, root: root)
+        let digest = try SyntheticShadowArchive.publish(record: record, id: recordID, root: root, writer: writer)
+        return (recordID: recordID, digest: digest)
     }
 
     public static func memory() -> [String: UInt64] {

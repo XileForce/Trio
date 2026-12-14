@@ -195,6 +195,7 @@ def test_failure_04_corrupted_backup_content(tmp_path: Path) -> None:
     assert pack_files, "Expected at least one encrypted pack file"
     data = bytearray(pack_files[0].read_bytes())
     data[-1] ^= 0xFF
+    pack_files[0].chmod(pack_files[0].stat().st_mode | 0o200)
     pack_files[0].write_bytes(bytes(data))
     with pytest.raises(ArtifactManagerError) as ei:
         verify_repository(str(repo), password_file=pw, read_data=True)

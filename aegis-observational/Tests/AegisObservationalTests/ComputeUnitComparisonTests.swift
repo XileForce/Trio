@@ -3,7 +3,7 @@ import XCTest
 @testable import AegisObservationalCore
 
 final class ComputeUnitComparisonTests: XCTestCase {
-    func testPortableComputeUnitParityEvaluatorAcceptanceAndRejections() {
+    func testPortableComputeUnitParityEvaluatorAcceptanceAndRejections() throws {
         let ref = [[100.0, 110.0, 120.0]]
         let passFP32 = ComputeUnitParityEvaluator.evaluate(
             policy: "cpuAndNeuralEngine",
@@ -138,6 +138,97 @@ final class ComputeUnitComparisonTests: XCTestCase {
             ComputeUnitParityEvaluator.overallAcceptance([passFP32, failFP32]),
             "NUMERICAL_PARITY_PASS"
         )
+    }
+
+    func testSuiteAcceptanceCompletenessAndCrossPrecisionLabeling() throws {
+        let fp32Ref = [[100.0, 110.0, 120.0]]
+        let fp16CpuRef = [[100.01, 110.0, 120.0]]
+        let pyRef = [[100.0, 110.0, 120.0]]
+
+        // Partial successful result set must not produce complete-suite PASS.
+        let singlePass = ComputeUnitParityEvaluator.evaluate(
+            policy: "cpuOnly",
+            precision: "fp32",
+            platform: "macOS",
+            availableComputeDevices: [],
+            outputs: fp32Ref,
+            cpuReference: fp32Ref,
+            pythonReference: pyRef,
+            canonicalCPUFP32Reference: fp32Ref,
+            measurementID: "m0"
+        )
+        let partialSuite = ComputeUnitParityEvaluator.evaluateSuite(
+            [singlePass],
+            expectedPrecision: "fp32",
+            expectedRepetitions: 1,
+            expectedCases: 1,
+            requireCanonicalCPUFP32Comparison: true
+        )
+        XCTAssertEqual(partialSuite.status, "INCOMPLETE_OR_INVALID_SUITE")
+        XCTAssertEqual(partialSuite.missingPolicies, ["cpuAndGPU", "cpuAndNeuralEngine", "all"])
+
+        // Complete FP32 suite passes.
+        let completeFP32 = ComputeUnitParityEvaluator.knownPolicies.map { policy in
+            ComputeUnitParityEvaluator.evaluate(
+                policy: policy,
+                precision: "fp32",
+                platform: "macOS",
+                availableComputeDevices: [],
+                outputs: fp32Ref,
+                cpuReference: fp32Ref,
+                pythonReference: pyRef,
+                canonicalCPUFP32Reference: fp32Ref,
+                measurementID: "fp32-\(policy)"
+            )
+        }
+        let passSuite = ComputeUnitParityEvaluator.evaluateSuite(
+            completeFP32,
+            expectedPrecision: "fp32",
+            expectedRepetitions: 1,
+            expectedCases: 1,
+            requireCanonicalCPUFP32Comparison: true
+        )
+        XCTAssertEqual(passSuite.status, "NUMERICAL_PARITY_PASS")
+
+        // Duplicate measurement identity is rejected.
+        let duplicateSuite = ComputeUnitParityEvaluator.evaluateSuite(
+            completeFP32 + [completeFP32[0]],
+            expectedPrecision: "fp32",
+            expectedRepetitions: 1,
+            expectedCases: 1,
+            requireCanonicalCPUFP32Comparison: true
+        )
+        XCTAssertEqual(duplicateSuite.status, "INCOMPLETE_OR_INVALID_SUITE")
+        XCTAssertGreaterThan(duplicateSuite.duplicateOrConflictingCount, 0)
+
+        // FP16 vs CPU-only FP16 (0.0) stays distinct from FP16 vs canonical CPU-only FP32 (0.01).
+        let fp16Result = ComputeUnitParityEvaluator.evaluate(
+            policy: "cpuOnly",
+            precision: "fp16",
+            platform: "macOS",
+            availableComputeDevices: [],
+            outputs: fp16CpuRef,
+            cpuReference: fp16CpuRef,
+            pythonReference: pyRef,
+            canonicalCPUFP32Reference: fp32Ref,
+            measurementID: "fp16-cpuOnly"
+        )
+        XCTAssertEqual(try XCTUnwrap(fp16Result.maxAbsDiffVsCPUOnly), 0.0, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(fp16Result.maxAbsDiffVsCanonicalCPUOnlyFP32), 0.01, accuracy: 1e-9)
+
+        // Without canonical FP32 reference, FP16 must not report 0.0 vs canonical FP32.
+        let fp16NoCanonical = ComputeUnitParityEvaluator.evaluate(
+            policy: "cpuOnly",
+            precision: "fp16",
+            platform: "macOS",
+            availableComputeDevices: [],
+            outputs: fp16CpuRef,
+            cpuReference: fp16CpuRef,
+            pythonReference: pyRef,
+            canonicalCPUFP32Reference: nil,
+            measurementID: "fp16-no-canon"
+        )
+        XCTAssertNil(fp16NoCanonical.maxAbsDiffVsCanonicalCPUOnlyFP32)
     }
 
     #if canImport(CoreML)

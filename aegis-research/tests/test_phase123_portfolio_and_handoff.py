@@ -292,6 +292,9 @@ def test_lineage_and_multi_record_swift_parity() -> None:
         assert lin["horizons"]["30m"]["phase15_epoch"]["parity_ok"] is True
         assert lin["horizons"]["30m"]["frozen_phase1_3"]["parity_ok"] is True
 
+    import shutil
+    if shutil.which("wsl") is None:
+        pytest.skip("WSL2 swift toolchain unavailable")
     probe = subprocess.run(
         ["wsl", "-e", "bash", "-lc", "which swift"],
         capture_output=True,

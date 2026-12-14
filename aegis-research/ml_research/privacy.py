@@ -270,7 +270,13 @@ def _symlink_escapes(path: str | Path) -> bool:
             cursor = cursor / part
             if cursor.is_symlink():
                 target = cursor.resolve(strict=False)
-                if not _under_allowed(target, allowed):
+                parent = cursor.parent.resolve(strict=False)
+                repo_root = _AEGIS_ROOT.parent.resolve(strict=False)
+                if (
+                    not _under_allowed(target, allowed)
+                    or _under_allowed(parent, allowed)
+                    or _under_allowed(parent, (repo_root,))
+                ):
                     return True
                 cursor = target
         for resolved in _candidate_paths(path):

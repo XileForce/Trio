@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 #if canImport(CoreML)
 import CoreML
@@ -31,6 +34,15 @@ public enum PhysicalHardwareProfile {
         case "energy":
             let seconds = Double(intValue(args, "--seconds") ?? 30)
             print(try encode(measureEnergy(fixtures: fixtures, activeSeconds: seconds)))
+        case "memory-study":
+            let study = intValue(args, "--study") ?? 5
+            let cycles = intValue(args, "--iterations") ?? 512
+            let useAutorelease = (value(args, "--autorelease") ?? "false") == "true"
+            let useWriter = (value(args, "--use-writer") ?? "false") == "true"
+            print(try encode(runMemoryStudy(fixtures: fixtures, study: study, cycles: cycles, useAutorelease: useAutorelease, useWriter: useWriter)))
+        case "archive-bench":
+            let popDir = URL(fileURLWithPath: value(args, "--population-dir") ?? "/tmp/aegis_pop", isDirectory: true)
+            print(try encode(runArchiveBench(populationRoot: popDir)))
         case "suite":
             let out = value(args, "--out").map { URL(fileURLWithPath: $0) }
             let report = try await suite(fixtures: fixtures)
@@ -70,6 +82,7 @@ public enum PhysicalHardwareProfile {
         let initialized: Bool
         let predicted: Bool
         let cases: Int
+        let modelIdentity: String?
         let compileMilliseconds: Double?
         let loadMilliseconds: Double?
         let firstPredictionMilliseconds: Double?
@@ -77,6 +90,8 @@ public enum PhysicalHardwareProfile {
         let peakRSSBytes: UInt64
         let steadyRSSBytes: UInt64
         let outputs: [[Double]]?
+        let warmOutputs: [[Double]]?
+        let warmDriftMaxAbsDiff: Double?
         let warmSamples: [Double]?
         let error: String?
         let observedExecution: String
@@ -107,6 +122,12 @@ public enum PhysicalHardwareProfile {
         let rssAfter: UInt64
         let peakRSSBytes: UInt64
         let publications: Int
+        let failedPublications: Int
+        let verifiedArchiveGenerations: Int
+        let sealedGenerations: Int
+        let sealingPendingGenerations: Int
+        let neverCommittedGenerations: Int
+        let archiveIntegrityStatus: String
         let modelLoadCount: Int
         let observedExecution: String
         let error: String?
@@ -136,23 +157,25 @@ public enum PhysicalHardwareProfile {
         let devices = SyntheticIntegratedResearch.availableComputeDevices()
         let memoryBefore = SyntheticIntegratedResearch.memory()
         func finish(
-            initialized: Bool, predicted: Bool, cases: Int,
+            initialized: Bool, predicted: Bool, cases: Int, modelIdentity: String?,
             compile: Double?, load: Double?, first: Double?, warm: LatencySummary?,
-            outputs: [[Double]]?, samples: [Double]?, error: String?
+            outputs: [[Double]]?, warmOutputs: [[Double]]?, warmDrift: Double?, samples: [Double]?, error: String?
         ) -> PolicyMeasurement {
             let memory = SyntheticIntegratedResearch.memory()
             return PolicyMeasurement(
                 policy: policy, precision: precision, availableComputeDevices: devices,
                 initialized: initialized, predicted: predicted, cases: cases,
+                modelIdentity: modelIdentity,
                 compileMilliseconds: compile, loadMilliseconds: load,
                 firstPredictionMilliseconds: first, warm: warm,
                 peakRSSBytes: memory["peak_rss_bytes"] ?? 0,
                 steadyRSSBytes: memory["current_rss_bytes"] ?? memoryBefore["current_rss_bytes"] ?? 0,
-                outputs: outputs, warmSamples: samples, error: error, observedExecution: observedExecution
+                outputs: outputs, warmOutputs: warmOutputs, warmDriftMaxAbsDiff: warmDrift,
+                warmSamples: samples, error: error, observedExecution: observedExecution
             )
         }
         guard let units = computeUnits(policy) else {
-            return finish(initialized: false, predicted: false, cases: 0, compile: nil, load: nil, first: nil, warm: nil, outputs: nil, samples: nil, error: "unsupported_policy:\(policy)")
+            return finish(initialized: false, predicted: false, cases: 0, modelIdentity: nil, compile: nil, load: nil, first: nil, warm: nil, outputs: nil, warmOutputs: nil, warmDrift: nil, samples: nil, error: "unsupported_policy:\(policy)")
         }
         var stage = "fixture"
         do {
@@ -172,6 +195,7 @@ public enum PhysicalHardwareProfile {
             let loadStart = ContinuousClock.now
             let model = try MLModel(contentsOf: compiled, configuration: config)
             let loadMs = milliseconds(since: loadStart)
+            let identity = describeModelIdentity(model)
             stage = "predict"
             let firstStart = ContinuousClock.now
             let firstOutput = try SyntheticIntegratedResearch.predict(model: model, packed: packed[0])
@@ -193,12 +217,25 @@ public enum PhysicalHardwareProfile {
                 outputs += try packed.dropFirst().map { try SyntheticIntegratedResearch.predict(model: model, packed: $0) }
             }
             guard outputs.count == cases.count, outputs.allSatisfy({ $0.count == 144 && $0.allSatisfy(\.isFinite) }) else {
-                return finish(initialized: true, predicted: false, cases: cases.count, compile: compileMs, load: loadMs, first: firstMs, warm: summary(samples), outputs: nil, samples: samples, error: "output_shape")
+                return finish(initialized: true, predicted: false, cases: cases.count, modelIdentity: identity, compile: compileMs, load: loadMs, first: firstMs, warm: summary(samples), outputs: nil, warmOutputs: nil, warmDrift: nil, samples: samples, error: "output_shape")
             }
-            return finish(initialized: true, predicted: true, cases: cases.count, compile: compileMs, load: loadMs, first: firstMs, warm: summary(samples), outputs: outputs, samples: samples, error: nil)
+            stage = "warm_verify"
+            let warmOutputs = try packed.map { try SyntheticIntegratedResearch.predict(model: model, packed: $0) }
+            guard warmOutputs.count == cases.count, warmOutputs.allSatisfy({ $0.count == 144 && $0.allSatisfy(\.isFinite) }) else {
+                return finish(initialized: true, predicted: false, cases: cases.count, modelIdentity: identity, compile: compileMs, load: loadMs, first: firstMs, warm: summary(samples), outputs: outputs, warmOutputs: nil, warmDrift: nil, samples: samples, error: "warm_output_shape_or_nonfinite")
+            }
+            var maxDrift = 0.0
+            for idx in firstOutput.indices {
+                let diff = abs(warmOutputs[0][idx] - firstOutput[idx])
+                guard diff.isFinite else {
+                    return finish(initialized: true, predicted: false, cases: cases.count, modelIdentity: identity, compile: compileMs, load: loadMs, first: firstMs, warm: summary(samples), outputs: outputs, warmOutputs: warmOutputs, warmDrift: nil, samples: samples, error: "warm_drift_nonfinite")
+                }
+                maxDrift = max(maxDrift, diff)
+            }
+            return finish(initialized: true, predicted: true, cases: cases.count, modelIdentity: identity, compile: compileMs, load: loadMs, first: firstMs, warm: summary(samples), outputs: outputs, warmOutputs: warmOutputs, warmDrift: maxDrift, samples: samples, error: nil)
         } catch {
-            let initialized = stage == "predict" || stage == "warmup" || stage == "measure"
-            return finish(initialized: initialized, predicted: false, cases: 0, compile: nil, load: nil, first: nil, warm: nil, outputs: nil, samples: nil, error: "\(stage): \(error)")
+            let initialized = stage == "predict" || stage == "warmup" || stage == "measure" || stage == "warm_verify"
+            return finish(initialized: initialized, predicted: false, cases: 0, modelIdentity: nil, compile: nil, load: nil, first: nil, warm: nil, outputs: nil, warmOutputs: nil, warmDrift: nil, samples: nil, error: "\(stage): \(error)")
         }
     }
 
@@ -314,18 +351,47 @@ public enum PhysicalHardwareProfile {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("aegis-cycle-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
+            let writer = SyntheticShadowArchive.Writer(root: root)
+            var warmupFailures = 0
             for _ in 0..<warmup {
-                _ = try research.run(.ordinary, exportRoot: root)
-            }
-            let publishedBefore = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).count) ?? 0
-            var buckets: [String: [Double]] = [:]
-            for _ in 0..<iterations {
-                let result = try research.run(.ordinary, exportRoot: root)
-                for (key, value) in result.timings where value.isFinite {
-                    buckets[key, default: []].append(value)
+                let result = try withPool(true) {
+                    try research.run(.ordinary, exportRoot: root, writer: writer)
+                }
+                if !isPublicationVerified(result) {
+                    warmupFailures += 1
                 }
             }
-            let publishedAfter = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).count) ?? publishedBefore
+            var buckets: [String: [Double]] = [:]
+            var verifiedPublications = 0
+            var failedPublications = 0
+            var committedRecordIDs = Set<String>()
+            for _ in 0..<iterations {
+                let result = try withPool(true) {
+                    try research.run(.ordinary, exportRoot: root, writer: writer)
+                }
+                if isPublicationVerified(result), let recordID = result.archiveRecordID {
+                    verifiedPublications += 1
+                    committedRecordIDs.insert(recordID)
+                    for (key, value) in result.timings where value.isFinite {
+                        buckets[key, default: []].append(value)
+                    }
+                } else {
+                    failedPublications += 1
+                }
+            }
+            let integrity = try SyntheticShadowArchive.verifyIntegrity(root: root)
+            let expectedTotal = warmup + iterations
+            let sealingPending = max(0, integrity.generationCount - integrity.sealedGenerationCount)
+            let neverCommitted = max(0, expectedTotal - integrity.generationCount)
+            var cycleErrors: [String] = []
+            if warmupFailures > 0 { cycleErrors.append("warmup_publication_failures:\(warmupFailures)") }
+            if failedPublications > 0 { cycleErrors.append("measured_publication_failures:\(failedPublications)") }
+            if committedRecordIDs.count != verifiedPublications {
+                cycleErrors.append("duplicate_or_missing_record_ids:\(committedRecordIDs.count)/\(verifiedPublications)")
+            }
+            if integrity.generationCount != expectedTotal {
+                cycleErrors.append("verified_generation_mismatch:\(integrity.generationCount)/\(expectedTotal)")
+            }
             let loads = research.initialization.keys.filter { $0.contains("verify_compile_load") }.count
             let after = SyntheticIntegratedResearch.memory()
             return CycleReport(
@@ -335,31 +401,56 @@ public enum PhysicalHardwareProfile {
                 rssBefore: before, rssAfterInit: afterInit,
                 rssAfter: after["current_rss_bytes"] ?? 0,
                 peakRSSBytes: after["peak_rss_bytes"] ?? 0,
-                publications: publishedAfter - publishedBefore, modelLoadCount: loads,
-                observedExecution: observedExecution, error: nil
+                publications: verifiedPublications,
+                failedPublications: failedPublications,
+                verifiedArchiveGenerations: integrity.generationCount,
+                sealedGenerations: integrity.sealedGenerationCount,
+                sealingPendingGenerations: sealingPending,
+                neverCommittedGenerations: neverCommitted,
+                archiveIntegrityStatus: integrity.status.rawValue,
+                modelLoadCount: loads,
+                observedExecution: observedExecution,
+                error: cycleErrors.isEmpty ? nil : cycleErrors.joined(separator: ";")
             )
         } catch {
             return CycleReport(
                 iterations: 0, initializationMilliseconds: 0, stages: [:],
                 rssBefore: before, rssAfterInit: before, rssAfter: before, peakRSSBytes: 0,
-                publications: 0, modelLoadCount: 0, observedExecution: observedExecution,
+                publications: 0, failedPublications: iterations,
+                verifiedArchiveGenerations: 0, sealedGenerations: 0,
+                sealingPendingGenerations: 0, neverCommittedGenerations: warmup + iterations,
+                archiveIntegrityStatus: "VERIFICATION_FAILED",
+                modelLoadCount: 0, observedExecution: observedExecution,
                 error: String(describing: error)
             )
         }
     }
 
+    private static func isPublicationVerified(_ result: SyntheticIntegratedResearch.Result) -> Bool {
+        guard result.archiveStatus == "Archive checksums verified",
+              let digest = result.archiveSHA256, digest.count == 64,
+              let recordID = result.archiveRecordID, !recordID.isEmpty else {
+            return false
+        }
+        return true
+    }
+
     // MARK: - Energy
 
     private struct BatteryReading {
-        let time: Double
+        let timeSeconds: Double
         let watts: Double
+        let signedAmps: Double
+        let voltage: Double
         let percent: Double
         let external: Bool
+        let isCharging: Bool
+        let sampleDurationSeconds: Double
     }
 
     private static func measureEnergy(fixtures: URL, activeSeconds: Double) -> EnergyReport {
         let thermal = thermalState()
-        let limitation = "Battery current and voltage from IORegistry, sampled about twice a second. While external power is connected, amperage is charge current and is not incremental load, so the result stays inconclusive. This is not a per-rail CPU, GPU, or Neural Engine measurement and not an iPhone Duo battery result."
+        let limitation = "Battery current and voltage from IORegistry, sampled about twice a second with monotonic ContinuousClock. Requires confirmed battery discharge (ExternalConnected=false, IsCharging=false, signed Amperage < 0). While external power is connected or charging, amperage is not incremental workload discharge, so the result stays inconclusive. This is not a per-rail CPU, GPU, or Neural Engine measurement and not an iPhone Duo battery result."
         do {
             let research = try SyntheticIntegratedResearch(fixtures: fixtures)
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("aegis-energy-\(UUID().uuidString)", isDirectory: true)
@@ -367,40 +458,57 @@ public enum PhysicalHardwareProfile {
             defer { try? FileManager.default.removeItem(at: root) }
             for _ in 0..<5 { _ = try research.run(.ordinary, exportRoot: root) }
             let idleBefore = collectBattery(seconds: 8)
-            let activeStart = Date()
+            let activeClock = ContinuousClock.now
             var cycles = 0
             var activeSamples: [BatteryReading] = []
-            var lastSample = Date.distantPast
-            while Date().timeIntervalSince(activeStart) < activeSeconds {
-                _ = try research.run(.ordinary, exportRoot: root)
-                cycles += 1
-                if Date().timeIntervalSince(lastSample) >= 0.5, let sample = readBattery() {
-                    activeSamples.append(sample)
-                    lastSample = Date()
+            var lastSampleClock = ContinuousClock.now
+            if let firstSample = readBattery(since: activeClock) {
+                activeSamples.append(firstSample)
+            }
+            while seconds(since: activeClock) < activeSeconds {
+                let result = try research.run(.ordinary, exportRoot: root)
+                if isPublicationVerified(result) {
+                    cycles += 1
+                }
+                if seconds(since: lastSampleClock) >= 0.5 {
+                    if let sample = readBattery(since: activeClock) {
+                        activeSamples.append(sample)
+                    }
+                    lastSampleClock = ContinuousClock.now
                 }
             }
+            let duration = seconds(since: activeClock)
             let idleAfter = collectBattery(seconds: 8)
             let idle = idleBefore + idleAfter
-            let charging = (idle + activeSamples).contains(where: \.external)
-            let powerSource = charging ? "external_or_charging" : "battery"
+            let allSamples = idle + activeSamples
+            let hasExternalOrCharging = allSamples.contains { $0.external || $0.isCharging || $0.signedAmps >= 0 }
+            let powerSource: String
+            if allSamples.isEmpty {
+                powerSource = "ambiguous_or_unavailable"
+            } else if hasExternalOrCharging {
+                powerSource = "external_or_charging"
+            } else {
+                powerSource = "battery_confirmed"
+            }
             let idleWatts = idle.map(\.watts)
             let activeWatts = activeSamples.map(\.watts)
             let idleMean = mean(idleWatts)
             let activeMean = mean(activeWatts)
             let idleSd = stdev(idleWatts)
-            let duration = Date().timeIntervalSince(activeStart)
+            let samplingOverhead = allSamples.reduce(0.0) { $0 + $1.sampleDurationSeconds }
             var status = "MEASURED"
             var joules: Double?
             var daily: Double?
-            if charging {
+            if powerSource != "battery_confirmed" || idle.count < 4 || activeSamples.count < 4 {
                 status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
-            } else if let idleMean, let activeMean, let idleSd, cycles > 0, duration > 0 {
+            } else if let idleMean, let activeMean, let idleSd, cycles > 0, duration > samplingOverhead {
                 let delta = activeMean - idleMean
                 let resolution = max(idleSd, 0.5)
-                if abs(delta) < resolution || activeSamples.count < 4 {
+                if abs(delta) < resolution {
                     status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
                 } else if delta > 0 {
-                    let perCycle = delta * duration / Double(cycles)
+                    let effectiveDuration = duration - activeSamples.reduce(0.0) { $0 + $1.sampleDurationSeconds }
+                    let perCycle = delta * max(effectiveDuration, duration * 0.5) / Double(cycles)
                     if perCycle.isFinite {
                         joules = perCycle
                         daily = perCycle * 288
@@ -416,7 +524,8 @@ public enum PhysicalHardwareProfile {
                 idleSampleCount: idle.count, activeSampleCount: activeSamples.count,
                 idleMeanWatts: idleMean, idleStdevWatts: idleSd, activeMeanWatts: activeMean,
                 activeDurationSeconds: duration, forecastCycles: cycles, status: status,
-                joulesPerCycle: joules, estimatedDailyJoules: daily, limitation: limitation,
+                joulesPerCycle: joules, estimatedDailyJoules: daily,
+                limitation: limitation + String(format: " Sampling overhead: %.3fs.", samplingOverhead),
                 observedExecution: observedExecution
             )
         } catch {
@@ -431,17 +540,18 @@ public enum PhysicalHardwareProfile {
         }
     }
 
-    private static func collectBattery(seconds: Double) -> [BatteryReading] {
-        let start = Date()
+    private static func collectBattery(seconds durationSeconds: Double) -> [BatteryReading] {
+        let start = ContinuousClock.now
         var rows: [BatteryReading] = []
-        while Date().timeIntervalSince(start) < seconds {
-            if let row = readBattery() { rows.append(row) }
+        while seconds(since: start) < durationSeconds {
+            if let row = readBattery(since: start) { rows.append(row) }
             Thread.sleep(forTimeInterval: 0.5)
         }
         return rows
     }
 
-    private static func readBattery() -> BatteryReading? {
+    private static func readBattery(since origin: ContinuousClock.Instant) -> BatteryReading? {
+        let sampleStart = ContinuousClock.now
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
         process.arguments = ["-r", "-n", "AppleSmartBattery", "-a"]
@@ -451,18 +561,29 @@ public enum PhysicalHardwareProfile {
         do { try process.run() } catch { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        let sampleDuration = seconds(since: sampleStart)
         guard let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]],
-              let item = list.first else { return nil }
+              let item = list.first,
+              let external = item["ExternalConnected"] as? Bool,
+              let isCharging = item["IsCharging"] as? Bool else { return nil }
         let voltage = number(item["Voltage"]).map { $0 / 1000 }
-        let amperage = number(item["Amperage"]).map { $0 / 1000 }
-        guard let voltage, let amperage, voltage > 0 else { return nil }
-        let watts = voltage * abs(amperage)
+        let signedAmps = number(item["Amperage"]).map { $0 / 1000 }
+        guard let voltage, let signedAmps, voltage > 0 else { return nil }
+        let watts = voltage * abs(signedAmps)
         guard watts.isFinite else { return nil }
         let current = number(item["CurrentCapacity"]) ?? 0
         let maxCapacity = number(item["MaxCapacity"]) ?? 1
         let percent = maxCapacity > 0 ? 100 * current / maxCapacity : 0
-        let external = (item["ExternalConnected"] as? Bool) ?? false
-        return BatteryReading(time: Date().timeIntervalSince1970, watts: watts, percent: percent, external: external)
+        return BatteryReading(
+            timeSeconds: seconds(since: origin),
+            watts: watts,
+            signedAmps: signedAmps,
+            voltage: voltage,
+            percent: percent,
+            external: external,
+            isCharging: isCharging,
+            sampleDurationSeconds: sampleDuration
+        )
     }
 
     // MARK: - Suite
@@ -481,6 +602,8 @@ public enum PhysicalHardwareProfile {
         let forecastCycle: CycleReport
         let energy: EnergyReport
         let instruments: String
+        let instrumentsAvailable: Bool
+        let developerDirectory: String
         let canonicalReference: String
         let observedExecution: String
     }
@@ -488,13 +611,17 @@ public enum PhysicalHardwareProfile {
     private static func suite(fixtures: URL) async throws -> SuiteReport {
         var output: [String: AggregatePlan] = [:]
         let reference = try loadCases(fixtures).map(\.expected)
+        var canonicalColdFP32ByRound: [Int: [[Double]]] = [:]
+        var canonicalWarmFP32ByBatch: [Int: [[Double]]] = [:]
         for precision in ["fp32", "fp16"] {
             let planData = try runChild(["--hardware-profile", "--mode", "plan", "--fixtures-dir", fixtures.path, "--precision", precision])
             let plans = try JSONDecoder().decode([PlanInspection].self, from: planData)
             var coldSamples: [String: [PolicyMeasurement]] = [:]
             var warmSamples: [String: [PolicyMeasurement]] = [:]
             var parity: [SyntheticComputeUnitResult] = []
+            var warmParity: [SyntheticComputeUnitResult] = []
             var errors: [String] = []
+            var expectedModelIdentity: String?
             for round in 0..<5 {
                 var cpuOutputs: [[Double]]?
                 var roundRows: [PolicyMeasurement] = []
@@ -506,37 +633,114 @@ public enum PhysicalHardwareProfile {
                     let row = try JSONDecoder().decode(PolicyMeasurement.self, from: data)
                     roundRows.append(row)
                     if let error = row.error { errors.append("cold \(precision) \(policy): \(error)") }
-                    if policy == "cpuOnly" { cpuOutputs = row.outputs }
+                    if let identity = row.modelIdentity {
+                        if let expected = expectedModelIdentity, expected != identity {
+                            errors.append("cold \(precision) \(policy): model_identity_mismatch")
+                        } else {
+                            expectedModelIdentity = identity
+                        }
+                    }
+                    if policy == "cpuOnly" {
+                        cpuOutputs = row.outputs
+                        if precision == "fp32", let outputs = row.outputs {
+                            canonicalColdFP32ByRound[round] = outputs
+                        }
+                    }
                 }
+                let canonicalRef = precision == "fp32" ? cpuOutputs : (canonicalColdFP32ByRound[round] ?? canonicalColdFP32ByRound[0])
                 for row in roundRows {
                     coldSamples[row.policy, default: []].append(row)
                     if let outputs = row.outputs, let cpuOutputs {
                         parity.append(ComputeUnitParityEvaluator.evaluate(
                             policy: row.policy, precision: precision, platform: "macOS",
                             availableComputeDevices: row.availableComputeDevices,
-                            outputs: outputs, cpuReference: cpuOutputs, pythonReference: reference
+                            outputs: outputs, cpuReference: cpuOutputs, pythonReference: reference,
+                            canonicalCPUFP32Reference: canonicalRef,
+                            measurementID: "cold-\(precision)-\(row.policy)-\(round)"
                         ))
                     }
                 }
             }
             for batch in 0..<3 {
+                var warmCPUOutputs: [[Double]]?
+                var batchRows: [PolicyMeasurement] = []
                 for policy in rotated(batch) {
                     let data = try runChild([
                         "--hardware-profile", "--mode", "measure", "--fixtures-dir", fixtures.path,
                         "--policy", policy, "--precision", precision, "--warmup", "20", "--iterations", "100",
                     ])
                     let row = try JSONDecoder().decode(PolicyMeasurement.self, from: data)
-                    warmSamples[row.policy, default: []].append(row)
+                    batchRows.append(row)
                     if let error = row.error { errors.append("warm \(precision) \(policy): \(error)") }
+                    if row.warmOutputs == nil || (row.warm?.count ?? 0) == 0 {
+                        errors.append("warm \(precision) \(policy): missing_warm_measurement")
+                    }
+                    if let identity = row.modelIdentity {
+                        if let expected = expectedModelIdentity, expected != identity {
+                            errors.append("warm \(precision) \(policy): model_identity_mismatch")
+                        } else {
+                            expectedModelIdentity = identity
+                        }
+                    }
+                    if let drift = row.warmDriftMaxAbsDiff, let tol = ComputeUnitParityEvaluator.tolerance(for: precision), drift > tol {
+                        errors.append("warm \(precision) \(policy): warm_drift_exceeded:\(drift)")
+                    }
+                    if policy == "cpuOnly" {
+                        warmCPUOutputs = row.warmOutputs
+                        if precision == "fp32", let outputs = row.warmOutputs {
+                            canonicalWarmFP32ByBatch[batch] = outputs
+                        }
+                    }
+                }
+                let warmCanonicalRef = precision == "fp32" ? warmCPUOutputs : (canonicalWarmFP32ByBatch[batch] ?? canonicalWarmFP32ByBatch[0])
+                for row in batchRows {
+                    warmSamples[row.policy, default: []].append(row)
+                    if let warmOutputs = row.warmOutputs, let warmCPUOutputs {
+                        warmParity.append(ComputeUnitParityEvaluator.evaluate(
+                            policy: row.policy, precision: precision, platform: "macOS",
+                            availableComputeDevices: row.availableComputeDevices,
+                            outputs: warmOutputs, cpuReference: warmCPUOutputs, pythonReference: reference,
+                            canonicalCPUFP32Reference: warmCanonicalRef,
+                            measurementID: "warm-\(precision)-\(row.policy)-\(batch)"
+                        ))
+                    }
                 }
             }
-            let acceptance = ComputeUnitParityEvaluator.overallAcceptance(parity)
+            let suiteAcceptance = ComputeUnitParityEvaluator.evaluateSuite(
+                parity,
+                expectedPrecision: precision,
+                expectedPolicies: policies,
+                expectedRepetitions: 5,
+                expectedCases: reference.count,
+                requireCanonicalCPUFP32Comparison: true
+            )
+            let warmSuiteAcceptance = ComputeUnitParityEvaluator.evaluateSuite(
+                warmParity,
+                expectedPrecision: precision,
+                expectedPolicies: policies,
+                expectedRepetitions: 3,
+                expectedCases: reference.count,
+                requireCanonicalCPUFP32Comparison: true
+            )
+            let overall: String
+            if !errors.isEmpty {
+                overall = "MEASUREMENT_INCOMPLETE"
+            } else if suiteAcceptance.status != "NUMERICAL_PARITY_PASS" {
+                overall = suiteAcceptance.status
+            } else if warmSuiteAcceptance.status != "NUMERICAL_PARITY_PASS" {
+                overall = warmSuiteAcceptance.status
+            } else {
+                overall = "NUMERICAL_PARITY_PASS"
+            }
             output[precision] = AggregatePlan(
                 plans: plans,
                 cold: group(coldSamples),
                 warm: group(warmSamples),
                 parity: parity,
-                overall: errors.isEmpty ? acceptance : "MEASUREMENT_INCOMPLETE",
+                warmParity: warmParity,
+                suiteAcceptance: suiteAcceptance,
+                warmSuiteAcceptance: warmSuiteAcceptance,
+                overall: overall,
                 errors: errors
             )
         }
@@ -547,11 +751,14 @@ public enum PhysicalHardwareProfile {
         let energyData = try runChild([
             "--hardware-profile", "--mode", "energy", "--fixtures-dir", fixtures.path, "--seconds", "30",
         ])
+        let capability = detectInstrumentsCapability()
         return SuiteReport(
             precision: output,
             forecastCycle: try JSONDecoder().decode(CycleReport.self, from: cycleData),
             energy: try JSONDecoder().decode(EnergyReport.self, from: energyData),
-            instruments: "xctrace is unavailable with Command Line Tools alone. MLComputePlan placement is not observed execution.",
+            instruments: capability.summary,
+            instrumentsAvailable: capability.available,
+            developerDirectory: capability.developerDirectory,
             canonicalReference: "cpuOnly FP32",
             observedExecution: observedExecution
         )
@@ -562,6 +769,9 @@ public enum PhysicalHardwareProfile {
         let cold: [String: LatencyGroup]
         let warm: [String: LatencyGroup]
         let parity: [SyntheticComputeUnitResult]
+        let warmParity: [SyntheticComputeUnitResult]
+        let suiteAcceptance: SuiteAcceptanceReport
+        let warmSuiteAcceptance: SuiteAcceptanceReport
         let overall: String
         let errors: [String]
     }
@@ -584,6 +794,49 @@ public enum PhysicalHardwareProfile {
     }
 
     // MARK: - Helpers
+
+    private static func describeModelIdentity(_ model: MLModel) -> String {
+        let inputs = model.modelDescription.inputDescriptionsByName.keys.sorted().joined(separator: ",")
+        let outputs = model.modelDescription.outputDescriptionsByName.keys.sorted().joined(separator: ",")
+        return "inputs=[\(inputs)]|outputs=[\(outputs)]"
+    }
+
+    public struct InstrumentsCapability: Sendable, Equatable {
+        public let available: Bool
+        public let developerDirectory: String
+        public let hasCoreMLTemplate: Bool
+        public let summary: String
+    }
+
+    public static func detectInstrumentsCapability() -> InstrumentsCapability {
+        func runTool(_ path: String, _ args: [String]) -> (status: Int32, stdout: String) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = args
+            let out = Pipe()
+            let err = Pipe()
+            process.standardOutput = out
+            process.standardError = err
+            do { try process.run() } catch { return (-1, "") }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let devDirResult = runTool("/usr/bin/xcode-select", ["-p"])
+        let devDir = devDirResult.status == 0 && !devDirResult.stdout.isEmpty ? devDirResult.stdout : "unknown"
+        let traceResult = runTool("/usr/bin/xcrun", ["xctrace", "list", "templates"])
+        let available = traceResult.status == 0 && !traceResult.stdout.isEmpty
+        let hasCoreML = available && traceResult.stdout.localizedCaseInsensitiveContains("Core ML")
+        let summary = available
+            ? "xctrace available (developerDir=\(devDir), coreMLTemplate=\(hasCoreML)). Trace not recorded in suite; MLComputePlan placement is not observed execution."
+            : "xctrace unavailable (developerDir=\(devDir)). MLComputePlan placement is not observed execution."
+        return InstrumentsCapability(
+            available: available,
+            developerDirectory: devDir,
+            hasCoreMLTemplate: hasCoreML,
+            summary: summary
+        )
+    }
 
     private static func loadCases(_ fixtures: URL) throws -> [FixtureCase] {
         let cases = try JSONDecoder().decode([FixtureCase].self, from: Data(contentsOf: fixtures.appendingPathComponent("context.json")))
@@ -673,6 +926,265 @@ public enum PhysicalHardwareProfile {
     private static func milliseconds(since start: ContinuousClock.Instant) -> Double {
         let time = (ContinuousClock.now - start).components
         return Double(time.seconds) * 1_000 + Double(time.attoseconds) / 1e15
+    }
+
+    private static func seconds(since start: ContinuousClock.Instant) -> Double {
+        let time = (ContinuousClock.now - start).components
+        return Double(time.seconds) + Double(time.attoseconds) / 1e18
+    }
+
+    // MARK: - Stage E Memory Study & Archive Bench
+
+    struct MemorySnapshot: Codable {
+        let label: String
+        let cycle: Int
+        let currentRSSBytes: UInt64
+        let peakRSSBytes: UInt64
+        let physFootprintBytes: UInt64
+        let mallocInUseBytes: UInt64
+        let mallocAllocatedBytes: UInt64
+        let mallocBlocksInUse: UInt64
+    }
+
+    struct MemoryStudyReport: Codable {
+        let study: Int
+        let studyName: String
+        let cycles: Int
+        let useAutorelease: Bool
+        let useWriter: Bool
+        let checkpoints: [MemorySnapshot]
+        let afterRelief: MemorySnapshot
+        let error: String?
+    }
+
+    struct ArchiveBenchReport: Codable {
+        let populationPath: String
+        let initial: MemorySnapshot
+        let reconstructionMilliseconds: Double
+        let postReconstruction: MemorySnapshot
+        let postReconstructionRelief: MemorySnapshot
+        let warmPublishMedianMilliseconds: Double
+        let warmPublishP95Milliseconds: Double
+        let sealingMedianMilliseconds: Double
+        let segments: Int
+        let sealedGenerations: Int
+        let warmRebuilds: Int
+        let postWarm: MemorySnapshot
+        let postWarmRelief: MemorySnapshot
+        let integrityStatus: String
+        let verifiedGenerations: Int
+        let error: String?
+    }
+
+    private static func snapshotMemory(label: String, cycle: Int) -> MemorySnapshot {
+        let mem = SyntheticIntegratedResearch.memory()
+        var physFootprint: UInt64 = 0
+        var mallocInUse: UInt64 = 0
+        var mallocAllocated: UInt64 = 0
+        var mallocBlocks: UInt64 = 0
+        #if canImport(Darwin)
+        var vmInfo = task_vm_info_data_t()
+        var vmCount = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &vmInfo) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &vmCount)
+            }
+        }
+        if kr == KERN_SUCCESS {
+            physFootprint = UInt64(vmInfo.phys_footprint)
+        }
+        var stats = malloc_statistics_t()
+        malloc_zone_statistics(nil, &stats)
+        mallocInUse = UInt64(stats.size_in_use)
+        mallocAllocated = UInt64(stats.size_allocated)
+        mallocBlocks = UInt64(stats.blocks_in_use)
+        #endif
+        return MemorySnapshot(
+            label: label,
+            cycle: cycle,
+            currentRSSBytes: mem["current_rss_bytes"] ?? 0,
+            peakRSSBytes: mem["peak_rss_bytes"] ?? 0,
+            physFootprintBytes: physFootprint,
+            mallocInUseBytes: mallocInUse,
+            mallocAllocatedBytes: mallocAllocated,
+            mallocBlocksInUse: mallocBlocks
+        )
+    }
+
+    private static func withPool<T>(_ enabled: Bool, _ body: () throws -> T) rethrows -> T {
+        #if canImport(ObjectiveC)
+        if enabled {
+            return try autoreleasepool(invoking: body)
+        }
+        #endif
+        return try body()
+    }
+
+    private static func runMemoryStudy(
+        fixtures: URL, study: Int, cycles: Int, useAutorelease: Bool, useWriter: Bool
+    ) -> MemoryStudyReport {
+        let names = [
+            1: "persistent_model_load_only",
+            2: "repeated_inference_no_archive",
+            3: "serialization_no_filesystem",
+            4: "archive_publication_no_coreml",
+            5: "complete_synthetic_forecast_cycles",
+        ]
+        let name = names[study] ?? "unknown"
+        var snapshots: [MemorySnapshot] = [snapshotMemory(label: "before_init", cycle: 0)]
+        let checkpointSet: Set<Int> = [10, 100, 512, cycles]
+        do {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("aegis-memstudy-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let research: SyntheticIntegratedResearch? = (study == 4) ? nil : try withPool(useAutorelease) {
+                try SyntheticIntegratedResearch(fixtures: fixtures)
+            }
+            let writer: SyntheticShadowArchive.Writer? = useWriter ? SyntheticShadowArchive.Writer(root: root) : nil
+            snapshots.append(snapshotMemory(label: "after_init", cycle: 0))
+
+            let samplePayload: [String: Any] = [
+                "record_id": "synthetic-mem-study",
+                "origin_utc": 1_800_000_000,
+                "input_cutoff_utc": 1_800_000_000,
+                "generated_utc": 1_800_000_001,
+                "recorded_utc": 1_800_000_002,
+                "model_identity": SyntheticIntegratedResearch.identity,
+                "supported_horizons_min": Array(stride(from: 5, through: 240, by: 5)),
+                "forecast_units": "mg/dL",
+                "evidence_classification": "synthetic_fixture",
+            ]
+
+            for i in 1...max(1, cycles) {
+                try withPool(useAutorelease) {
+                    switch study {
+                    case 1:
+                        break
+                    case 2:
+                        _ = try research?.run(.ordinary, exportRoot: nil)
+                    case 3:
+                        if let res = try research?.run(.ordinary, exportRoot: nil) {
+                            let enc = JSONEncoder()
+                            enc.outputFormatting = [.sortedKeys]
+                            _ = try enc.encode(res)
+                        }
+                    case 4:
+                        let rid = "sim-synthetic-archive-only-\(i)"
+                        var rec = samplePayload
+                        rec["record_id"] = rid
+                        _ = try SyntheticShadowArchive.publish(record: rec, id: rid, root: root, writer: writer)
+                    case 5:
+                        _ = try research?.run(.ordinary, exportRoot: root, writer: writer)
+                    default:
+                        break
+                    }
+                }
+                if checkpointSet.contains(i) {
+                    snapshots.append(snapshotMemory(label: "cycle_\(i)", cycle: i))
+                }
+            }
+            #if canImport(Darwin)
+            malloc_zone_pressure_relief(nil, 0)
+            #endif
+            let afterRelief = snapshotMemory(label: "after_relief", cycle: cycles)
+            return MemoryStudyReport(
+                study: study, studyName: name, cycles: cycles,
+                useAutorelease: useAutorelease, useWriter: useWriter,
+                checkpoints: snapshots, afterRelief: afterRelief, error: nil
+            )
+        } catch {
+            return MemoryStudyReport(
+                study: study, studyName: name, cycles: cycles,
+                useAutorelease: useAutorelease, useWriter: useWriter,
+                checkpoints: snapshots, afterRelief: snapshotMemory(label: "error", cycle: 0),
+                error: String(describing: error)
+            )
+        }
+    }
+
+    private static func runArchiveBench(populationRoot: URL) -> ArchiveBenchReport {
+        let initial = snapshotMemory(label: "initial", cycle: 0)
+        do {
+            let writer = SyntheticShadowArchive.Writer(root: populationRoot)
+            let coldStart = ContinuousClock.now
+            try withPool(true) {
+                _ = try SyntheticShadowArchive.publish(
+                    record: ["record_id": "cold-probe", "evidence_classification": "synthetic_fixture"],
+                    id: "cold-probe", root: populationRoot, writer: writer
+                )
+            }
+            let coldMs = milliseconds(since: coldStart)
+            let postRecon = snapshotMemory(label: "post_reconstruction", cycle: 0)
+            #if canImport(Darwin)
+            malloc_zone_pressure_relief(nil, 0)
+            #endif
+            let postReconRelief = snapshotMemory(label: "post_reconstruction_relief", cycle: 0)
+
+            var samples: [Double] = []
+            var sealingSamples: [Double] = []
+            let rebuildsBefore = writer.rebuilds
+            for i in 0..<12 {
+                var stages: [String: Double] = [:]
+                let tick = ContinuousClock.now
+                try withPool(true) {
+                    _ = try SyntheticShadowArchive.publish(
+                        record: ["record_id": "warm-probe-\(i)", "evidence_classification": "synthetic_fixture"],
+                        id: "warm-probe-\(i)", root: populationRoot, writer: writer,
+                        profile: { stages[$0, default: 0] += $1 }
+                    )
+                }
+                if i > 0 {
+                    samples.append(milliseconds(since: tick))
+                    sealingSamples.append(stages["sealing", default: 0])
+                }
+            }
+            let postWarm = snapshotMemory(label: "post_warm", cycle: 12)
+            #if canImport(Darwin)
+            malloc_zone_pressure_relief(nil, 0)
+            #endif
+            let postWarmRelief = snapshotMemory(label: "post_warm_relief", cycle: 12)
+            let integrity = try SyntheticShadowArchive.verifyIntegrity(root: populationRoot)
+            let warmSum = summary(samples)
+            let sealSum = summary(sealingSamples)
+            return ArchiveBenchReport(
+                populationPath: populationRoot.path,
+                initial: initial,
+                reconstructionMilliseconds: coldMs,
+                postReconstruction: postRecon,
+                postReconstructionRelief: postReconRelief,
+                warmPublishMedianMilliseconds: warmSum.median,
+                warmPublishP95Milliseconds: warmSum.p95,
+                sealingMedianMilliseconds: sealSum.median,
+                segments: writer.seals,
+                sealedGenerations: writer.sealedGenerationCount,
+                warmRebuilds: writer.rebuilds - rebuildsBefore,
+                postWarm: postWarm,
+                postWarmRelief: postWarmRelief,
+                integrityStatus: integrity.status.rawValue,
+                verifiedGenerations: integrity.generationCount,
+                error: nil
+            )
+        } catch {
+            return ArchiveBenchReport(
+                populationPath: populationRoot.path,
+                initial: initial,
+                reconstructionMilliseconds: 0,
+                postReconstruction: initial,
+                postReconstructionRelief: initial,
+                warmPublishMedianMilliseconds: 0,
+                warmPublishP95Milliseconds: 0,
+                sealingMedianMilliseconds: 0,
+                segments: 0,
+                sealedGenerations: 0,
+                warmRebuilds: 0,
+                postWarm: initial,
+                postWarmRelief: initial,
+                integrityStatus: "FAILED",
+                verifiedGenerations: 0,
+                error: String(describing: error)
+            )
+        }
     }
 
     private static func number(_ value: Any?) -> Double? {
