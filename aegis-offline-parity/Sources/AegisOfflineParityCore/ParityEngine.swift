@@ -1,8 +1,17 @@
+#if !os(macOS)
+#error("AegisOfflineParity is macOS desktop-only and must never be compiled for iOS/mobile targets.")
+#endif
+
 import Foundation
 
 public enum OfflineParityEngine {
     public static func evaluate(_ request: ParityRequest) -> OfflineParityResult {
         let contract = request.contract
+        let authenticity = "UNVERIFIED_REQUEST_SUPPLIED_IDENTITIES"
+        let execProvenance = "NOT_INDEPENDENTLY_VERIFIED"
+        let scope = contract.evidenceClassification == "synthetic_fixture"
+            ? "SYNTHETIC_FIXTURE_COMPARISON"
+            : "SUPPLIED_ARRAYS_UNTRUSTED"
 
         func fail(
             _ status: ParityStatus,
@@ -18,6 +27,9 @@ public enum OfflineParityEngine {
                 evidenceClassification: contract.evidenceClassification,
                 referenceProvenance: contract.referenceProvenance,
                 precision: contract.precision,
+                artifactAuthenticity: authenticity,
+                executionProvenance: execProvenance,
+                comparisonScope: scope,
                 clinicalValidityClaimed: false,
                 maxAbsError: maxAbs,
                 meanAbsError: meanAbs,
@@ -31,12 +43,11 @@ public enum OfflineParityEngine {
             return fail(.verificationNotExecuted, reasons: ["verification_not_executed"])
         }
 
-        // Validate input contract.
         guard contract.verificationSchemaVersion == ParityInputContract.currentSchemaVersion else {
             return fail(.inputContractMismatch, reasons: ["unsupported_schema_version:\(contract.verificationSchemaVersion)"])
         }
         guard ParityInputContract.approvedClassifications.contains(contract.evidenceClassification) else {
-            return fail(.inputContractMismatch, reasons: ["unapproved_evidence_classification:\(contract.evidenceClassification)"])
+            return fail(.inputContractMismatch, reasons: ["unapproved_or_unreviewed_evidence_classification:\(contract.evidenceClassification)"])
         }
         guard !contract.referenceProvenance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return fail(.inputContractMismatch, reasons: ["missing_reference_provenance"])
@@ -49,29 +60,57 @@ public enum OfflineParityEngine {
               contract.defaultTolerance <= ParityInputContract.canonicalMaxTolerance else {
             return fail(.inputContractMismatch, reasons: ["invalid_default_tolerance:\(contract.defaultTolerance)"])
         }
-        for (cid, tol) in contract.componentTolerances {
-            guard tol.isFinite, tol > 0, tol <= ParityInputContract.canonicalMaxTolerance else {
-                return fail(.inputContractMismatch, reasons: ["invalid_component_tolerance:\(cid):\(tol)"])
-            }
-        }
-        guard !contract.featureSchemaID.isEmpty,
-              !contract.featureOrder.isEmpty,
-              Set(contract.featureOrder).count == contract.featureOrder.count else {
-            return fail(.inputContractMismatch, reasons: ["invalid_feature_schema"])
-        }
-        guard !contract.expectedHorizons.isEmpty,
-              Set(contract.expectedHorizons).count == contract.expectedHorizons.count,
-              contract.expectedHorizons == contract.expectedHorizons.sorted() else {
-            return fail(.inputContractMismatch, reasons: ["invalid_expected_horizons"])
-        }
         guard !contract.expectedComponents.isEmpty else {
             return fail(.inputContractMismatch, reasons: ["empty_expected_components"])
         }
 
         var expectedByID: [String: ComponentSpec] = [:]
         for spec in contract.expectedComponents {
+            let cid = spec.componentID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cid.isEmpty, cid == spec.componentID,
+                  !spec.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !spec.artifactID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !spec.artifactSHA256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !spec.dependencyID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return fail(.inputContractMismatch, reasons: ["empty_component_identifier:\(spec.componentID)"])
+            }
             guard expectedByID.updateValue(spec, forKey: spec.componentID) == nil else {
                 return fail(.inputContractMismatch, reasons: ["duplicate_expected_component:\(spec.componentID)"])
+            }
+            guard !spec.featureSchemaID.isEmpty,
+                  !spec.featureOrder.isEmpty,
+                  Set(spec.featureOrder).count == spec.featureOrder.count,
+                  !spec.featureOrder.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                return fail(.inputContractMismatch, reasons: ["invalid_component_feature_schema:\(spec.componentID)"])
+            }
+            guard !spec.expectedInputShape.isEmpty, spec.expectedInputShape.allSatisfy({ $0 > 0 }),
+                  !spec.expectedOutputShape.isEmpty, spec.expectedOutputShape.allSatisfy({ $0 > 0 }) else {
+                return fail(.inputContractMismatch, reasons: ["invalid_component_shapes:\(spec.componentID)"])
+            }
+            guard !spec.horizons.isEmpty,
+                  spec.horizons.allSatisfy({ $0 > 0 }),
+                  Set(spec.horizons).count == spec.horizons.count,
+                  spec.horizons == spec.horizons.sorted() else {
+                return fail(.inputContractMismatch, reasons: ["invalid_component_horizons:\(spec.componentID)"])
+            }
+            guard !spec.expectedOriginIDs.isEmpty,
+                  Set(spec.expectedOriginIDs).count == spec.expectedOriginIDs.count,
+                  !spec.expectedOriginIDs.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                return fail(.inputContractMismatch, reasons: ["invalid_expected_origins:\(spec.componentID)"])
+            }
+            guard spec.maxAllowedTolerance.isFinite,
+                  spec.maxAllowedTolerance > 0,
+                  spec.maxAllowedTolerance <= ParityInputContract.canonicalMaxTolerance else {
+                return fail(.inputContractMismatch, reasons: ["invalid_component_max_tolerance:\(spec.componentID)"])
+            }
+        }
+
+        for (cid, tol) in contract.componentTolerances {
+            guard let spec = expectedByID[cid] else {
+                return fail(.inputContractMismatch, reasons: ["unknown_tolerance_component:\(cid)"])
+            }
+            guard tol.isFinite, tol > 0, tol <= spec.maxAllowedTolerance else {
+                return fail(.inputContractMismatch, reasons: ["tolerance_override_exceeds_limit:\(cid):\(tol)>\(spec.maxAllowedTolerance)"])
             }
         }
 
@@ -91,16 +130,15 @@ public enum OfflineParityEngine {
 
         var summaries: [ComponentErrorSummary] = []
         var globalMax = 0.0
-        var globalAbsSum = 0.0
-        var globalSqSum = 0.0
-        var globalCells = 0
+        var globalMeanAcc = 0.0
+        var globalCount = 0
+        var allDiffsScaled: [(scale: Double, diffs: [Double])] = []
         var anyFail = false
         var reasons: [String] = []
 
         for spec in contract.expectedComponents {
             let obs = obsByID[spec.componentID]!
 
-            // Artifact & dependency identity checks.
             guard obs.role == spec.role,
                   obs.artifactID == spec.artifactID,
                   obs.artifactSHA256 == spec.artifactSHA256,
@@ -108,19 +146,30 @@ public enum OfflineParityEngine {
                 return fail(.artifactIdentityMismatch, reasons: ["artifact_identity_mismatch:\(spec.componentID)"])
             }
 
-            // Feature schema & horizon association checks.
-            guard obs.featureSchemaID == contract.featureSchemaID,
-                  obs.featureOrder == contract.featureOrder else {
+            guard obs.featureSchemaID == spec.featureSchemaID,
+                  obs.featureOrder == spec.featureOrder else {
                 return fail(.inputContractMismatch, reasons: ["feature_contract_mismatch:\(spec.componentID)"])
             }
             guard obs.horizons == spec.horizons else {
                 return fail(.inputContractMismatch, reasons: ["horizon_association_mismatch:\(spec.componentID)"])
             }
+
+            // Origin completeness & ordering checks.
             guard !obs.originIDs.isEmpty, Set(obs.originIDs).count == obs.originIDs.count else {
                 return fail(.inputContractMismatch, reasons: ["duplicate_or_empty_origin_ids:\(spec.componentID)"])
             }
+            guard obs.originIDs == spec.expectedOriginIDs else {
+                let expectedSet = Set(spec.expectedOriginIDs)
+                let actualSet = Set(obs.originIDs)
+                if !expectedSet.subtracting(actualSet).isEmpty {
+                    return fail(.referenceUnavailable, reasons: ["missing_expected_origins:\(spec.componentID)"])
+                }
+                if !actualSet.subtracting(expectedSet).isEmpty {
+                    return fail(.inputContractMismatch, reasons: ["unexpected_origins:\(spec.componentID)"])
+                }
+                return fail(.inputContractMismatch, reasons: ["reordered_origins:\(spec.componentID)"])
+            }
 
-            // Reference availability & cell count checks.
             guard !obs.referenceValues.isEmpty,
                   obs.referenceValues.count == obs.originIDs.count,
                   obs.actualValues.count == obs.referenceValues.count,
@@ -129,9 +178,8 @@ public enum OfflineParityEngine {
                 return fail(.referenceUnavailable, reasons: ["missing_or_mismatched_reference_rows:\(spec.componentID)"])
             }
 
-            // Tensor shape checks.
-            guard obs.inputShape == contract.expectedInputShape,
-                  obs.outputShape == contract.expectedOutputShape else {
+            guard obs.inputShape == spec.expectedInputShape,
+                  obs.outputShape == spec.expectedOutputShape else {
                 return fail(.outputShapeMismatch, reasons: ["tensor_shape_mismatch:\(spec.componentID)"])
             }
             let hCount = spec.horizons.count
@@ -144,15 +192,9 @@ public enum OfflineParityEngine {
                 }
             }
 
-            // Missingness-mask & finiteness & numerical checks.
             var compMax = 0.0
-            var compAbsSum = 0.0
-            var compSqSum = 0.0
-            var compCells = 0
-            var hMax = Array(repeating: 0.0, count: hCount)
-            var hAbsSum = Array(repeating: 0.0, count: hCount)
-            var hSqSum = Array(repeating: 0.0, count: hCount)
-            var hCells = Array(repeating: 0, count: hCount)
+            var compDiffs: [Double] = []
+            var hDiffs: [[Double]] = Array(repeating: [], count: hCount)
 
             for rowIdx in obs.originIDs.indices {
                 guard obs.actualMask[rowIdx] == obs.referenceMask[rowIdx] else {
@@ -170,68 +212,115 @@ public enum OfflineParityEngine {
                         return fail(.nonfiniteOutput, reasons: ["nonfinite_difference:\(spec.componentID):\(rowIdx):\(hIdx)"])
                     }
                     compMax = max(compMax, diff)
-                    compAbsSum += diff
-                    compSqSum += diff * diff
-                    compCells += 1
-
-                    hMax[hIdx] = max(hMax[hIdx], diff)
-                    hAbsSum[hIdx] += diff
-                    hSqSum[hIdx] += diff * diff
-                    hCells[hIdx] += 1
+                    compDiffs.append(diff)
+                    hDiffs[hIdx].append(diff)
                 }
             }
 
-            guard compCells > 0 else {
+            guard !compDiffs.isEmpty else {
                 return fail(.referenceUnavailable, reasons: ["no_valid_reference_cells:\(spec.componentID)"])
             }
 
-            let tol = contract.componentTolerances[spec.componentID] ?? contract.defaultTolerance
-            let compPassed = compMax <= tol
-            if !compPassed {
-                anyFail = true
-                reasons.append("tolerance_exceeded:\(spec.componentID):\(compMax)>\(tol)")
+            // Every required horizon must have at least one valid comparison cell.
+            var horizonSummaries: [HorizonErrorSummary] = []
+            for hIdx in 0..<hCount {
+                let diffs = hDiffs[hIdx]
+                if diffs.isEmpty {
+                    horizonSummaries.append(HorizonErrorSummary(
+                        horizonMinutes: spec.horizons[hIdx],
+                        cellCount: 0,
+                        maxAbsError: nil,
+                        meanAbsError: nil,
+                        rmse: nil
+                    ))
+                    return fail(.referenceUnavailable, summaries: summaries, reasons: ["missing_valid_cells_for_horizon:\(spec.componentID):\(spec.horizons[hIdx])"])
+                }
+                guard let stats = stableStats(diffs) else {
+                    return fail(.nonfiniteOutput, reasons: ["nonfinite_horizon_aggregate:\(spec.componentID):\(spec.horizons[hIdx])"])
+                }
+                horizonSummaries.append(HorizonErrorSummary(
+                    horizonMinutes: spec.horizons[hIdx],
+                    cellCount: diffs.count,
+                    maxAbsError: stats.maxAbs,
+                    meanAbsError: stats.mae,
+                    rmse: stats.rmse
+                ))
             }
 
-            let horizonSummaries = (0..<hCount).map { idx in
-                let c = hCells[idx]
-                let mae = c > 0 ? hAbsSum[idx] / Double(c) : 0
-                let r = c > 0 ? (hSqSum[idx] / Double(c)).squareRoot() : 0
-                return HorizonErrorSummary(
-                    horizonMinutes: spec.horizons[idx],
-                    cellCount: c,
-                    maxAbsError: hMax[idx],
-                    meanAbsError: mae,
-                    rmse: r
-                )
+            guard let compStats = stableStats(compDiffs) else {
+                return fail(.nonfiniteOutput, reasons: ["nonfinite_component_aggregate:\(spec.componentID)"])
+            }
+
+            let tol = contract.componentTolerances[spec.componentID] ?? min(contract.defaultTolerance, spec.maxAllowedTolerance)
+            let compPassed = compStats.maxAbs <= tol
+            if !compPassed {
+                anyFail = true
+                reasons.append("tolerance_exceeded:\(spec.componentID):\(compStats.maxAbs)>\(tol)")
             }
 
             summaries.append(ComponentErrorSummary(
                 componentID: spec.componentID,
                 role: spec.role,
                 tolerance: tol,
-                cellCount: compCells,
-                maxAbsError: compMax,
-                meanAbsError: compAbsSum / Double(compCells),
-                rmse: (compSqSum / Double(compCells)).squareRoot(),
+                cellCount: compDiffs.count,
+                maxAbsError: compStats.maxAbs,
+                meanAbsError: compStats.mae,
+                rmse: compStats.rmse,
                 status: compPassed ? .numericalParityPass : .numericalParityFail,
                 horizonSummaries: horizonSummaries
             ))
 
-            globalMax = max(globalMax, compMax)
-            globalAbsSum += compAbsSum
-            globalSqSum += compSqSum
-            globalCells += compCells
+            globalMax = max(globalMax, compStats.maxAbs)
+            globalMeanAcc += compStats.mae * Double(compDiffs.count)
+            globalCount += compDiffs.count
+            allDiffsScaled.append((compStats.maxAbs, compDiffs))
         }
 
-        let overallMAE = globalCells > 0 ? globalAbsSum / Double(globalCells) : nil
-        let overallRMSE = globalCells > 0 ? (globalSqSum / Double(globalCells)).squareRoot() : nil
+        let overallMAE = globalCount > 0 ? globalMeanAcc / Double(globalCount) : nil
+        let overallRMSE = stableRMSEFromDiffs(allDiffsScaled.flatMap(\.diffs), maxVal: globalMax)
+        if let overallMAE, !overallMAE.isFinite {
+            return fail(.nonfiniteOutput, reasons: ["nonfinite_global_mae"])
+        }
+        if let overallRMSE, !overallRMSE.isFinite {
+            return fail(.nonfiniteOutput, reasons: ["nonfinite_global_rmse"])
+        }
+        if overallRMSE == nil && globalCount > 0 {
+            return fail(.nonfiniteOutput, reasons: ["nonfinite_global_rmse"])
+        }
+
         return fail(
             anyFail ? .numericalParityFail : .numericalParityPass,
-            maxAbs: globalCells > 0 ? globalMax : nil,
+            maxAbs: globalCount > 0 ? globalMax : nil,
             meanAbs: overallMAE,
             rmse: overallRMSE,
             summaries: summaries,
             reasons: reasons
         )
+    }
+
+    private static func stableStats(_ diffs: [Double]) -> (maxAbs: Double, mae: Double, rmse: Double)? {
+        guard !diffs.isEmpty, let maxVal = diffs.max(), maxVal.isFinite else { return nil }
+        var mean = 0.0
+        for (idx, val) in diffs.enumerated() {
+            mean += (val - mean) / Double(idx + 1)
+            guard mean.isFinite else { return nil }
+        }
+        guard let rmse = stableRMSEFromDiffs(diffs, maxVal: maxVal), rmse.isFinite else { return nil }
+        return (maxVal, mean, rmse)
+    }
+
+    private static func stableRMSEFromDiffs(_ diffs: [Double], maxVal: Double) -> Double? {
+        guard !diffs.isEmpty, maxVal.isFinite else { return nil }
+        if maxVal == 0 { return 0 }
+        var scaledSqMean = 0.0
+        for (idx, val) in diffs.enumerated() {
+            let scaled = val / maxVal
+            let sq = scaled * scaled
+            guard sq.isFinite else { return nil }
+            scaledSqMean += (sq - scaledSqMean) / Double(idx + 1)
+            guard scaledSqMean.isFinite else { return nil }
+        }
+        let rmse = maxVal * scaledSqMean.squareRoot()
+        return rmse.isFinite ? rmse : nil
     }
 }

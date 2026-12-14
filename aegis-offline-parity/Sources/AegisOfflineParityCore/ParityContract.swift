@@ -1,3 +1,7 @@
+#if !os(macOS)
+#error("AegisOfflineParity is macOS desktop-only and must never be compiled for iOS/mobile targets.")
+#endif
+
 import Foundation
 
 public enum ParityStatus: String, Codable, Sendable, Equatable {
@@ -18,7 +22,13 @@ public struct ComponentSpec: Codable, Sendable, Equatable {
     public let artifactID: String
     public let artifactSHA256: String
     public let dependencyID: String
+    public let featureSchemaID: String
+    public let featureOrder: [String]
+    public let expectedInputShape: [Int]
+    public let expectedOutputShape: [Int]
     public let horizons: [Int]
+    public let expectedOriginIDs: [String]
+    public let maxAllowedTolerance: Double
 
     public init(
         componentID: String,
@@ -26,23 +36,38 @@ public struct ComponentSpec: Codable, Sendable, Equatable {
         artifactID: String,
         artifactSHA256: String,
         dependencyID: String,
-        horizons: [Int]
+        featureSchemaID: String,
+        featureOrder: [String],
+        expectedInputShape: [Int],
+        expectedOutputShape: [Int],
+        horizons: [Int],
+        expectedOriginIDs: [String],
+        maxAllowedTolerance: Double = 0.001
     ) {
         self.componentID = componentID
         self.role = role
         self.artifactID = artifactID
         self.artifactSHA256 = artifactSHA256
         self.dependencyID = dependencyID
+        self.featureSchemaID = featureSchemaID
+        self.featureOrder = featureOrder
+        self.expectedInputShape = expectedInputShape
+        self.expectedOutputShape = expectedOutputShape
         self.horizons = horizons
+        self.expectedOriginIDs = expectedOriginIDs
+        self.maxAllowedTolerance = maxAllowedTolerance
     }
 }
 
 public struct ParityInputContract: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = "aegis.offline_parity_input.v1"
+    public static let currentSchemaVersion = "aegis.offline_parity_input.v2"
     public static let canonicalMaxTolerance = 0.001
+    /// Until independent review authorizes a private execution workflow,
+    /// `"authorized_private_offline"` is rejected and only synthetic acceptance
+    /// or clearly labeled untrusted array comparison is permitted.
     public static let approvedClassifications: Set<String> = [
         "synthetic_fixture",
-        "authorized_private_offline",
+        "untrusted_array_comparison",
     ]
 
     public let verificationSchemaVersion: String
@@ -51,11 +76,6 @@ public struct ParityInputContract: Codable, Sendable, Equatable {
     public let precision: String
     public let defaultTolerance: Double
     public let componentTolerances: [String: Double]
-    public let featureSchemaID: String
-    public let featureOrder: [String]
-    public let expectedHorizons: [Int]
-    public let expectedInputShape: [Int]
-    public let expectedOutputShape: [Int]
     public let expectedComponents: [ComponentSpec]
 
     public init(
@@ -65,11 +85,6 @@ public struct ParityInputContract: Codable, Sendable, Equatable {
         precision: String = "fp32",
         defaultTolerance: Double = 0.001,
         componentTolerances: [String: Double] = [:],
-        featureSchemaID: String,
-        featureOrder: [String],
-        expectedHorizons: [Int],
-        expectedInputShape: [Int],
-        expectedOutputShape: [Int],
         expectedComponents: [ComponentSpec]
     ) {
         self.verificationSchemaVersion = verificationSchemaVersion
@@ -78,11 +93,6 @@ public struct ParityInputContract: Codable, Sendable, Equatable {
         self.precision = precision
         self.defaultTolerance = defaultTolerance
         self.componentTolerances = componentTolerances
-        self.featureSchemaID = featureSchemaID
-        self.featureOrder = featureOrder
-        self.expectedHorizons = expectedHorizons
-        self.expectedInputShape = expectedInputShape
-        self.expectedOutputShape = expectedOutputShape
         self.expectedComponents = expectedComponents
     }
 }
@@ -154,9 +164,9 @@ public struct ParityRequest: Codable, Sendable, Equatable {
 public struct HorizonErrorSummary: Codable, Sendable, Equatable {
     public let horizonMinutes: Int
     public let cellCount: Int
-    public let maxAbsError: Double
-    public let meanAbsError: Double
-    public let rmse: Double
+    public let maxAbsError: Double?
+    public let meanAbsError: Double?
+    public let rmse: Double?
 }
 
 public struct ComponentErrorSummary: Codable, Sendable, Equatable {
@@ -164,21 +174,25 @@ public struct ComponentErrorSummary: Codable, Sendable, Equatable {
     public let role: String
     public let tolerance: Double
     public let cellCount: Int
-    public let maxAbsError: Double
-    public let meanAbsError: Double
-    public let rmse: Double
+    public let maxAbsError: Double?
+    public let meanAbsError: Double?
+    public let rmse: Double?
     public let status: ParityStatus
     public let horizonSummaries: [HorizonErrorSummary]
 }
 
 public struct OfflineParityResult: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = "aegis.offline_parity_result.v1"
+    public static let currentSchemaVersion = "aegis.offline_parity_result.v2"
 
     public let verificationSchemaVersion: String
     public let status: ParityStatus
     public let evidenceClassification: String
     public let referenceProvenance: String
     public let precision: String
+    /// Request-supplied identity equality is not independent artifact authentication.
+    public let artifactAuthenticity: String
+    public let executionProvenance: String
+    public let comparisonScope: String
     /// Numerical parity never establishes clinical validity or treatment safety.
     public let clinicalValidityClaimed: Bool
     public let maxAbsError: Double?

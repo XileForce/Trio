@@ -1,3 +1,7 @@
+#if !os(macOS)
+#error("AegisOfflineParityCLI is macOS desktop-only and must never be compiled for iOS/mobile targets.")
+#endif
+
 import AegisOfflineParityCore
 import Foundation
 
