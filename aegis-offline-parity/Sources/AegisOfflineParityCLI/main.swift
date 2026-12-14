@@ -42,6 +42,8 @@ private struct BundleExecutionDescriptor: Codable {
     let lstmComponentID: String?
     let lstmInputName: String?
     let lstmOutputName: String?
+    let lstmSidecarRelPath: String?
+    let lstmSidecarSHA256: String?
     let lstmTargetScale: Double?
     let lstmTargetCenter: Double?
     let lstmCompareAllThreeChannels: Bool?
@@ -167,6 +169,30 @@ struct AegisOfflineParityCLI {
                    let inName = desc.lstmInputName,
                    let outName = desc.lstmOutputName,
                    let windows = desc.lstmWindows {
+                    var resolvedScale = desc.lstmTargetScale ?? 1.0
+                    var resolvedCenter = desc.lstmTargetCenter ?? 0.0
+                    if let sidecarRel = desc.lstmSidecarRelPath,
+                       let expectedSidecarSHA = desc.lstmSidecarSHA256 {
+                        let scURL = bundleDir.appendingPathComponent(sidecarRel)
+                        guard ArtifactAuthenticator.isSafePath(scURL, under: bundleDir) else {
+                            throw NativeExecutionError.invalidParameters("Unsafe LSTM sidecar path")
+                        }
+                        let actualSidecarSHA = try ArtifactAuthenticator.sha256Hex(fileURL: scURL)
+                        guard actualSidecarSHA == expectedSidecarSHA else {
+                            throw NativeExecutionError.invalidParameters("LSTM sidecar SHA-256 mismatch")
+                        }
+                        let sc = try JSONDecoder().decode(
+                            AuthenticatedLSTMSidecarArtifact.self,
+                            from: Data(contentsOf: scURL)
+                        )
+                        guard sc.componentID == item.componentID,
+                              sc.dependencyID == item.expectedNumericalDependencyID,
+                              sc.channelNames == item.expectedFeatureOrder else {
+                            throw NativeExecutionError.invalidParameters("LSTM sidecar metadata mismatch")
+                        }
+                        resolvedScale = sc.targetScale
+                        resolvedCenter = sc.targetCenter
+                    }
                     executions[item.componentID] = PreparedComponentExecution(
                         componentID: item.componentID,
                         featureOrder: item.expectedFeatureOrder,
@@ -175,8 +201,8 @@ struct AegisOfflineParityCLI {
                         executable: .coreMLLSTM(
                             inputFeatureName: inName,
                             outputFeatureName: outName,
-                            targetScale: desc.lstmTargetScale ?? 1.0,
-                            targetCenter: desc.lstmTargetCenter ?? 0.0,
+                            targetScale: resolvedScale,
+                            targetCenter: resolvedCenter,
                             compareAllThreeChannels: desc.lstmCompareAllThreeChannels ?? true,
                             windows: windows
                         )

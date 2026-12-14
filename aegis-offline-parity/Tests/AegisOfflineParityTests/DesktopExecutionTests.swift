@@ -564,9 +564,13 @@ final class DesktopExecutionTests: XCTestCase {
         let gate = ShortHorizonAbstentionContract(
             conformalHalfPad: 2.0,
             maxIntervalWidth: 30.0,
-            maxCgmAgeSec: 900.0
+            maxCgmAgeSec: 900.0,
+            oodBgMin: 39.0,
+            oodBgMax: 450.0,
+            oodZMax: 8.0,
+            requiresInsulin: false
         )
-        let feats = ["cgm_age_sec", "is_post_gap_warmup"]
+        let feats = ["bg_now", "cgm_age_sec", "is_post_gap_warmup"]
         let res = try gate.apply(
             rawQuantiles3Col: [
                 [110.0, 105.0, 115.0],  // valid -> [110, 103, 117], width 14 <= 30
@@ -575,10 +579,10 @@ final class DesktopExecutionTests: XCTestCase {
                 [110.0, 90.0, 130.0],   // width 44 > 30 -> abstain
             ],
             featureRows: [
-                [300.0, 0.0],
-                [1200.0, 0.0],
-                [300.0, 1.0],
-                [300.0, 0.0],
+                [110.0, 300.0, 0.0],
+                [110.0, 1200.0, 0.0],
+                [110.0, 300.0, 1.0],
+                [110.0, 300.0, 0.0],
             ],
             featureOrder: feats
         )
@@ -587,5 +591,34 @@ final class DesktopExecutionTests: XCTestCase {
         XCTAssertEqual(res.validMask[1], [false, false, false])
         XCTAssertEqual(res.validMask[2], [false, false, false])
         XCTAssertEqual(res.validMask[3], [false, false, false])
+
+        // Verify NativeLightGBMArtifact.abstentionContract executes end-to-end inside NativeLightGBMScorer
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("aegis_p147_gate_\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let gURL = dir.appendingPathComponent("gated_short.json")
+        let gatedArt = NativeLightGBMArtifact(
+            componentID: "gated_short",
+            featureOrder: feats,
+            horizons: [30],
+            abstentionContract: gate,
+            horizonTrees: [
+                [[NativeTreeNode(leafValue: 110.0)]],
+                [[NativeTreeNode(leafValue: 105.0)]],
+                [[NativeTreeNode(leafValue: 115.0)]],
+            ]
+        )
+        try JSONEncoder().encode(gatedArt).write(to: gURL)
+        let gatedOut = try NativeLightGBMScorer.execute(
+            authenticatedArtifactURL: gURL,
+            inputs: [[110.0, 300.0, 0.0], [110.0, 1200.0, 0.0]],
+            expectedFeatureOrder: feats,
+            expectedHorizons: [30],
+            expectedOutputSlots: 3
+        )
+        XCTAssertEqual(gatedOut.validMask[0], [true, true, true])
+        XCTAssertEqual(gatedOut.values[0], [110.0, 103.0, 117.0])
+        XCTAssertEqual(gatedOut.validMask[1], [false, false, false])
     }
 }

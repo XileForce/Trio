@@ -168,6 +168,7 @@ public struct NativeLightGBMArtifact: Codable, Sendable, Equatable {
     public let baseScore: Double?
     public let learningRate: Double?
     public let missingSentinel: Double?
+    public let abstentionContract: ShortHorizonAbstentionContract?
     /// `[outputSlotIndex][treeIndex][nodeIndex]`
     public let horizonTrees: [[[NativeTreeNode]]]
 
@@ -178,6 +179,7 @@ public struct NativeLightGBMArtifact: Codable, Sendable, Equatable {
         baseScore: Double? = 0.0,
         learningRate: Double? = 1.0,
         missingSentinel: Double? = nil,
+        abstentionContract: ShortHorizonAbstentionContract? = nil,
         horizonTrees: [[[NativeTreeNode]]]
     ) {
         self.componentID = componentID
@@ -186,6 +188,7 @@ public struct NativeLightGBMArtifact: Codable, Sendable, Equatable {
         self.baseScore = baseScore
         self.learningRate = learningRate
         self.missingSentinel = missingSentinel
+        self.abstentionContract = abstentionContract
         self.horizonTrees = horizonTrees
     }
 }
@@ -323,6 +326,14 @@ public enum NativeLightGBMScorer {
             }
             results.append(slotVals)
             masks.append(slotMask)
+        }
+        if let gate = artifact.abstentionContract {
+            let gated = try gate.apply(
+                rawQuantiles3Col: results,
+                featureRows: inputs,
+                featureOrder: expectedFeatureOrder
+            )
+            return (gated.values, gated.validMask)
         }
         return (results, masks)
     }
@@ -602,21 +613,68 @@ public struct AuthenticatedParentBlendArtifact: Codable, Sendable, Equatable {
     }
 }
 
-/// Short-horizon quantile clamping, conformal calibration, and abstention contract
-/// mirroring `LoadedFrozenBundle.predict` in `ml_research/artifacts.py`.
+/// Authenticated on-disk LSTM sidecar metadata binding targetScale, targetCenter, and channel order.
+public struct AuthenticatedLSTMSidecarArtifact: Codable, Sendable, Equatable {
+    public let componentID: String
+    public let dependencyID: String
+    public let contextLength: Int
+    public let channelNames: [String]
+    public let targetScale: Double
+    public let targetCenter: Double
+
+    public init(
+        componentID: String,
+        dependencyID: String,
+        contextLength: Int = 288,
+        channelNames: [String],
+        targetScale: Double,
+        targetCenter: Double
+    ) {
+        self.componentID = componentID
+        self.dependencyID = dependencyID
+        self.contextLength = contextLength
+        self.channelNames = channelNames
+        self.targetScale = targetScale
+        self.targetCenter = targetCenter
+    }
+}
+
+/// Complete short-horizon quantile clamping, conformal calibration, and abstention gate
+/// mirroring `LoadedFrozenBundle.predict` + `AbstentionGate.evaluate` in Python.
 public struct ShortHorizonAbstentionContract: Codable, Sendable, Equatable {
     public let conformalHalfPad: Double
-    public let maxIntervalWidth: Double
+    public let maxIntervalWidth: Double?
     public let maxCgmAgeSec: Double
+    public let oodBgMin: Double
+    public let oodBgMax: Double
+    public let oodZMax: Double
+    public let requiresInsulin: Bool
+    public let oodColIndices: [Int]
+    public let trainMedian: [Double]
+    public let trainScale: [Double]
 
     public init(
         conformalHalfPad: Double = 0.0,
-        maxIntervalWidth: Double = .infinity,
-        maxCgmAgeSec: Double = 900.0
+        maxIntervalWidth: Double? = nil,
+        maxCgmAgeSec: Double = 900.0,
+        oodBgMin: Double = 39.0,
+        oodBgMax: Double = 450.0,
+        oodZMax: Double = 8.0,
+        requiresInsulin: Bool = false,
+        oodColIndices: [Int] = [],
+        trainMedian: [Double] = [],
+        trainScale: [Double] = []
     ) {
         self.conformalHalfPad = conformalHalfPad
         self.maxIntervalWidth = maxIntervalWidth
         self.maxCgmAgeSec = maxCgmAgeSec
+        self.oodBgMin = oodBgMin
+        self.oodBgMax = oodBgMax
+        self.oodZMax = oodZMax
+        self.requiresInsulin = requiresInsulin
+        self.oodColIndices = oodColIndices
+        self.trainMedian = trainMedian
+        self.trainScale = trainScale
     }
 
     public func apply(
@@ -627,8 +685,16 @@ public struct ShortHorizonAbstentionContract: Codable, Sendable, Equatable {
         guard rawQuantiles3Col.count == featureRows.count else {
             throw NativeExecutionError.invalidInputShape("Origin count mismatch in ShortHorizonAbstentionContract")
         }
+        guard oodColIndices.count == trainMedian.count,
+              oodColIndices.count == trainScale.count else {
+            throw NativeExecutionError.invalidParameters("Mismatched OOD column/median/scale lengths")
+        }
+        let bgIdx = featureOrder.firstIndex(of: "bg_now")
         let ageIdx = featureOrder.firstIndex(of: "cgm_age_sec")
+        let rocIdx = featureOrder.firstIndex(of: "bg_roc_15m")
         let warmupIdx = featureOrder.firstIndex(of: "is_post_gap_warmup")
+        let insIdx = featureOrder.firstIndex(of: "insulin_coverage_code")
+
         var outVals: [[Double]] = []
         var outMask: [[Bool]] = []
         for i in 0..<rawQuantiles3Col.count {
@@ -639,21 +705,51 @@ public struct ShortHorizonAbstentionContract: Codable, Sendable, Equatable {
             let pt = q[0]
             let lo = min(q[1], pt) - conformalHalfPad
             let hi = max(q[2], pt) + conformalHalfPad
-            let width = hi - lo
             let row = featureRows[i]
+
             var abstain = !(pt.isFinite && lo.isFinite && hi.isFinite)
-            if let aIdx = ageIdx {
-                if let age = row[aIdx], age.isFinite {
-                    if age > maxCgmAgeSec { abstain = true }
-                } else {
+            if !abstain {
+                guard let bIdx = bgIdx, let aIdx = ageIdx else {
+                    outVals.append([0.0, 0.0, 0.0])
+                    outMask.append([false, false, false])
+                    continue
+                }
+                let bg = row[bIdx]
+                let age = row[aIdx]
+                if bg == nil || age == nil || !(bg!.isFinite) || !(age!.isFinite) || age! > maxCgmAgeSec {
+                    abstain = true
+                } else if let wIdx = warmupIdx, let wu = row[wIdx], wu.isFinite, wu == 1.0 {
+                    abstain = true
+                } else if requiresInsulin {
+                    if let iIdx = insIdx, let cov = row[iIdx], cov.isFinite {
+                        if cov <= 0.0 || cov < 2.0 { abstain = true }
+                    } else {
+                        abstain = true
+                    }
+                }
+                if !abstain {
+                    let rocOod: Bool = {
+                        guard let rIdx = rocIdx, let r = row[rIdx], r.isFinite else { return false }
+                        return abs(r) > 10.0
+                    }()
+                    var zOod = false
+                    if !oodColIndices.isEmpty {
+                        var maxZ = -Double.infinity
+                        for (j, cIdx) in oodColIndices.enumerated() where cIdx >= 0 && cIdx < row.count {
+                            if let v = row[cIdx], v.isFinite, trainScale[j] > 0 {
+                                let z = abs(v - trainMedian[j]) / trainScale[j]
+                                if z > maxZ { maxZ = z }
+                            }
+                        }
+                        if maxZ.isFinite && maxZ > oodZMax { zOod = true }
+                    }
+                    if bg! < oodBgMin || bg! > oodBgMax || rocOod || zOod {
+                        abstain = true
+                    }
+                }
+                if !abstain, let maxW = maxIntervalWidth, (hi - lo) > maxW {
                     abstain = true
                 }
-            }
-            if let wIdx = warmupIdx, let wu = row[wIdx], wu.isFinite, wu > 0.5 {
-                abstain = true
-            }
-            if width.isFinite && width > maxIntervalWidth {
-                abstain = true
             }
             if abstain {
                 outVals.append([0.0, 0.0, 0.0])

@@ -578,72 +578,110 @@ def export_cross_language_reference_bundle(
     provenance: str,
     components: dict[str, dict[str, Any]],
     feature_contracts: dict[str, list[str]],
+    allow_overwrite: bool = True,
+    simulate_failure_before_publish: bool = False,
 ) -> tuple[Path, Path]:
-    """Export canonical snake_case JSON archive + manifest for Swift."""
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    """Transactionally export canonical snake_case JSON archive + manifest."""
+    dest_dir = Path(dest_dir)
     archive_path = dest_dir / "reference_archive.json"
     manifest_path = dest_dir / "reference_manifest.json"
+    if not allow_overwrite and (
+        archive_path.exists() or manifest_path.exists()
+    ):
+        raise FileExistsError(
+            f"Refusing silent overwrite of cross-language bundle in {dest_dir}"
+        )
 
-    archive_doc = {
-        "schema_version": CROSS_LANGUAGE_REFERENCE_SCHEMA,
-        "origin_ids": [str(o) for o in origin_ids],
-        "components": {
-            cid: {
-                "horizons": [int(h) for h in spec["horizons"]],
-                "output_channels": list(
-                    spec.get("output_channels", ["point"])
-                ),
-                "shape": [int(d) for d in spec["shape"]],
-                "dtype": str(spec.get("dtype", "float64")),
-                "values": [
-                    [float(x) for x in row] for row in spec["values"]
-                ],
-                "valid_mask": [
-                    [bool(m) for m in row] for row in spec["valid_mask"]
-                ],
-            }
-            for cid, spec in sorted(components.items())
-        },
-    }
-    archive_bytes = json.dumps(
-        archive_doc, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode("utf-8")
-    archive_path.write_bytes(archive_bytes)
-    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = dest_dir.parent / f".{dest_dir.name}.xlang.lock"
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if not allow_overwrite and (
+            archive_path.exists() or manifest_path.exists()
+        ):
+            raise FileExistsError(
+                f"Refusing silent overwrite of cross-language bundle in "
+                f"{dest_dir}"
+            )
 
-    manifest_doc = {
-        "schema_version": CROSS_LANGUAGE_REFERENCE_SCHEMA,
-        "provenance": provenance,
-        "freeze_receipt_sha256": freeze_receipt_sha256,
-        "sample_id": sample_id,
-        "n_origins": len(origin_ids),
-        "origin_ids": [str(o) for o in origin_ids],
-        "origin_binding_sha256": compute_cross_language_origin_binding(
-            origin_ids
-        ),
-        "component_identities": sorted(components.keys()),
-        "horizon_ordering": {
-            cid: [int(h) for h in components[cid]["horizons"]]
-            for cid in sorted(components.keys())
-        },
-        "output_channels": {
-            cid: list(components[cid].get("output_channels", ["point"]))
-            for cid in sorted(components.keys())
-        },
-        "feature_contracts": {
-            cid: list(feature_contracts[cid])
-            for cid in sorted(feature_contracts.keys())
-        },
-        "reference_archive_sha256": archive_sha,
-        "validity_mask_sha256": compute_cross_language_validity_mask_sha256(
-            components
-        ),
-    }
-    manifest_bytes = json.dumps(
-        manifest_doc, sort_keys=True, indent=2, allow_nan=False
-    ).encode("utf-8")
-    manifest_path.write_bytes(manifest_bytes)
-    return archive_path, manifest_path
+        archive_doc = {
+            "schema_version": CROSS_LANGUAGE_REFERENCE_SCHEMA,
+            "origin_ids": [str(o) for o in origin_ids],
+            "components": {
+                cid: {
+                    "horizons": [int(h) for h in spec["horizons"]],
+                    "output_channels": list(
+                        spec.get("output_channels", ["point"])
+                    ),
+                    "shape": [int(d) for d in spec["shape"]],
+                    "dtype": str(spec.get("dtype", "float64")),
+                    "values": [
+                        [float(x) for x in row] for row in spec["values"]
+                    ],
+                    "valid_mask": [
+                        [bool(m) for m in row] for row in spec["valid_mask"]
+                    ],
+                }
+                for cid, spec in sorted(components.items())
+            },
+        }
+        archive_bytes = json.dumps(
+            archive_doc, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+        archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+
+        manifest_doc = {
+            "schema_version": CROSS_LANGUAGE_REFERENCE_SCHEMA,
+            "provenance": provenance,
+            "freeze_receipt_sha256": freeze_receipt_sha256,
+            "sample_id": sample_id,
+            "n_origins": len(origin_ids),
+            "origin_ids": [str(o) for o in origin_ids],
+            "origin_binding_sha256": compute_cross_language_origin_binding(
+                origin_ids
+            ),
+            "component_identities": sorted(components.keys()),
+            "horizon_ordering": {
+                cid: [int(h) for h in components[cid]["horizons"]]
+                for cid in sorted(components.keys())
+            },
+            "output_channels": {
+                cid: list(components[cid].get("output_channels", ["point"]))
+                for cid in sorted(components.keys())
+            },
+            "feature_contracts": {
+                cid: list(feature_contracts[cid])
+                for cid in sorted(feature_contracts.keys())
+            },
+            "reference_archive_sha256": archive_sha,
+            "validity_mask_sha256": (
+                compute_cross_language_validity_mask_sha256(components)
+            ),
+        }
+        manifest_bytes = json.dumps(
+            manifest_doc, sort_keys=True, indent=2, allow_nan=False
+        ).encode("utf-8")
+
+        with tempfile.TemporaryDirectory(
+            dir=dest_dir.parent, prefix=f".{dest_dir.name}.stage."
+        ) as tmp:
+            stage = Path(tmp)
+            st_arc = stage / "reference_archive.json"
+            st_man = stage / "reference_manifest.json"
+            st_arc.write_bytes(archive_bytes)
+            st_man.write_bytes(manifest_bytes)
+            if hashlib.sha256(st_arc.read_bytes()).hexdigest() != archive_sha:
+                raise ValueError("Staged archive digest verification failed")
+            if simulate_failure_before_publish:
+                raise RuntimeError("Simulated cross-language publish interrupt")
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            st_arc.replace(archive_path)
+            st_man.replace(manifest_path)
+        return archive_path, manifest_path
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
 
 
 def export_complete_cross_language_references(
