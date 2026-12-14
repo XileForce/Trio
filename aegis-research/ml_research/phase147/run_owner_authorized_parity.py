@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +29,9 @@ from ml_research.phase120.freeze_and_registry import (
     TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
     verify_research_freeze,
 )
+from ml_research.phase147.convert_frozen_portfolio import (
+    verify_conversion_provenance,
+)
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -38,8 +42,14 @@ def _sha256_file(path: Path) -> str:
     return _sha256_bytes(path.read_bytes())
 
 
-def _parity_bin(repo_root: Path) -> Path:
+def _parity_bin(repo_root: Path) -> tuple[Path, str, str]:
     parity_pkg = repo_root / "aegis-offline-parity"
+    subprocess.run(
+        ["swift", "build", "--package-path", str(parity_pkg)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     res = subprocess.run(
         [
             "swift",
@@ -53,12 +63,15 @@ def _parity_bin(repo_root: Path) -> Path:
         text=True,
     )
     exe = Path(res.stdout.strip()) / "aegis-offline-parity"
-    if not exe.exists():
-        subprocess.run(
-            ["swift", "build", "--package-path", str(parity_pkg)],
-            check=True,
-        )
-    return exe
+    if not exe.is_file():
+        raise FileNotFoundError(f"Missing parity binary at {exe}")
+    git_res = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return exe, git_res.stdout.strip(), _sha256_file(exe)
 
 
 def _write_private_manifest(
@@ -108,14 +121,26 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
 
     conv_dir = aegis_root / "models_local/phase147_desktop_research"
     ref_dir = aegis_root / "data_local/phase146_references"
-    conv_man = json.loads(
-        (conv_dir / "conversion_provenance_manifest.json").read_text(
-            encoding="utf-8"
-        )
+    conv_man = verify_conversion_provenance(
+        conv_dir,
+        expected_freeze_receipt=TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
     )
     ref_man = json.loads(
         (ref_dir / "reference_manifest.json").read_text(encoding="utf-8")
     )
+    if ref_man.get("schema_version") != "aegis.phase143_reference_bundle.v1":
+        raise ValueError("Unexpected reference manifest schema")
+    if (
+        ref_man.get("freeze_receipt_sha256")
+        != TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256
+    ):
+        raise ValueError("Reference manifest freeze receipt mismatch")
+    if ref_man.get("reference_archive_sha256") != _sha256_file(
+        ref_dir / "reference_archive.json"
+    ):
+        raise ValueError("Reference archive digest mismatch")
+    if len(ref_man.get("component_identities", [])) != 11:
+        raise ValueError("Expected 11 components in reference manifest")
     origin_ids = list(ref_man["origin_ids"])
     origins_int = np.asarray([int(o) for o in origin_ids], dtype=np.int64)
 
@@ -147,6 +172,7 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
         dir=staging_parent, prefix=".phase147a_run_"
     ) as tmp_str:
         bdir = Path(tmp_str)
+        os.chmod(bdir, 0o700)
         shutil.copy2(
             ref_dir / "reference_archive.json", bdir / "reference_archive.json"
         )
@@ -226,7 +252,9 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
                     ),
                     "expectedManifestSHA256": man_sha,
                     "expectedManifestIdentity": f"{cid}_frozen_v1",
-                    "expectedArtifactSHA256": _sha256_file(art_path),
+                    "expectedArtifactSHA256": conv_man["components"][cid][
+                        "derived_sha256"
+                    ],
                     "expectedPackageFilesSHA256": None,
                     "expectedComponentRole": "short_horizon",
                     "expectedGraphRole": "dedicated",
@@ -283,7 +311,9 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
                     ),
                     "expectedManifestSHA256": man_sha,
                     "expectedManifestIdentity": f"{cid}_frozen_v1",
-                    "expectedArtifactSHA256": _sha256_file(art_path),
+                    "expectedArtifactSHA256": conv_man["components"][cid][
+                        "derived_sha256"
+                    ],
                     "expectedPackageFilesSHA256": None,
                     "expectedComponentRole": "extended_lgbm",
                     "expectedGraphRole": gid,
@@ -394,6 +424,11 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
                 horizons=horizons_48,
                 preproc_id="upstream_derived",
             )
+            expected_sha = (
+                conv_man["components"][cid]["derived_sha256"]
+                if cid in conv_man["components"]
+                else _sha256_file(p_path)
+            )
             artifacts_meta.append(
                 {
                     "componentID": cid,
@@ -405,7 +440,7 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
                     ),
                     "expectedManifestSHA256": m_sha,
                     "expectedManifestIdentity": f"{cid}_frozen_v1",
-                    "expectedArtifactSHA256": _sha256_file(p_path),
+                    "expectedArtifactSHA256": expected_sha,
                     "expectedPackageFilesSHA256": None,
                     "expectedComponentRole": role,
                     "expectedGraphRole": role,
@@ -448,7 +483,7 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             json.dumps(desc), encoding="utf-8"
         )
 
-        exe = _parity_bin(aegis_root.parent)
+        exe, git_head_sha, exe_sha256 = _parity_bin(aegis_root.parent)
         res = subprocess.run(
             [
                 str(exe),
@@ -465,16 +500,22 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             )
         report = json.loads(res.stdout)
         parity = report.get("parityResult") or {}
+        sanitized_executed = [
+            {k: v for k, v in item.items() if k != "authenticatedArtifactPath"}
+            for item in report.get("executedComponents", [])
+        ]
         return {
             "disposition": report["disposition"],
             "canonical_policy": report["canonicalPolicy"],
             "clinical_validity_claimed": report["clinicalValidityClaimed"],
+            "git_head_sha": git_head_sha,
+            "executable_sha256": exe_sha256,
             "parity_status": parity.get("status"),
             "max_abs_error": parity.get("maxAbsError"),
             "mean_abs_error": parity.get("meanAbsError"),
             "rmse": parity.get("rmse"),
             "reasons": report.get("reasons", []),
-            "executed_components": report.get("executedComponents", []),
+            "executed_components": sanitized_executed,
             "component_summaries": parity.get("componentSummaries", []),
             "elapsed_sec": round(time.perf_counter() - t0, 3),
         }

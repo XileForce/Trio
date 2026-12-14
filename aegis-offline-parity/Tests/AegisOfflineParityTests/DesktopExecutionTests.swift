@@ -647,4 +647,51 @@ final class DesktopExecutionTests: XCTestCase {
         XCTAssertTrue(ownerAuth.authenticated)
         XCTAssertEqual(ownerAuth.status, .authenticatedOwnerAuthorizedPrivate)
     }
+
+    func testNativeContextualLSTMPreprocessorContracts() throws {
+        var roles: [NativeChannelRole] = [
+            NativeChannelRole(name: "cgm", kind: .value, observationPartnerIndex: 1),
+            NativeChannelRole(name: "cgm_obs", kind: .indicator),
+        ]
+        for i in 2..<19 {
+            roles.append(NativeChannelRole(name: "ch_\(i)", kind: .value))
+        }
+        let stats = [NativeChannelStat(center: 120.0, scale: 30.0)]
+            + [NativeChannelStat(center: 0.0, scale: 1.0, method: "identity")]
+            + Array(repeating: NativeChannelStat(center: 10.0, scale: 2.0), count: 17)
+
+        var window = Array(repeating: Array<Double?>(repeating: nil, count: 19), count: 288)
+        // Step 0: observed CGM=150, obs=1.0 -> scaled (150-120)/30 = 1.0, mask=1.0
+        window[0][0] = 150.0
+        window[0][1] = 1.0
+        // Step 1: cgm=150 but obs=0.0 -> missing, scaled=0.0, mask=0.0
+        window[1][0] = 150.0
+        window[1][1] = 0.0
+        // Step 2: NaN value -> missing, scaled=0.0, mask=0.0
+        window[2][0] = Double.nan
+        window[2][1] = 1.0
+
+        let packed1 = try NativeContextualLSTMPreprocessor.preprocess(
+            rawWindow: window, roles: roles, stats: stats
+        )
+        let packed2 = try NativeContextualLSTMPreprocessor.preprocess(
+            rawWindow: window, roles: roles, stats: stats
+        )
+        XCTAssertEqual(packed1, packed2)
+        XCTAssertEqual(packed1.count, 288)
+        XCTAssertEqual(packed1[0].count, 38)
+        XCTAssertEqual(packed1[0][0], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(packed1[0][19], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(packed1[1][0], 0.0, accuracy: 1e-6)
+        XCTAssertEqual(packed1[1][19], 0.0, accuracy: 1e-6)
+        XCTAssertEqual(packed1[2][0], 0.0, accuracy: 1e-6)
+        XCTAssertEqual(packed1[2][19], 0.0, accuracy: 1e-6)
+
+        // Incomplete window must fail
+        XCTAssertThrowsError(
+            try NativeContextualLSTMPreprocessor.preprocess(
+                rawWindow: Array(window.prefix(100)), roles: roles, stats: stats
+            )
+        )
+    }
 }

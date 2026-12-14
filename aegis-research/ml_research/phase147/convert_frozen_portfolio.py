@@ -462,3 +462,88 @@ def convert_frozen_portfolio(
     with safe_open_private_output(manifest_out, mode="wb") as f:
         f.write(json.dumps(manifest, sort_keys=True, indent=2).encode("utf-8"))
     return manifest
+
+
+EXPECTED_CONVERTED_COMPONENTS: frozenset[str] = frozenset(
+    {
+        "phase1_3_30m",
+        "phase1_3_60m",
+        "phase1_5_30m",
+        "phase1_5_60m",
+        "broad_lightgbm",
+        "recent_lightgbm",
+        "parent_lightgbm",
+        "contextual_lstm",
+        "calibrated_forecast",
+        "method_c_uncertainty",
+    }
+)
+
+
+def verify_conversion_provenance(
+    conv_dir: Path,
+    *,
+    expected_freeze_receipt: str = TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
+) -> dict[str, Any]:
+    """Verify converted desktop artifacts against provenance manifest."""
+    man_path = conv_dir / "conversion_provenance_manifest.json"
+    if not man_path.is_file():
+        raise FileNotFoundError(
+            f"Missing conversion provenance manifest in {conv_dir}"
+        )
+    man = json.loads(man_path.read_text(encoding="utf-8"))
+    if man.get("schema_version") != CONVERSION_SCHEMA:
+        raise ValueError(
+            f"Unexpected conversion schema: {man.get('schema_version')}"
+        )
+    if man.get("freeze_receipt_sha256") != expected_freeze_receipt:
+        raise ValueError("Conversion manifest freeze_receipt_sha256 mismatch")
+
+    comps = man.get("components", {})
+    if set(comps.keys()) != EXPECTED_CONVERTED_COMPONENTS:
+        missing = sorted(EXPECTED_CONVERTED_COMPONENTS - set(comps.keys()))
+        extra = sorted(set(comps.keys()) - EXPECTED_CONVERTED_COMPONENTS)
+        raise ValueError(
+            f"Incomplete or unexpected converted components: "
+            f"missing={missing}, extra={extra}"
+        )
+
+    file_map = {
+        "phase1_3_30m": "phase1_3_30m.json",
+        "phase1_3_60m": "phase1_3_60m.json",
+        "phase1_5_30m": "phase1_5_30m.json",
+        "phase1_5_60m": "phase1_5_60m.json",
+        "broad_lightgbm": "broad_lightgbm.json",
+        "recent_lightgbm": "recent_lightgbm.json",
+        "parent_lightgbm": "parent_lightgbm.params.json",
+        "calibrated_forecast": "calibrated_forecast.params.json",
+        "method_c_uncertainty": "method_c_uncertainty.params.json",
+    }
+    for cid, fname in file_map.items():
+        fpath = conv_dir / fname
+        if not fpath.is_file():
+            raise FileNotFoundError(f"Missing converted artifact: {fpath}")
+        if _sha256_file(fpath) != comps[cid].get("derived_sha256"):
+            raise ValueError(
+                f"Converted artifact digest mismatch for {cid} ({fname})"
+            )
+
+    lstm = comps["contextual_lstm"]
+    if not lstm.get("lstm_converted"):
+        raise ValueError("LSTM conversion not marked complete")
+    pkg_dir = conv_dir / "lstm_typed_step_v1_fp32.mlpackage"
+    if not pkg_dir.is_dir():
+        raise FileNotFoundError(f"Missing converted LSTM package: {pkg_dir}")
+    actual_pkg_map, actual_pkg_sha = _package_hashes(pkg_dir)
+    if actual_pkg_map != lstm.get("package_files_sha256") or (
+        actual_pkg_sha != lstm.get("derived_package_sha256")
+    ):
+        raise ValueError("Converted LSTM .mlpackage digest mismatch")
+
+    sidecar_path = conv_dir / "contextual_lstm.sidecar.json"
+    if not sidecar_path.is_file() or _sha256_file(sidecar_path) != lstm.get(
+        "derived_sidecar_sha256"
+    ):
+        raise ValueError("Converted LSTM sidecar digest mismatch")
+
+    return man
