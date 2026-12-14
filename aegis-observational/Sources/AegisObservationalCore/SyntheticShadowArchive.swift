@@ -665,6 +665,18 @@ public struct ArchiveIntegrityReport: Equatable, Sendable {
     public let sealedGenerationCount: Int
     public let segmentCount: Int
     public let inventory: SegmentInventory?
+    public let verifiedRecordDigests: [String: String]
+
+    public init(status: Status, generationCount: Int, sealedGenerationCount: Int,
+                segmentCount: Int, inventory: SegmentInventory?,
+                verifiedRecordDigests: [String: String] = [:]) {
+        self.status = status
+        self.generationCount = generationCount
+        self.sealedGenerationCount = sealedGenerationCount
+        self.segmentCount = segmentCount
+        self.inventory = inventory
+        self.verifiedRecordDigests = verifiedRecordDigests
+    }
 }
 
 extension SyntheticShadowArchive {
@@ -742,8 +754,10 @@ extension SyntheticShadowArchive {
         } else {
             status = ordered.isEmpty ? .unsegmentedHistoryUnverified : .consistentWithoutIndependentInventory
         }
+        let verifiedDigests = Dictionary(generations.values.map { ($0.recordID, $0.archiveSHA256) },
+                                         uniquingKeysWith: { _, latest in latest })
         return ArchiveIntegrityReport(status: status, generationCount: generations.count,
                                       sealedGenerationCount: members.count, segmentCount: ordered.count,
-                                      inventory: observed)
+                                      inventory: observed, verifiedRecordDigests: verifiedDigests)
     }
 }

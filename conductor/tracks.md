@@ -116,3 +116,11 @@
 - [x] **Track: Phase 1.37 — Local Apple hardware validation**
   *Phase 1.36B was never executed and is superseded by this phase.*
   *Link: [./tracks/phase1_37_local_apple_hardware_20261213/index.md](./tracks/phase1_37_local_apple_hardware_20261213/index.md)*
+
+---
+- [x] **Track: Phase 1.38 — Apple Acceptance Closure & Personalized Verification Readiness**
+  *Link: [./tracks/phase1_38_apple_acceptance_closure_20261213/index.md](./tracks/phase1_38_apple_acceptance_closure_20261213/index.md)*
+
+---
+- [x] **Track: Phase 1.39 — Private Model Verification & Research Readiness**
+  *Link: [./tracks/phase1_39_private_model_verification_readiness_20261214/index.md](./tracks/phase1_39_private_model_verification_readiness_20261214/index.md)*

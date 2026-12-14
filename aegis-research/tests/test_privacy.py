@@ -92,3 +92,74 @@ def test_public_synthetic_docs_pass_cleanly() -> None:
         "aegis-research/docs/02_PHASE1_2_PUBLIC_SUMMARY.md", content=safe_md
     )
     assert v == []
+
+
+def test_private_containment_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ml_research import privacy
+
+    # Nonexistent nested output dir under tmp_path resolves to exact Path
+    nested = tmp_path / "nonexistent" / "sub" / "report.md"
+    resolved = assert_private_output_path(nested)
+    assert resolved == nested.resolve(strict=False)
+
+    # Ambiguous relative path from another working directory must be rejected
+    outside_cwd = tmp_path / "other_cwd"
+    outside_cwd.mkdir()
+    monkeypatch.chdir(privacy._AEGIS_ROOT.parent)
+    with pytest.raises(PermissionError):
+        assert_private_output_path(Path("data_local/leak.md"))
+    monkeypatch.undo()
+
+    # Symlink loop must fail closed with PermissionError
+    loop_a = tmp_path / "loop_a"
+    loop_b = tmp_path / "loop_b"
+    loop_a.symlink_to(loop_b)
+    loop_b.symlink_to(loop_a)
+    with pytest.raises(PermissionError):
+        assert_private_output_path(loop_a / "file.txt")
+
+    # Broken symlink must fail closed
+    broken = tmp_path / "broken_link"
+    broken.symlink_to(tmp_path / "does_not_exist_target")
+    with pytest.raises(PermissionError):
+        assert_private_output_path(broken)
+
+    # Nested symlink inside directory
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    nested_link = sub / "inner_link"
+    nested_link.symlink_to(outside_cwd)
+    with pytest.raises(PermissionError):
+        assert_private_output_path(nested_link / "deep" / "out.txt")
+
+    # Symlinked private root directory must be rejected
+    fake_root = tmp_path / "fake_aegis"
+    fake_root.mkdir()
+    fake_outside = tmp_path / "fake_outside"
+    fake_outside.mkdir()
+    (fake_root / "data_local").symlink_to(fake_outside)
+    monkeypatch.setattr(privacy, "_AEGIS_ROOT", fake_root)
+    with pytest.raises(PermissionError):
+        assert_private_output_path(fake_root / "data_local" / "report.md")
+    monkeypatch.undo()
+
+    # macOS /var alias to /private/var inside temp dir remains allowed for
+    # non-symlink leaf under tmp_path
+    var_tmp = Path("/var/tmp")
+    if var_tmp.is_symlink() and Path(str(tmp_path)).exists():
+        # System /var -> /private/var must not break valid tmp_path writes
+        assert assert_private_output_path(tmp_path / "ok.txt").is_absolute()
+
+    # safe_open_private_output writes to exact validated target and blocks
+    # symlink destination replacement via O_NOFOLLOW
+    valid_target = tmp_path / "safe_out.txt"
+    with privacy.safe_open_private_output(valid_target, mode="w") as f:
+        f.write("ok")
+    assert valid_target.read_text(encoding="utf-8") == "ok"
+
+    replaced = tmp_path / "replaced.txt"
+    replaced.symlink_to(tmp_path / "other.txt")
+    with pytest.raises(PermissionError):
+        privacy.safe_open_private_output(replaced, mode="w")

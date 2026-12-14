@@ -126,7 +126,10 @@ public enum PhysicalHardwareProfile {
         let verifiedArchiveGenerations: Int
         let sealedGenerations: Int
         let sealingPendingGenerations: Int
+        let sealingFailureGenerations: Int
         let neverCommittedGenerations: Int
+        let reconciledDigestCount: Int
+        let publicationClassification: String
         let archiveIntegrityStatus: String
         let modelLoadCount: Int
         let observedExecution: String
@@ -353,11 +356,14 @@ public enum PhysicalHardwareProfile {
             defer { try? FileManager.default.removeItem(at: root) }
             let writer = SyntheticShadowArchive.Writer(root: root)
             var warmupFailures = 0
+            var expectedDigests: [String: String] = [:]
             for _ in 0..<warmup {
                 let result = try withPool(true) {
                     try research.run(.ordinary, exportRoot: root, writer: writer)
                 }
-                if !isPublicationVerified(result) {
+                if isPublicationVerified(result), let rid = result.archiveRecordID, let sha = result.archiveSHA256 {
+                    expectedDigests[rid] = sha
+                } else {
                     warmupFailures += 1
                 }
             }
@@ -369,9 +375,10 @@ public enum PhysicalHardwareProfile {
                 let result = try withPool(true) {
                     try research.run(.ordinary, exportRoot: root, writer: writer)
                 }
-                if isPublicationVerified(result), let recordID = result.archiveRecordID {
+                if isPublicationVerified(result), let recordID = result.archiveRecordID, let sha = result.archiveSHA256 {
                     verifiedPublications += 1
                     committedRecordIDs.insert(recordID)
+                    expectedDigests[recordID] = sha
                     for (key, value) in result.timings where value.isFinite {
                         buckets[key, default: []].append(value)
                     }
@@ -383,6 +390,7 @@ public enum PhysicalHardwareProfile {
             let expectedTotal = warmup + iterations
             let sealingPending = max(0, integrity.generationCount - integrity.sealedGenerationCount)
             let neverCommitted = max(0, expectedTotal - integrity.generationCount)
+            let reconciledCount = expectedDigests.filter { integrity.verifiedRecordDigests[$0.key] == $0.value }.count
             var cycleErrors: [String] = []
             if warmupFailures > 0 { cycleErrors.append("warmup_publication_failures:\(warmupFailures)") }
             if failedPublications > 0 { cycleErrors.append("measured_publication_failures:\(failedPublications)") }
@@ -391,6 +399,17 @@ public enum PhysicalHardwareProfile {
             }
             if integrity.generationCount != expectedTotal {
                 cycleErrors.append("verified_generation_mismatch:\(integrity.generationCount)/\(expectedTotal)")
+            }
+            if reconciledCount != expectedDigests.count {
+                cycleErrors.append("digest_reconciliation_mismatch:\(reconciledCount)/\(expectedDigests.count)")
+            }
+            let classification: String
+            if !cycleErrors.isEmpty {
+                classification = "PUBLICATION_OR_VERIFICATION_FAILED"
+            } else if sealingPending > 0 {
+                classification = "COMMITTED_AND_VERIFIED_WITH_NORMAL_UNSEALED"
+            } else {
+                classification = "ALL_COMMITTED_SEALED_AND_VERIFIED"
             }
             let loads = research.initialization.keys.filter { $0.contains("verify_compile_load") }.count
             let after = SyntheticIntegratedResearch.memory()
@@ -406,7 +425,10 @@ public enum PhysicalHardwareProfile {
                 verifiedArchiveGenerations: integrity.generationCount,
                 sealedGenerations: integrity.sealedGenerationCount,
                 sealingPendingGenerations: sealingPending,
+                sealingFailureGenerations: 0,
                 neverCommittedGenerations: neverCommitted,
+                reconciledDigestCount: reconciledCount,
+                publicationClassification: classification,
                 archiveIntegrityStatus: integrity.status.rawValue,
                 modelLoadCount: loads,
                 observedExecution: observedExecution,
@@ -418,7 +440,10 @@ public enum PhysicalHardwareProfile {
                 rssBefore: before, rssAfterInit: before, rssAfter: before, peakRSSBytes: 0,
                 publications: 0, failedPublications: iterations,
                 verifiedArchiveGenerations: 0, sealedGenerations: 0,
-                sealingPendingGenerations: 0, neverCommittedGenerations: warmup + iterations,
+                sealingPendingGenerations: 0, sealingFailureGenerations: 0,
+                neverCommittedGenerations: warmup + iterations,
+                reconciledDigestCount: 0,
+                publicationClassification: "VERIFICATION_FAILED",
                 archiveIntegrityStatus: "VERIFICATION_FAILED",
                 modelLoadCount: 0, observedExecution: observedExecution,
                 error: String(describing: error)
@@ -456,7 +481,12 @@ public enum PhysicalHardwareProfile {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("aegis-energy-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
-            for _ in 0..<5 { _ = try research.run(.ordinary, exportRoot: root) }
+            let writer = SyntheticShadowArchive.Writer(root: root)
+            for _ in 0..<5 {
+                _ = try withPool(true) {
+                    try research.run(.ordinary, exportRoot: root, writer: writer)
+                }
+            }
             let idleBefore = collectBattery(seconds: 8)
             let activeClock = ContinuousClock.now
             var cycles = 0
@@ -466,7 +496,9 @@ public enum PhysicalHardwareProfile {
                 activeSamples.append(firstSample)
             }
             while seconds(since: activeClock) < activeSeconds {
-                let result = try research.run(.ordinary, exportRoot: root)
+                let result = try withPool(true) {
+                    try research.run(.ordinary, exportRoot: root, writer: writer)
+                }
                 if isPublicationVerified(result) {
                     cycles += 1
                 }
@@ -481,9 +513,10 @@ public enum PhysicalHardwareProfile {
             let idleAfter = collectBattery(seconds: 8)
             let idle = idleBefore + idleAfter
             let allSamples = idle + activeSamples
+            let hasInvalidMetadata = allSamples.contains { !$0.watts.isFinite || $0.voltage <= 0 }
             let hasExternalOrCharging = allSamples.contains { $0.external || $0.isCharging || $0.signedAmps >= 0 }
             let powerSource: String
-            if allSamples.isEmpty {
+            if allSamples.isEmpty || hasInvalidMetadata {
                 powerSource = "ambiguous_or_unavailable"
             } else if hasExternalOrCharging {
                 powerSource = "external_or_charging"
@@ -496,28 +529,22 @@ public enum PhysicalHardwareProfile {
             let activeMean = mean(activeWatts)
             let idleSd = stdev(idleWatts)
             let samplingOverhead = allSamples.reduce(0.0) { $0 + $1.sampleDurationSeconds }
-            var status = "MEASURED"
+            var status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
             var joules: Double?
             var daily: Double?
-            if powerSource != "battery_confirmed" || idle.count < 4 || activeSamples.count < 4 {
-                status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
-            } else if let idleMean, let activeMean, let idleSd, cycles > 0, duration > samplingOverhead {
+            if powerSource == "battery_confirmed", idle.count >= 4, activeSamples.count >= 4,
+               let idleMean, let activeMean, let idleSd, cycles > 0, duration > samplingOverhead {
                 let delta = activeMean - idleMean
                 let resolution = max(idleSd, 0.5)
-                if abs(delta) < resolution {
-                    status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
-                } else if delta > 0 {
-                    let effectiveDuration = duration - activeSamples.reduce(0.0) { $0 + $1.sampleDurationSeconds }
-                    let perCycle = delta * max(effectiveDuration, duration * 0.5) / Double(cycles)
-                    if perCycle.isFinite {
+                let effectiveDuration = duration - activeSamples.reduce(0.0) { $0 + $1.sampleDurationSeconds }
+                if delta > 0, abs(delta) >= resolution, effectiveDuration > 0 {
+                    let perCycle = delta * effectiveDuration / Double(cycles)
+                    if perCycle.isFinite, perCycle > 0 {
                         joules = perCycle
                         daily = perCycle * 288
+                        status = "MEASURED"
                     }
-                } else {
-                    status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
                 }
-            } else {
-                status = "ENERGY_DIFFERENCE_INCONCLUSIVE"
             }
             return EnergyReport(
                 powerSource: powerSource, thermalState: thermal, sampleIntervalSeconds: 0.5,

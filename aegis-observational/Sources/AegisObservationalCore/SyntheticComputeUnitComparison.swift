@@ -103,10 +103,13 @@ public enum ComputeUnitParityEvaluator {
         if passes.isEmpty { return "NO_NUMERICAL_RESULT" }
         for result in passes {
             guard result.initialized, result.predicted, result.cases > 0,
-                  let cpu = result.maxAbsDiffVsCPUOnly, cpu.isFinite,
-                  let python = result.maxAbsDiffVsPythonReference, python.isFinite,
+                  let cpu = result.maxAbsDiffVsCPUOnly, cpu.isFinite, cpu >= 0,
+                  let python = result.maxAbsDiffVsPythonReference, python.isFinite, python >= 0,
                   let tol = tolerance(for: result.precision),
                   cpu <= tol, python <= tol else {
+                return "NUMERICAL_PARITY_FAIL"
+            }
+            if let canon = result.maxAbsDiffVsCanonicalCPUOnlyFP32, (!canon.isFinite || canon < 0) {
                 return "NUMERICAL_PARITY_FAIL"
             }
         }
@@ -155,25 +158,54 @@ public enum ComputeUnitParityEvaluator {
         }
 
         let validPrecision = tolerance(for: expectedPrecision) != nil
-        if !validPrecision {
-            reasons.append("unsupported_expected_precision:\(expectedPrecision)")
+        let uniqueExpectedPolicies = Set(expectedPolicies)
+        let validPolicies = !expectedPolicies.isEmpty
+            && uniqueExpectedPolicies.count == expectedPolicies.count
+            && expectedPolicies.allSatisfy { knownPolicies.contains($0) }
+        let validRepetitions = expectedRepetitions >= 1
+        let validExpectedCases = expectedCases == nil || expectedCases! > 0
+
+        if !validPrecision || !validPolicies || !validRepetitions || !validExpectedCases {
+            if !validPrecision { reasons.append("unsupported_expected_precision:\(expectedPrecision)") }
+            if !validPolicies { reasons.append("invalid_expected_policies") }
+            if !validRepetitions { reasons.append("invalid_expected_repetitions:\(expectedRepetitions)") }
+            if !validExpectedCases { reasons.append("invalid_expected_cases") }
+            return SuiteAcceptanceReport(
+                status: "INVALID_SUITE_CONFIGURATION",
+                expectedPrecision: expectedPrecision,
+                expectedPolicies: expectedPolicies,
+                expectedRepetitions: expectedRepetitions,
+                expectedCases: expectedCases,
+                missingPolicies: expectedPolicies,
+                unexpectedPolicies: [],
+                wrongPrecisionCount: 0,
+                wrongCaseCount: 0,
+                duplicateOrConflictingCount: 0,
+                missingReferenceCount: 0,
+                numericalFailureCount: 0,
+                capabilityGapCount: 0,
+                comparisonCoverage: [:],
+                reasons: reasons
+            )
         }
 
         var wrongPrecisionCount = 0
         var wrongCaseCount = 0
         var missingReferenceCount = 0
         var numericalFailureCount = 0
+        var numericalPassCount = 0
         var capabilityGapCount = 0
         var unexpectedPoliciesSet = Set<String>()
         var policyCounts: [String: Int] = [:]
         var seenIDs = Set<String>()
         var duplicateOrConflictingCount = 0
+        var missingIdentityCount = 0
         var vsSamePrecisionCount = 0
         var vsCanonicalFP32Count = 0
         var vsPythonCount = 0
 
         let referenceCases = expectedCases ?? results.first(where: { $0.cases > 0 })?.cases
-        let expectedPolicySet = Set(expectedPolicies)
+        let expectedPolicySet = uniqueExpectedPolicies
 
         for result in results {
             if result.precision != expectedPrecision {
@@ -184,10 +216,12 @@ public enum ComputeUnitParityEvaluator {
             }
             policyCounts[result.policy, default: 0] += 1
 
-            if let mid = result.measurementID {
-                if !seenIDs.insert(mid).inserted {
+            if let rawID = result.measurementID?.trimmingCharacters(in: .whitespacesAndNewlines), !rawID.isEmpty {
+                if !seenIDs.insert(rawID).inserted {
                     duplicateOrConflictingCount += 1
                 }
+            } else {
+                missingIdentityCount += 1
             }
 
             if let refCases = referenceCases {
@@ -198,13 +232,13 @@ public enum ComputeUnitParityEvaluator {
                 wrongCaseCount += 1
             }
 
-            if result.maxAbsDiffVsCPUOnly?.isFinite == true {
+            if let cpu = result.maxAbsDiffVsCPUOnly, cpu.isFinite, cpu >= 0 {
                 vsSamePrecisionCount += 1
             }
-            if result.maxAbsDiffVsCanonicalCPUOnlyFP32?.isFinite == true {
+            if let canon = result.maxAbsDiffVsCanonicalCPUOnlyFP32, canon.isFinite, canon >= 0 {
                 vsCanonicalFP32Count += 1
             }
-            if result.maxAbsDiffVsPythonReference?.isFinite == true {
+            if let py = result.maxAbsDiffVsPythonReference, py.isFinite, py >= 0 {
                 vsPythonCount += 1
             }
 
@@ -222,11 +256,23 @@ public enum ComputeUnitParityEvaluator {
                     missingReferenceCount += 1
                     continue
                 }
-                if requireCanonicalCPUFP32Comparison && result.maxAbsDiffVsCanonicalCPUOnlyFP32?.isFinite != true {
+                if cpu < 0 || python < 0 {
+                    numericalFailureCount += 1
+                    continue
+                }
+                if let canon = result.maxAbsDiffVsCanonicalCPUOnlyFP32 {
+                    if !canon.isFinite || canon < 0 {
+                        numericalFailureCount += 1
+                        continue
+                    }
+                } else if requireCanonicalCPUFP32Comparison {
                     missingReferenceCount += 1
+                    continue
                 }
                 if cpu > tol || python > tol {
                     numericalFailureCount += 1
+                } else {
+                    numericalPassCount += 1
                 }
             } else {
                 numericalFailureCount += 1
@@ -247,6 +293,7 @@ public enum ComputeUnitParityEvaluator {
         if !unexpectedPoliciesSet.isEmpty { reasons.append("unexpected_policies:\(unexpectedPoliciesSet.sorted().joined(separator: ","))") }
         if !missingPolicies.isEmpty { reasons.append("missing_policies:\(missingPolicies.joined(separator: ","))") }
         if wrongCaseCount > 0 { reasons.append("wrong_case_count:\(wrongCaseCount)") }
+        if missingIdentityCount > 0 { reasons.append("missing_measurement_id:\(missingIdentityCount)") }
         if duplicateOrConflictingCount > 0 { reasons.append("duplicate_or_conflicting:\(duplicateOrConflictingCount)") }
         if missingReferenceCount > 0 { reasons.append("missing_reference:\(missingReferenceCount)") }
         if numericalFailureCount > 0 { reasons.append("numerical_failures:\(numericalFailureCount)") }
@@ -255,10 +302,13 @@ public enum ComputeUnitParityEvaluator {
         let status: String
         if numericalFailureCount > 0 {
             status = "NUMERICAL_PARITY_FAIL"
-        } else if !validPrecision || wrongPrecisionCount > 0 || wrongCaseCount > 0 ||
-                    !unexpectedPoliciesSet.isEmpty || duplicateOrConflictingCount > 0 ||
-                    missingReferenceCount > 0 || !missingPolicies.isEmpty {
+        } else if wrongPrecisionCount > 0 || wrongCaseCount > 0 ||
+                    !unexpectedPoliciesSet.isEmpty || missingIdentityCount > 0 ||
+                    duplicateOrConflictingCount > 0 || missingReferenceCount > 0 ||
+                    !missingPolicies.isEmpty {
             status = "INCOMPLETE_OR_INVALID_SUITE"
+        } else if numericalPassCount == 0 {
+            status = "NO_NUMERICAL_RESULT"
         } else if capabilityGapCount > 0 {
             status = "NUMERICAL_PASS_WITH_EXPLICIT_CAPABILITY_GAPS"
         } else {
@@ -275,7 +325,7 @@ public enum ComputeUnitParityEvaluator {
             unexpectedPolicies: unexpectedPoliciesSet.sorted(),
             wrongPrecisionCount: wrongPrecisionCount,
             wrongCaseCount: wrongCaseCount,
-            duplicateOrConflictingCount: duplicateOrConflictingCount,
+            duplicateOrConflictingCount: duplicateOrConflictingCount + missingIdentityCount,
             missingReferenceCount: missingReferenceCount,
             numericalFailureCount: numericalFailureCount,
             capabilityGapCount: capabilityGapCount,

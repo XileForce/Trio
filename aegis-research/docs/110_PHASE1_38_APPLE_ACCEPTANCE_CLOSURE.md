@@ -123,7 +123,7 @@ Retained heap (`mallocInUseBytes`) scales modestly with generation metadata (1.1
 
 ## 6. Stage F — Physical Hardware Profiling
 
-- **F1 (Accelerator attribution):** `xcrun xctrace` is available (`Core ML` template present), but `DevToolsSecurity -status` reported `Developer mode is currently disabled`, blocking non-interactive `xctrace record` launches. `MLComputePlan` previously established `ios18.lstm` unsupported on Neural Engine. Runtime attribution remains `ACCELERATOR_EXECUTION_NOT_MEASURED`.
+- **F1 (Accelerator attribution):** `xcrun xctrace` is installed (`Core ML` template present); `DevToolsSecurity -status` reported `Developer mode is currently disabled`, which is the current profiling authorization obstacle for non-interactive `xctrace record` traces. `MLComputePlan` previously established `ios18.lstm` unsupported on Neural Engine. Runtime attribution remains `ACCELERATOR_EXECUTION_NOT_MEASURED`.
 - **F2 (Energy measurement):** Improved `measureEnergy` to use monotonic `ContinuousClock`, validate `ExternalConnected == false`, `IsCharging == false`, signed `Amperage < 0`, and account for `ioreg` sampling overhead (`0.870s`). Host MacBook was connected to AC power (`charging`, 94%), so energy remains `ENERGY_DIFFERENCE_INCONCLUSIVE` (`external_or_charging`).
 
 ---
@@ -179,12 +179,12 @@ Archive publication verification: VERIFIED (status, SHA-256, recordID, and verif
 APFS archive integrity: VERIFIED (512 / 2,048 / 8,064 generation benchmarks passed)
 Mac Python regression: VERIFIED_WITH_EXPLICIT_EXCLUSIONS (4 symlink/restic/wsl defects fixed; remaining 6 failures + 2 uncollected modules are missing private caches or optional Chronos/transformers/optuna)
 Memory growth root cause: VERIFIED_AND_FIXED (undrained autoreleasepool + uncached Writer-less JSONSerialization; 120-cycle RSS reduced 192.55 MiB -> 48.48 MiB)
-Physical Mac accelerator attribution: ACCELERATOR_EXECUTION_NOT_MEASURED (xctrace unavailable)
+Physical Mac accelerator attribution: ACCELERATOR_EXECUTION_NOT_MEASURED (xctrace installed; DevToolsSecurity authorization disabled)
 Physical Mac energy: ENERGY_DIFFERENCE_INCONCLUSIVE (external AC power connected)
 Private artifact migration: PENDING_OWNER_TRANSFER
 Personalized native numerical parity: PENDING_PRIVATE_ARTIFACTS
 Independent safety review: PENDING_OWNER_AND_CLINICAL_REVIEW
-Physical iPhone validation: PENDING_XCODE_AND_DEVICE
+Physical iPhone validation: PENDING_PHYSICAL_DEVICE_AND_AUTHORIZATION (full Xcode 27.2 is installed; disconnected research device and separate authorization remain outstanding)
 Prospective validation: PENDING
 
 Portfolio: RETAINED

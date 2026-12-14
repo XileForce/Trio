@@ -8,6 +8,7 @@ data fingerprints, credentials, and device identifiers stay outside Git.
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -223,15 +224,37 @@ def _under_allowed(resolved: Path, allowed: tuple[Path, ...]) -> bool:
     return False
 
 
-def _candidate_paths(path: str | Path) -> list[Path]:
+def _resolved_candidate(path: str | Path) -> Path:
+    """Resolve *path* unambiguously against the active working directory.
+
+    Only when running directly inside ``_AEGIS_ROOT`` with an explicit
+    ``aegis-research/...`` repo-root-relative path is the repo-root anchor
+    used, and the returned resolved ``Path`` is always that exact target.
+    """
     p = Path(path)
     if p.is_absolute():
-        return [p.resolve(strict=False)]
-    return [
-        p.resolve(strict=False),
-        (_AEGIS_ROOT / p).resolve(strict=False),
-        (_AEGIS_ROOT.parent / p).resolve(strict=False),
-    ]
+        return p.resolve(strict=False)
+    cwd = Path.cwd().resolve(strict=False)
+    if (
+        cwd == _AEGIS_ROOT.resolve(strict=False)
+        and p.parts
+        and p.parts[0] == _AEGIS_ROOT.name
+    ):
+        return (_AEGIS_ROOT.parent / p).resolve(strict=False)
+    return (cwd / p).resolve(strict=False)
+
+
+def _private_root_is_symlink() -> bool:
+    for name in (
+        "data_local",
+        "models_local",
+        "exports",
+        "apple_health_export",
+    ):
+        candidate = _AEGIS_ROOT / name
+        if candidate.is_symlink():
+            return True
+    return False
 
 
 def is_private_local_path(path: str | Path) -> bool:
@@ -239,28 +262,44 @@ def is_private_local_path(path: str | Path) -> bool:
     try:
         if "\x00" in str(path):
             return False
+        if _private_root_is_symlink():
+            return False
         tmp_root = Path(tempfile.gettempdir()).resolve(strict=False)
         allowed = (*_ALLOWED_PRIVATE_ROOTS, tmp_root)
-        for resolved in _candidate_paths(path):
-            if _under_allowed(resolved, allowed):
-                return True
-    except OSError:
+        resolved = _resolved_candidate(path)
+        return _under_allowed(resolved, allowed)
+    except (OSError, RuntimeError):
         return False
-    return False
 
 
 def _symlink_escapes(path: str | Path) -> bool:
-    """True when an existing symlink component resolves outside private roots.
+    """True when any symlink component or private root threatens containment.
 
-    The final resolved path is checked too. A link that looks local and
-    points at a tracked directory is a containment failure.
+    Walks every path component (including nonexistent leaf directories),
+    catches symlink loops (RuntimeError) and broken links, and rejects
+    symlinks inside private, temp, or repository roots.
     """
     try:
+        if _private_root_is_symlink():
+            return True
         tmp_root = Path(tempfile.gettempdir()).resolve(strict=False)
         allowed = (*_ALLOWED_PRIVATE_ROOTS, tmp_root)
+        repo_root = _AEGIS_ROOT.parent.resolve(strict=False)
         raw = Path(path)
-        cursor = Path(raw.anchor) if raw.is_absolute() else Path.cwd()
-        parts = raw.parts[1:] if raw.is_absolute() else raw.parts
+        if raw.is_absolute():
+            cursor = Path(raw.anchor)
+            parts = raw.parts[1:]
+        else:
+            cwd = Path.cwd().resolve(strict=False)
+            if (
+                cwd == _AEGIS_ROOT.resolve(strict=False)
+                and raw.parts
+                and raw.parts[0] == _AEGIS_ROOT.name
+            ):
+                cursor = _AEGIS_ROOT.parent.resolve(strict=False)
+            else:
+                cursor = cwd
+            parts = raw.parts
         for part in parts:
             if part in {"", "."}:
                 continue
@@ -271,7 +310,6 @@ def _symlink_escapes(path: str | Path) -> bool:
             if cursor.is_symlink():
                 target = cursor.resolve(strict=False)
                 parent = cursor.parent.resolve(strict=False)
-                repo_root = _AEGIS_ROOT.parent.resolve(strict=False)
                 if (
                     not _under_allowed(target, allowed)
                     or _under_allowed(parent, allowed)
@@ -279,13 +317,13 @@ def _symlink_escapes(path: str | Path) -> bool:
                 ):
                     return True
                 cursor = target
-        for resolved in _candidate_paths(path):
-            if resolved.is_symlink() or (
-                resolved.exists() and resolved.is_symlink()
-            ):
-                if not _under_allowed(resolved.resolve(strict=False), allowed):
-                    return True
-    except OSError:
+        resolved = _resolved_candidate(path)
+        if resolved.is_symlink() or (
+            resolved.exists() and resolved.is_symlink()
+        ):
+            if not _under_allowed(resolved.resolve(strict=False), allowed):
+                return True
+    except (OSError, RuntimeError):
         return True
     return False
 
@@ -293,19 +331,54 @@ def _symlink_escapes(path: str | Path) -> bool:
 def assert_private_output_path(
     path: str | Path, allow_public_synthetic: bool = False
 ) -> Path:
-    """Raise PermissionError if personal output targets a tracked path."""
+    """Raise PermissionError if personal output targets a tracked path.
+
+    Returns the exact resolved ``Path`` that was validated so callers write
+    to the same destination that was checked. Note: path validation cannot
+    eliminate concurrent filesystem TOCTOU races on its own; use
+    ``safe_open_private_output`` (``O_NOFOLLOW``) when opening files.
+    """
     out = Path(path)
     if "\x00" in str(out):
         raise PermissionError("Refusing a path that contains a null byte.")
     if allow_public_synthetic:
-        return out
+        return out.resolve(strict=False)
     if _symlink_escapes(out) or not is_private_local_path(out):
         raise PermissionError(
             f"Refusing to write personal research artifact to tracked path: "
             f"{out}. Route personal outputs to data_local/reports/ or "
             "models_local/."
         )
-    return out
+    return _resolved_candidate(out)
+
+
+def safe_open_private_output(
+    path: str | Path,
+    mode: str = "wb",
+    encoding: str | None = None,
+):
+    """Validate and open a private output file with O_NOFOLLOW protection.
+
+    Limitation: while ``O_NOFOLLOW`` prevents following a symlink planted at
+    the final filename between validation and open, concurrent replacement of
+    an intermediate directory during ``mkdir``/``open`` remains a host-OS
+    TOCTOU risk outside user-space atomic directory descriptors.
+    """
+    resolved = assert_private_output_path(path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    if _symlink_escapes(resolved):
+        raise PermissionError(f"Symlink detected at private output: {resolved}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(resolved, flags, 0o600)
+    try:
+        if "b" in mode:
+            return os.fdopen(fd, mode)
+        return os.fdopen(fd, mode, encoding=encoding or "utf-8")
+    except Exception:
+        os.close(fd)
+        raise
 
 
 def assert_public_aggregate_kind(kind: str) -> str:
