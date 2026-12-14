@@ -10,8 +10,13 @@ silently overwriting existing accepted reference sets.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
+import shutil
+import tempfile
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -41,13 +46,84 @@ from ml_research.phase120.freeze_and_registry import (
     TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
     verify_research_freeze,
 )
-from ml_research.privacy import (
-    assert_private_output_path,
-    safe_open_private_output,
-)
+from ml_research.privacy import assert_private_output_path
 
 NEWLY_GENERATED_PROVENANCE = "NEWLY_GENERATED_FROZEN_PYTHON_REFERENCE"
-REFERENCE_MANIFEST_SCHEMA = "aegis.phase141_reference_manifest.v1"
+REFERENCE_MANIFEST_SCHEMA = "aegis.phase142_reference_manifest.v1"
+
+
+def compute_archive_bindings(npz_path: Path) -> dict[str, Any]:
+    """Cryptographically bind an NPZ archive, its arrays, and validity masks."""
+    archive_bytes = npz_path.read_bytes()
+    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+    entries: dict[str, dict[str, Any]] = {}
+    mask_hasher = hashlib.sha256()
+    with np.load(npz_path, allow_pickle=False) as data:
+        for key in sorted(data.files):
+            arr = np.asarray(data[key])
+            entries[key] = {
+                "shape": list(arr.shape),
+                "dtype": str(arr.dtype),
+                "sha256": hashlib.sha256(arr.tobytes(order="C")).hexdigest(),
+            }
+            if key.endswith("_valid") or key == "method_c_valid_mask":
+                mask_hasher.update(key.encode("utf-8"))
+                mask_hasher.update(np.asarray(arr, dtype=bool).tobytes())
+    return {
+        "reference_archive_sha256": archive_sha,
+        "archive_entries": entries,
+        "validity_mask_sha256": mask_hasher.hexdigest(),
+    }
+
+
+def verify_reference_bundle(
+    npz_path: Path,
+    manifest_path: Path,
+    *,
+    expected_freeze_receipt: str = TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
+) -> dict[str, Any]:
+    """Fail-closed cryptographic verification of a reference NPZ + manifest."""
+    if not npz_path.is_file() or not manifest_path.is_file():
+        raise FileNotFoundError("Missing reference archive or manifest")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("schema_version") != REFERENCE_MANIFEST_SCHEMA:
+        raise ValueError(
+            f"Invalid manifest schema: {manifest.get('schema_version')}"
+        )
+    if manifest.get("provenance") != NEWLY_GENERATED_PROVENANCE:
+        raise ValueError(
+            f"Unexpected reference provenance: {manifest.get('provenance')}"
+        )
+    if manifest.get("freeze_receipt_sha256") != expected_freeze_receipt:
+        raise ValueError("Frozen receipt mismatch in reference manifest")
+
+    actual = compute_archive_bindings(npz_path)
+    if (
+        manifest.get("reference_archive_sha256")
+        != actual["reference_archive_sha256"]
+    ):
+        raise ValueError("Reference archive SHA-256 mismatch")
+    if manifest.get("archive_entries") != actual["archive_entries"]:
+        raise ValueError("Reference archive array entry mismatch")
+    if manifest.get("validity_mask_sha256") != actual["validity_mask_sha256"]:
+        raise ValueError("Reference validity mask SHA-256 mismatch")
+
+    with np.load(npz_path, allow_pickle=False) as data:
+        if "origin_ids" not in data.files:
+            raise ValueError("Reference archive missing origin_ids")
+        origins = np.asarray(data["origin_ids"], dtype=np.int64)
+        origin_sha = hashlib.sha256(origins.tobytes()).hexdigest()
+        if manifest.get("origin_binding_sha256") != origin_sha:
+            raise ValueError("Reference origin_ids binding mismatch")
+        if int(manifest.get("n_origins", -1)) != int(len(origins)):
+            raise ValueError("Reference n_origins mismatch")
+
+    return {
+        "verified": True,
+        "reference_archive_sha256": actual["reference_archive_sha256"],
+        "n_origins": int(manifest["n_origins"]),
+        "schema_version": REFERENCE_MANIFEST_SCHEMA,
+    }
 
 
 def validate_short_horizon_repeat_and_quantiles(
@@ -206,20 +282,129 @@ def build_reference_manifest(
     freeze_receipt_sha256: str,
     short_summary: dict[str, Any],
     method_c_summary: dict[str, Any],
+    archive_bindings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build an origin-bound reference manifest with explicit provenance."""
     origin_bytes = np.asarray(origin_ids, dtype=np.int64).tobytes()
     origin_sha = hashlib.sha256(origin_bytes).hexdigest()
-    return {
+    component_identities = sorted(
+        list(short_summary.keys()) + ["uncertainty_method_c"]
+    )
+    horizon_ordering = {
+        k: [int(v["horizon_minutes"])]
+        for k, v in short_summary.items()
+        if "horizon_minutes" in v
+    }
+    horizon_ordering["uncertainty_method_c"] = list(
+        method_c_summary.get("horizons", list(range(5, 245, 5)))
+    )
+    manifest: dict[str, Any] = {
         "schema_version": REFERENCE_MANIFEST_SCHEMA,
         "provenance": NEWLY_GENERATED_PROVENANCE,
         "freeze_receipt_sha256": freeze_receipt_sha256,
         "sample_id": sample_id,
         "n_origins": int(len(origin_ids)),
         "origin_binding_sha256": origin_sha,
+        "component_identities": component_identities,
+        "horizon_ordering": horizon_ordering,
         "short_horizon": short_summary,
         "method_c": method_c_summary,
     }
+    if archive_bindings is not None:
+        manifest.update(archive_bindings)
+    return manifest
+
+
+def publish_reference_bundle_transactionally(
+    dest: Path,
+    *,
+    arrays: dict[str, np.ndarray],
+    sample_id: str,
+    origin_ids: np.ndarray,
+    freeze_receipt_sha256: str,
+    short_summary: dict[str, Any],
+    method_c_summary: dict[str, Any],
+    allow_overwrite: bool = False,
+    simulate_failure_before_publish: bool = False,
+) -> dict[str, Any]:
+    """Stage, cryptographically verify, and atomically publish references."""
+    validated_dest = assert_private_output_path(dest)
+    npz_target = assert_private_output_path(
+        validated_dest / "frozen_references_32_origins.npz"
+    )
+    meta_target = assert_private_output_path(
+        validated_dest / "reference_metadata.json"
+    )
+    if not allow_overwrite and (npz_target.exists() or meta_target.exists()):
+        raise FileExistsError(
+            f"Refusing silent overwrite of existing reference set in "
+            f"{validated_dest}"
+        )
+
+    validated_dest.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = validated_dest.parent / f".{validated_dest.name}.lock"
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if not allow_overwrite and (
+            npz_target.exists() or meta_target.exists()
+        ):
+            raise FileExistsError(
+                f"Refusing silent overwrite of existing reference set in "
+                f"{validated_dest}"
+            )
+        with tempfile.TemporaryDirectory(
+            dir=validated_dest.parent,
+            prefix=f".{validated_dest.name}.stage.",
+        ) as tmp:
+            stage_dir = Path(tmp)
+            stage_npz = stage_dir / "frozen_references_32_origins.npz"
+            stage_meta = stage_dir / "reference_metadata.json"
+            with open(stage_npz, "xb") as f:
+                np.savez(f, origin_ids=origin_ids, **arrays)
+            bindings = compute_archive_bindings(stage_npz)
+            summary = build_reference_manifest(
+                sample_id=sample_id,
+                origin_ids=origin_ids,
+                freeze_receipt_sha256=freeze_receipt_sha256,
+                short_summary=short_summary,
+                method_c_summary=method_c_summary,
+                archive_bindings=bindings,
+            )
+            with open(stage_meta, "x", encoding="utf-8") as f:
+                json.dump(summary, f, indent=2, sort_keys=True)
+            verify_reference_bundle(
+                stage_npz,
+                stage_meta,
+                expected_freeze_receipt=freeze_receipt_sha256,
+            )
+            if simulate_failure_before_publish:
+                raise RuntimeError(
+                    "Simulated reference publication interruption"
+                )
+            backup_dir: Path | None = None
+            if validated_dest.exists():
+                backup_dir = (
+                    validated_dest.parent
+                    / f".{validated_dest.name}.bak.{uuid.uuid4().hex[:8]}"
+                )
+                validated_dest.rename(backup_dir)
+            try:
+                stage_dir.rename(validated_dest)
+            except Exception:
+                if (
+                    backup_dir is not None
+                    and backup_dir.exists()
+                    and not validated_dest.exists()
+                ):
+                    backup_dir.rename(validated_dest)
+                raise
+            if backup_dir is not None and backup_dir.exists():
+                shutil.rmtree(backup_dir, ignore_errors=True)
+        return summary
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
 
 
 def generate_frozen_private_references(
@@ -253,7 +438,6 @@ def generate_frozen_private_references(
         raise FileExistsError(
             f"Refusing silent overwrite of existing reference set in {dest}"
         )
-    dest.mkdir(parents=True, exist_ok=True)
 
     cfg = Phase1Config()
     ev_dir = aegis_root / "data_local/phase114_real_eval"
@@ -338,21 +522,16 @@ def generate_frozen_private_references(
     )
     _sym_lo, _sym_hi = apply_symmetric_interval(cal_48, cal_npz["floor"])
 
-    open_mode = "wb" if allow_overwrite else "xb"
-    text_mode = "w" if allow_overwrite else "x"
-    with safe_open_private_output(npz_path, mode=open_mode) as f:
-        np.savez(
-            f,
-            origin_ids=origins,
+    return publish_reference_bundle_transactionally(
+        dest,
+        arrays={
             **short_arrays,
-            method_c_valid_mask=mc_ref["valid_mask"],
-            method_c_half_width=mc_ref["half_width"],
-            method_c_low=mc_ref["low"],
-            method_c_point=mc_ref["point"],
-            method_c_high=mc_ref["high"],
-        )
-
-    summary = build_reference_manifest(
+            "method_c_valid_mask": mc_ref["valid_mask"],
+            "method_c_half_width": mc_ref["half_width"],
+            "method_c_low": mc_ref["low"],
+            "method_c_point": mc_ref["point"],
+            "method_c_high": mc_ref["high"],
+        },
         sample_id="phase114_real_eval_bounded_32_origins",
         origin_ids=origins,
         freeze_receipt_sha256=TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
@@ -365,7 +544,5 @@ def generate_frozen_private_references(
             "valid_cells": mc_ref["valid_cells"],
             "ordered_bounds": mc_ref["ordered_bounds"],
         },
+        allow_overwrite=allow_overwrite,
     )
-    with safe_open_private_output(meta_path, mode=text_mode) as f:
-        json.dump(summary, f, indent=2, sort_keys=True)
-    return summary

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -13,7 +15,9 @@ from ml_research.phase141.reference_generator import (
     REFERENCE_MANIFEST_SCHEMA,
     build_reference_manifest,
     compute_method_c_reference_arrays,
+    publish_reference_bundle_transactionally,
     validate_short_horizon_repeat_and_quantiles,
+    verify_reference_bundle,
 )
 
 
@@ -140,3 +144,79 @@ def test_reference_manifest_binds_origins_and_provenance() -> None:
     assert manifest["provenance"] == NEWLY_GENERATED_PROVENANCE
     assert manifest["n_origins"] == 2
     assert len(manifest["origin_binding_sha256"]) == 64
+
+
+def test_transactional_publication_and_corruption_detection(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "ref_bundle"
+    origins = np.array([1700000000, 1700000300], dtype=np.int64)
+    arrays = {
+        "phase1_3_30m_point": np.array([105.0, 112.0], dtype=np.float64),
+        "phase1_3_30m_low": np.array([95.0, 102.0], dtype=np.float64),
+        "phase1_3_30m_high": np.array([115.0, 122.0], dtype=np.float64),
+        "phase1_3_30m_valid": np.array([True, True], dtype=bool),
+        "method_c_valid_mask": np.ones((2, 48), dtype=bool),
+    }
+    receipt = "b" * 64
+    short_summary = {
+        "phase1_3_30m": {"n_origins": 2, "horizon_minutes": 30},
+    }
+    mc_summary = {"valid_cells": 96, "horizons": list(range(5, 245, 5))}
+
+    # Interrupted publication must not create dest
+    with pytest.raises(RuntimeError, match="Simulated reference publication"):
+        publish_reference_bundle_transactionally(
+            dest,
+            arrays=arrays,
+            sample_id="synth_sample_v2",
+            origin_ids=origins,
+            freeze_receipt_sha256=receipt,
+            short_summary=short_summary,
+            method_c_summary=mc_summary,
+            simulate_failure_before_publish=True,
+        )
+    assert not dest.exists()
+
+    # Valid transactional publication + independent verification
+    publish_reference_bundle_transactionally(
+        dest,
+        arrays=arrays,
+        sample_id="synth_sample_v2",
+        origin_ids=origins,
+        freeze_receipt_sha256=receipt,
+        short_summary=short_summary,
+        method_c_summary=mc_summary,
+    )
+    npz_path = dest / "frozen_references_32_origins.npz"
+    meta_path = dest / "reference_metadata.json"
+    ver = verify_reference_bundle(
+        npz_path, meta_path, expected_freeze_receipt=receipt
+    )
+    assert ver["verified"] is True
+    assert ver["n_origins"] == 2
+
+    # Silent overwrite must be refused
+    with pytest.raises(FileExistsError):
+        publish_reference_bundle_transactionally(
+            dest,
+            arrays=arrays,
+            sample_id="synth_sample_v2",
+            origin_ids=origins,
+            freeze_receipt_sha256=receipt,
+            short_summary=short_summary,
+            method_c_summary=mc_summary,
+        )
+
+    # Wrong freeze receipt must fail verification
+    with pytest.raises(ValueError, match="Frozen receipt mismatch"):
+        verify_reference_bundle(
+            npz_path, meta_path, expected_freeze_receipt="c" * 64
+        )
+
+    # Modified archive bytes must fail verification
+    npz_path.write_bytes(npz_path.read_bytes() + b"\x00")
+    with pytest.raises(ValueError, match="Reference archive SHA-256 mismatch"):
+        verify_reference_bundle(
+            npz_path, meta_path, expected_freeze_receipt=receipt
+        )

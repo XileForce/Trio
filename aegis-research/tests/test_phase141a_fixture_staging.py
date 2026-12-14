@@ -56,7 +56,13 @@ def test_interrupted_staging_preserves_existing_valid_fixtures(
     dest.mkdir()
     marker = dest / ssf.OWNERSHIP_MARKER
     marker.write_text(
-        json.dumps({"schema": ssf.OWNERSHIP_SCHEMA}), encoding="utf-8"
+        json.dumps(
+            {
+                "schema": ssf.OWNERSHIP_SCHEMA,
+                "owned_files": ["context.json"],
+            }
+        ),
+        encoding="utf-8",
     )
     existing = dest / "context.json"
     existing.write_text('{"valid": true}', encoding="utf-8")
@@ -67,3 +73,26 @@ def test_interrupted_staging_preserves_existing_valid_fixtures(
     # Existing fixtures must remain intact after failed staging
     assert existing.read_text(encoding="utf-8") == '{"valid": true}'
     assert marker.exists()
+
+
+def test_refuses_overwrite_when_unrelated_file_added_to_owned_dir(
+    tmp_path: Path,
+) -> None:
+    dest = tmp_path / "owned_with_extra"
+    dest.mkdir()
+    (dest / "context.json").write_text("{}", encoding="utf-8")
+    (dest / ssf.OWNERSHIP_MARKER).write_text(
+        json.dumps(
+            {
+                "schema": ssf.OWNERSHIP_SCHEMA,
+                "owned_files": ["context.json"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    unrelated = dest / "unrelated_user_file.txt"
+    unrelated.write_text("do not delete", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="unowned file"):
+        ssf.stage_fixtures(dest)
+    assert unrelated.read_text(encoding="utf-8") == "do not delete"

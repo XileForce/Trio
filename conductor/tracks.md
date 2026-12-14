@@ -136,3 +136,7 @@
 ---
 - [x] **Track: Phase 1.41A — Offline Parity Hardening & Review Closure**
   *Link: [./tracks/phase1_41a_offline_parity_hardening_20261214/index.md](./tracks/phase1_41a_offline_parity_hardening_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.42 — Personalized Native Execution & Numerical Acceptance**
+  *Link: [./tracks/phase1_42_desktop_native_execution_candidate_20261214/index.md](./tracks/phase1_42_desktop_native_execution_candidate_20261214/index.md)*

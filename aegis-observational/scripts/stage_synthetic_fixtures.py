@@ -91,8 +91,40 @@ def _validate_destination(dest: Path, repo_root: Path) -> Path:
                 raise PermissionError(f"Invalid ownership marker at {marker_path}") from exc
             if marker.get("schema") != OWNERSHIP_SCHEMA:
                 raise PermissionError(f"Unexpected ownership marker schema at {marker_path}")
+            owned_files = set(marker.get("owned_files", []))
+            if not owned_files:
+                raise PermissionError(
+                    f"Ownership marker missing owned_files inventory at {marker_path}"
+                )
+            for item in resolved_dest.rglob("*"):
+                if item == marker_path:
+                    continue
+                rel = item.relative_to(resolved_dest).as_posix()
+                if item.is_dir():
+                    if not any(f.startswith(rel + "/") for f in owned_files):
+                        raise PermissionError(
+                            f"Refusing to overwrite directory with unowned subdir: {item}"
+                        )
+                elif rel not in owned_files:
+                    raise PermissionError(
+                        f"Refusing to overwrite directory containing unowned file: {item}"
+                    )
 
     return resolved_dest
+
+
+def _remove_owned_backup(backup_dir: Path, owned_files: set[str]) -> None:
+    """Remove only previously owned files and marker from backup_dir."""
+    for rel in sorted(owned_files, reverse=True):
+        target = backup_dir / rel
+        if target.is_file() or target.is_symlink():
+            target.unlink(missing_ok=True)
+    marker = backup_dir / OWNERSHIP_MARKER
+    if marker.is_file() or marker.is_symlink():
+        marker.unlink(missing_ok=True)
+    for root, dirs, files in os.walk(backup_dir, topdown=False):
+        if not dirs and not files:
+            Path(root).rmdir()
 
 
 def stage_fixtures(
@@ -210,8 +242,19 @@ def stage_fixtures(
             (staged_dir / "context.json").write_text(
                 json.dumps(cases, allow_nan=False), encoding="utf-8"
             )
+            owned_files = sorted(
+                p.relative_to(staged_dir).as_posix()
+                for p in staged_dir.rglob("*")
+                if p.is_file()
+            )
             (staged_dir / OWNERSHIP_MARKER).write_text(
-                json.dumps({"schema": OWNERSHIP_SCHEMA, "fixtures": "synthetic_only"}),
+                json.dumps(
+                    {
+                        "schema": OWNERSHIP_SCHEMA,
+                        "fixtures": "synthetic_only",
+                        "owned_files": owned_files,
+                    }
+                ),
                 encoding="utf-8",
             )
 
@@ -220,8 +263,14 @@ def stage_fixtures(
 
             # Re-validate destination under lock and publish atomically.
             _validate_destination(resolved_dest, repo_root)
+            prior_owned: set[str] = set()
             backup_dir: Path | None = None
             if resolved_dest.exists():
+                old_marker = resolved_dest / OWNERSHIP_MARKER
+                if old_marker.is_file():
+                    prior_owned = set(
+                        json.loads(old_marker.read_text(encoding="utf-8")).get("owned_files", [])
+                    )
                 backup_dir = resolved_dest.parent / f".{resolved_dest.name}.bak.{uuid.uuid4().hex[:8]}"
                 resolved_dest.rename(backup_dir)
             try:
@@ -231,7 +280,7 @@ def stage_fixtures(
                     backup_dir.rename(resolved_dest)
                 raise
             if backup_dir is not None and backup_dir.exists():
-                shutil.rmtree(backup_dir, ignore_errors=True)
+                _remove_owned_backup(backup_dir, prior_owned)
 
         return resolved_dest
     finally:
