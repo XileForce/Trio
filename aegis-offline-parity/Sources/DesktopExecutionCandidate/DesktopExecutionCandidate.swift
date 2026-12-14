@@ -21,6 +21,7 @@ public enum PortfolioFeatureDimensions {
 
 public enum DesktopExecutionDisposition: String, Codable, Sendable, Equatable {
     case syntheticNativeExecutionPass = "SYNTHETIC_NATIVE_EXECUTION_PASS"
+    case ownerAuthorizedNativeExecutionPass = "OWNER_AUTHORIZED_NATIVE_EXECUTION_PASS"
     case orchestrationOnlyPass = "ORCHESTRATION_ONLY_PASS"
     case incompleteNativeComponentCoverage = "INCOMPLETE_NATIVE_COMPONENT_COVERAGE"
     case nativeNumericalParityFail = "NATIVE_NUMERICAL_PARITY_FAIL"
@@ -163,7 +164,18 @@ public enum DesktopExecutionCoordinator {
         }
 
         // 1. Trust boundary check
-        if case let .privateOffline(approved, reviewer) = request.trustPolicy {
+        switch request.trustPolicy {
+        case .syntheticOnly:
+            break
+        case let .ownerAuthorizedOfflineResearch(pinned):
+            guard pinned == PinnedFreezeInventory.freezeReceiptSHA256,
+                  request.evidenceClassification == "owner_authorized_private_offline" else {
+                return earlyFail(
+                    .privateExecutionNotAuthorized,
+                    reasons: ["owner_authorized_policy_or_classification_mismatch"]
+                )
+            }
+        case let .privateOffline(approved, reviewer):
             guard approved,
                   let reviewer,
                   !reviewer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -423,7 +435,11 @@ public enum DesktopExecutionCoordinator {
             if usedOrchestrationOnly {
                 disposition = .orchestrationOnlyPass
             } else if executedEvidence.count == request.componentSpecs.count {
-                disposition = .syntheticNativeExecutionPass
+                if case .ownerAuthorizedOfflineResearch = request.trustPolicy {
+                    disposition = .ownerAuthorizedNativeExecutionPass
+                } else {
+                    disposition = .syntheticNativeExecutionPass
+                }
             } else {
                 disposition = .incompleteNativeComponentCoverage
             }

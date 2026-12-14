@@ -621,4 +621,30 @@ final class DesktopExecutionTests: XCTestCase {
         XCTAssertEqual(gatedOut.values[0], [110.0, 103.0, 117.0])
         XCTAssertEqual(gatedOut.validMask[1], [false, false, false])
     }
+
+    func testOwnerAuthorizedOfflinePolicyPreservesSyntheticLoaderGuard() throws {
+        let b = try makeSyntheticBundle(isSynthetic: false)
+        defer { try? FileManager.default.removeItem(at: b.tempDir) }
+
+        let sub = DiskArtifactSubmission(
+            artifactURL: b.artifactURL,
+            manifestURL: b.manifestURL,
+            allowedRootURL: b.tempDir,
+            expected: b.expectedContract
+        )
+        // Synthetic-only loader must STILL reject non-synthetic private artifacts
+        XCTAssertEqual(
+            ArtifactAuthenticator.authenticate(sub, policy: .syntheticOnly).status,
+            .syntheticLoaderRejectedPrivate
+        )
+        // Owner-authorized policy authenticates non-synthetic artifacts bound to pinned receipt
+        let ownerAuth = ArtifactAuthenticator.authenticate(
+            sub,
+            policy: .ownerAuthorizedOfflineResearch(
+                expectedFreezeReceiptSHA256: PinnedFreezeInventory.freezeReceiptSHA256
+            )
+        )
+        XCTAssertTrue(ownerAuth.authenticated)
+        XCTAssertEqual(ownerAuth.status, .authenticatedOwnerAuthorizedPrivate)
+    }
 }

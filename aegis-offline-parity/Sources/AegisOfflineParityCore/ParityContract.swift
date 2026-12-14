@@ -65,12 +65,12 @@ public struct ComponentSpec: Codable, Sendable, Equatable {
 public struct ParityInputContract: Codable, Sendable, Equatable {
     public static let currentSchemaVersion = "aegis.offline_parity_input.v2"
     public static let canonicalMaxTolerance = 0.001
-    /// Until independent review authorizes a private execution workflow,
-    /// `"authorized_private_offline"` is rejected and only synthetic acceptance
-    /// or clearly labeled untrusted array comparison is permitted.
+    /// `"authorized_private_offline"` remains rejected; explicit owner-authorized
+    /// isolated desktop research uses `"owner_authorized_private_offline"`.
     public static let approvedClassifications: Set<String> = [
         "synthetic_fixture",
         "untrusted_array_comparison",
+        "owner_authorized_private_offline",
     ]
 
     public let verificationSchemaVersion: String

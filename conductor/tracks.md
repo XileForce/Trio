@@ -158,5 +158,5 @@
   *Link: [./tracks/phase1_46_frozen_artifact_verification_20261214/index.md](./tracks/phase1_46_frozen_artifact_verification_20261214/index.md)*
 
 ---
-- [x] **Track: Phase 1.47 — Actual Frozen Artifact Conversion**
+- [x] **Track: Phase 1.47 — Actual Frozen Artifact Conversion & Owner-Authorized Personalized Native Parity**
   *Link: [./tracks/phase1_47_actual_frozen_artifact_conversion_20261214/index.md](./tracks/phase1_47_actual_frozen_artifact_conversion_20261214/index.md)*

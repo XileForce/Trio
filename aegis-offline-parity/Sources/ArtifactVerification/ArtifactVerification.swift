@@ -18,11 +18,13 @@ public enum PinnedFreezeInventory {
 
 public enum ArtifactTrustPolicy: Sendable, Equatable {
     case syntheticOnly
+    case ownerAuthorizedOfflineResearch(expectedFreezeReceiptSHA256: String)
     case privateOffline(reviewApproved: Bool, reviewerID: String?)
 }
 
 public enum ArtifactAuthenticationStatus: String, Codable, Sendable, Equatable {
     case authenticatedSynthetic = "AUTHENTICATED_SYNTHETIC"
+    case authenticatedOwnerAuthorizedPrivate = "AUTHENTICATED_OWNER_AUTHORIZED_PRIVATE"
     case authenticatedReviewedPrivate = "AUTHENTICATED_REVIEWED_PRIVATE"
     case awaitingIndependentReview = "PRIVATE_EXECUTION_AWAITING_INDEPENDENT_REVIEW"
     case unsafeArtifactPath = "UNSAFE_ARTIFACT_PATH"
@@ -346,6 +348,24 @@ public enum ArtifactAuthenticator {
                     "private_execution_awaiting_independent_review"
                 )
             }
+        case let .ownerAuthorizedOfflineResearch(expectedReceipt):
+            guard expectedReceipt == PinnedFreezeInventory.freezeReceiptSHA256,
+                  manifest.freezeReceiptSHA256 == PinnedFreezeInventory.freezeReceiptSHA256 else {
+                return fail(
+                    .freezeReceiptMismatch,
+                    artifactSHA: actualArtifactSHA,
+                    manifestSHA: actualManifestSHA,
+                    "owner_authorized_pinned_freeze_receipt_mismatch"
+                )
+            }
+            guard !manifest.isSyntheticFixture, !exp.isSyntheticFixture else {
+                return fail(
+                    .roleMismatch,
+                    artifactSHA: actualArtifactSHA,
+                    manifestSHA: actualManifestSHA,
+                    "private_artifact_must_not_be_labeled_synthetic"
+                )
+            }
         case let .privateOffline(reviewApproved, reviewerID):
             guard reviewApproved,
                   let reviewerID,
@@ -446,9 +466,14 @@ public enum ArtifactAuthenticator {
             )
         }
 
-        let status: ArtifactAuthenticationStatus = manifest.isSyntheticFixture
-            ? .authenticatedSynthetic
-            : .authenticatedReviewedPrivate
+        let status: ArtifactAuthenticationStatus
+        if manifest.isSyntheticFixture {
+            status = .authenticatedSynthetic
+        } else if case .ownerAuthorizedOfflineResearch = policy {
+            status = .authenticatedOwnerAuthorizedPrivate
+        } else {
+            status = .authenticatedReviewedPrivate
+        }
         return ArtifactAuthenticationReport(
             status: status,
             authenticated: true,

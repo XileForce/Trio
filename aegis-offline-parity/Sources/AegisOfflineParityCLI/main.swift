@@ -348,9 +348,17 @@ struct AegisOfflineParityCLI {
                 }
             }
 
-            let trustPolicy: ArtifactTrustPolicy = desc.evidenceClassification == "synthetic_fixture"
-                ? .syntheticOnly
-                : .privateOffline(reviewApproved: false, reviewerID: nil)
+            let ownerAuthorizedFlag = args.contains("--owner-authorized-offline-research")
+            let trustPolicy: ArtifactTrustPolicy
+            if desc.evidenceClassification == "synthetic_fixture" {
+                trustPolicy = .syntheticOnly
+            } else if desc.evidenceClassification == "owner_authorized_private_offline" && ownerAuthorizedFlag {
+                trustPolicy = .ownerAuthorizedOfflineResearch(
+                    expectedFreezeReceiptSHA256: PinnedFreezeInventory.freezeReceiptSHA256
+                )
+            } else {
+                trustPolicy = .privateOffline(reviewApproved: false, reviewerID: nil)
+            }
 
             let report = DesktopExecutionCoordinator.execute(
                 DesktopExecutionRequest(
@@ -374,13 +382,14 @@ struct AegisOfflineParityCLI {
             )
             let out = try encoder.encode(report)
             print(String(decoding: out, as: UTF8.self))
-            if report.disposition != .syntheticNativeExecutionPass {
+            if report.disposition != .syntheticNativeExecutionPass
+                && report.disposition != .ownerAuthorizedNativeExecutionPass {
                 Foundation.exit(1)
             }
             return
         }
 
-        print("Usage: aegis-offline-parity --verify <request.json> | --execute-bundle <bundle-dir>")
+        print("Usage: aegis-offline-parity --verify <request.json> | [--owner-authorized-offline-research] --execute-bundle <bundle-dir>")
         Foundation.exit(2)
     }
 }
