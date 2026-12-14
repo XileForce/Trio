@@ -369,6 +369,35 @@ def test_complete_11_component_synthetic_portfolio_execution(
         mc_a + mc_b * np.abs(py_parent - py_lstm_q50), 1.0
     )
 
+    param_bodies = {
+        "parent_lightgbm": {
+            "componentID": "parent_lightgbm",
+            "dependencyID": "native_portfolio_graph_v1",
+            "weights": w_blend.tolist(),
+        },
+        "extended_ensemble": {
+            "componentID": "extended_ensemble",
+            "dependencyID": "native_portfolio_graph_v1",
+        },
+        "calibrated_forecast": {
+            "componentID": "calibrated_forecast",
+            "dependencyID": "native_portfolio_graph_v1",
+            "offsets": cal_off.tolist(),
+            "pads": [0.0] * 48,
+        },
+        "method_c_uncertainty": {
+            "componentID": "method_c_uncertainty",
+            "dependencyID": "native_portfolio_graph_v1",
+            "forecastComponentIDs": {
+                "lgbm": "lgbm_parent",
+                "lstm": "contextual_lstm",
+            },
+            "normalizationID": "sealed_epoch_sidecar",
+            "intercepts": mc_a.tolist(),
+            "slopes": mc_b.tolist(),
+            "multipliers": mc_q.tolist(),
+        },
+    }
     for cid, arr, role in (
         ("parent_lightgbm", py_parent, "parent_aggregation"),
         ("extended_ensemble", py_ext, "extended_ensemble"),
@@ -376,7 +405,7 @@ def test_complete_11_component_synthetic_portfolio_execution(
         ("method_c_uncertainty", py_mc_hw, "method_c_uncertainty"),
     ):
         c_art = bundle_dir / f"{cid}.params.json"
-        c_art.write_text(json.dumps({"componentID": cid}), encoding="utf-8")
+        c_art.write_text(json.dumps(param_bodies[cid]), encoding="utf-8")
         c_man_sha = _write_manifest(
             bundle_dir / f"{cid}.manifest.json",
             manifest_id=f"{cid}_manifest_v1",

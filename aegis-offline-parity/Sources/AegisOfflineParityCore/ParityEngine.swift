@@ -183,11 +183,13 @@ public enum OfflineParityEngine {
                 return fail(.outputShapeMismatch, reasons: ["tensor_shape_mismatch:\(spec.componentID)"])
             }
             let hCount = spec.horizons.count
+            let chCount = max(1, spec.outputChannels.count)
+            let slotCount = hCount * chCount
             for rowIdx in obs.originIDs.indices {
-                guard obs.actualValues[rowIdx].count == hCount,
-                      obs.referenceValues[rowIdx].count == hCount,
-                      obs.actualMask[rowIdx].count == hCount,
-                      obs.referenceMask[rowIdx].count == hCount else {
+                guard obs.actualValues[rowIdx].count == slotCount,
+                      obs.referenceValues[rowIdx].count == slotCount,
+                      obs.actualMask[rowIdx].count == slotCount,
+                      obs.referenceMask[rowIdx].count == slotCount else {
                     return fail(.outputShapeMismatch, reasons: ["row_horizon_length_mismatch:\(spec.componentID):\(rowIdx)"])
                 }
             }
@@ -200,20 +202,20 @@ public enum OfflineParityEngine {
                 guard obs.actualMask[rowIdx] == obs.referenceMask[rowIdx] else {
                     return fail(.missingnessMaskMismatch, reasons: ["missingness_mask_mismatch:\(spec.componentID):\(rowIdx)"])
                 }
-                for hIdx in 0..<hCount {
-                    guard obs.actualMask[rowIdx][hIdx] else { continue }
-                    let actual = obs.actualValues[rowIdx][hIdx]
-                    let ref = obs.referenceValues[rowIdx][hIdx]
+                for slotIdx in 0..<slotCount {
+                    guard obs.actualMask[rowIdx][slotIdx] else { continue }
+                    let actual = obs.actualValues[rowIdx][slotIdx]
+                    let ref = obs.referenceValues[rowIdx][slotIdx]
                     guard actual.isFinite, ref.isFinite else {
-                        return fail(.nonfiniteOutput, reasons: ["nonfinite_value:\(spec.componentID):\(rowIdx):\(hIdx)"])
+                        return fail(.nonfiniteOutput, reasons: ["nonfinite_value:\(spec.componentID):\(rowIdx):\(slotIdx)"])
                     }
                     let diff = abs(actual - ref)
                     guard diff.isFinite else {
-                        return fail(.nonfiniteOutput, reasons: ["nonfinite_difference:\(spec.componentID):\(rowIdx):\(hIdx)"])
+                        return fail(.nonfiniteOutput, reasons: ["nonfinite_difference:\(spec.componentID):\(rowIdx):\(slotIdx)"])
                     }
                     compMax = max(compMax, diff)
                     compDiffs.append(diff)
-                    hDiffs[hIdx].append(diff)
+                    hDiffs[slotIdx / chCount].append(diff)
                 }
             }
 

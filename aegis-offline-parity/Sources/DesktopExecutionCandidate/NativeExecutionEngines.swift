@@ -259,12 +259,18 @@ public enum NativeLightGBMScorer {
         authenticatedArtifactURL: URL,
         inputs: [[Double?]],
         expectedFeatureOrder: [String],
+        expectedHorizons: [Int],
         expectedOutputSlots: Int
     ) throws -> (values: [[Double]], validMask: [[Bool]]) {
         let data = try Data(contentsOf: authenticatedArtifactURL)
         let artifact = try JSONDecoder().decode(NativeLightGBMArtifact.self, from: data)
         guard artifact.featureOrder == expectedFeatureOrder else {
             throw NativeExecutionError.invalidInputShape("LightGBM feature order mismatch")
+        }
+        guard artifact.horizons == expectedHorizons else {
+            throw NativeExecutionError.invalidInputShape(
+                "LightGBM horizon association mismatch: \(artifact.horizons) != \(expectedHorizons)"
+            )
         }
         guard artifact.horizonTrees.count == expectedOutputSlots else {
             throw NativeExecutionError.invalidInputShape(
@@ -404,10 +410,18 @@ public enum NativePortfolioCombiner {
 
     public static func applyCalibration(
         raw: NativeMaskedOutput,
-        offsets: [Double]
-    ) throws -> NativeMaskedOutput {
+        offsets: [Double],
+        pads: [Double]? = nil
+    ) throws -> (point: NativeMaskedOutput, low: NativeMaskedOutput?, high: NativeMaskedOutput?) {
         var outVals: [[Double]] = []
+        var lowVals: [[Double]] = []
+        var highVals: [[Double]] = []
         var outMask: [[Bool]] = []
+        if let pads {
+            guard pads.count == offsets.count, pads.allSatisfy({ $0.isFinite && $0 >= 0.0 }) else {
+                throw NativeExecutionError.invalidParameters("Invalid calibration pads")
+            }
+        }
         for i in 0..<raw.values.count {
             let row = raw.values[i]
             let rm = raw.validMask[i]
@@ -415,21 +429,44 @@ public enum NativePortfolioCombiner {
                 throw NativeExecutionError.invalidInputShape("Horizon count mismatch in applyCalibration")
             }
             var rowVals: [Double] = []
+            var loRow: [Double] = []
+            var hiRow: [Double] = []
             var rowMask: [Bool] = []
             for h in 0..<offsets.count {
                 let valid = rm[h] && row[h].isFinite && offsets[h].isFinite
                 if valid {
-                    rowVals.append(row[h] + offsets[h])
+                    let c = row[h] + offsets[h]
+                    rowVals.append(c)
+                    if let pads {
+                        loRow.append(c - pads[h])
+                        hiRow.append(c + pads[h])
+                    }
                     rowMask.append(true)
                 } else {
                     rowVals.append(0.0)
+                    if pads != nil {
+                        loRow.append(0.0)
+                        hiRow.append(0.0)
+                    }
                     rowMask.append(false)
                 }
             }
             outVals.append(rowVals)
+            if pads != nil {
+                lowVals.append(loRow)
+                highVals.append(hiRow)
+            }
             outMask.append(rowMask)
         }
-        return NativeMaskedOutput(values: outVals, validMask: outMask)
+        let pt = NativeMaskedOutput(values: outVals, validMask: outMask)
+        if pads != nil {
+            return (
+                pt,
+                NativeMaskedOutput(values: lowVals, validMask: outMask),
+                NativeMaskedOutput(values: highVals, validMask: outMask)
+            )
+        }
+        return (pt, nil, nil)
     }
 
     public struct MethodCOutput: Sendable, Equatable {
@@ -515,5 +552,230 @@ public enum NativePortfolioCombiner {
             low: NativeMaskedOutput(values: lowVals, validMask: masks),
             high: NativeMaskedOutput(values: highVals, validMask: masks)
         )
+    }
+}
+
+/// Authenticated on-disk parameter artifact for parent horizon-specific aggregation.
+public struct AuthenticatedParentBlendArtifact: Codable, Sendable, Equatable {
+    public let componentID: String
+    public let dependencyID: String
+    public let weights: [Double]
+
+    public init(componentID: String, dependencyID: String, weights: [Double]) {
+        self.componentID = componentID
+        self.dependencyID = dependencyID
+        self.weights = weights
+    }
+}
+
+/// Authenticated on-disk parameter artifact for 48-step calibration (offsets + symmetric floor pads).
+public struct AuthenticatedCalibrationArtifact: Codable, Sendable, Equatable {
+    public let componentID: String
+    public let dependencyID: String
+    public let offsets: [Double]
+    public let pads: [Double]
+
+    public init(componentID: String, dependencyID: String, offsets: [Double], pads: [Double]) {
+        self.componentID = componentID
+        self.dependencyID = dependencyID
+        self.offsets = offsets
+        self.pads = pads
+    }
+}
+
+/// Authenticated on-disk parameter artifact for Method C uncertainty.
+public struct AuthenticatedMethodCArtifact: Codable, Sendable, Equatable {
+    public let componentID: String
+    public let dependencyID: String
+    public let forecastComponentIDs: [String: String]
+    public let normalizationID: String
+    public let intercepts: [Double]
+    public let slopes: [Double]
+    public let multipliers: [Double]
+
+    public init(
+        componentID: String,
+        dependencyID: String,
+        forecastComponentIDs: [String: String],
+        normalizationID: String,
+        intercepts: [Double],
+        slopes: [Double],
+        multipliers: [Double]
+    ) {
+        self.componentID = componentID
+        self.dependencyID = dependencyID
+        self.forecastComponentIDs = forecastComponentIDs
+        self.normalizationID = normalizationID
+        self.intercepts = intercepts
+        self.slopes = slopes
+        self.multipliers = multipliers
+    }
+}
+
+/// 3-branch extended graph artifact mirroring `NativeExtendedResearchGraph.swift`:
+/// 72-feature independent + 73-feature horizon-conditioned + 46-feature standardized residual projection.
+public struct NativeExtendedGraphArtifact: Codable, Sendable, Equatable {
+    public struct ResidualBranch: Codable, Sendable, Equatable {
+        public let dependencyID: String
+        public let imputer: [Double]
+        public let mean: [Double]
+        public let scale: [Double]
+        public let coefficients: [Double]
+        public let intercept: Double
+        public let trees: [[NativeTreeNode]]
+
+        public init(
+            dependencyID: String,
+            imputer: [Double],
+            mean: [Double],
+            scale: [Double],
+            coefficients: [Double],
+            intercept: Double,
+            trees: [[NativeTreeNode]]
+        ) {
+            self.dependencyID = dependencyID
+            self.imputer = imputer
+            self.mean = mean
+            self.scale = scale
+            self.coefficients = coefficients
+            self.intercept = intercept
+            self.trees = trees
+        }
+    }
+
+    public let componentID: String
+    public let graphID: String
+    public let featureOrder72: [String]
+    public let horizons: [Int]
+    public let keepMask72: [Bool]
+    /// `[horizonIndex][treeIndex][nodeIndex]`
+    public let independentTrees: [[[NativeTreeNode]]]
+    /// Multi-horizon conditioned booster taking 73 features (`featureOrder72 + ["horizon_minutes"]`).
+    public let conditionedTrees: [[NativeTreeNode]]
+    public let residualBranches: [ResidualBranch]
+    /// `[horizonIndex][3]` convex weights for `[independent, conditioned, residual]`.
+    public let branchWeights: [[Double]]
+
+    public init(
+        componentID: String,
+        graphID: String,
+        featureOrder72: [String],
+        horizons: [Int],
+        keepMask72: [Bool],
+        independentTrees: [[[NativeTreeNode]]],
+        conditionedTrees: [[NativeTreeNode]],
+        residualBranches: [ResidualBranch],
+        branchWeights: [[Double]]
+    ) {
+        self.componentID = componentID
+        self.graphID = graphID
+        self.featureOrder72 = featureOrder72
+        self.horizons = horizons
+        self.keepMask72 = keepMask72
+        self.independentTrees = independentTrees
+        self.conditionedTrees = conditionedTrees
+        self.residualBranches = residualBranches
+        self.branchWeights = branchWeights
+    }
+}
+
+public enum NativeExtendedGraphExecutor {
+    public static func execute(
+        authenticatedArtifactURL: URL,
+        inputs72: [[Double?]],
+        expectedFeatureOrder72: [String],
+        expectedHorizons: [Int]
+    ) throws -> NativeMaskedOutput {
+        let data = try Data(contentsOf: authenticatedArtifactURL)
+        let graph = try JSONDecoder().decode(NativeExtendedGraphArtifact.self, from: data)
+        guard graph.featureOrder72.count == 72,
+              graph.featureOrder72 == expectedFeatureOrder72,
+              graph.keepMask72.count == 72,
+              graph.horizons == expectedHorizons,
+              graph.independentTrees.count == expectedHorizons.count,
+              graph.residualBranches.count == expectedHorizons.count,
+              graph.branchWeights.count == expectedHorizons.count else {
+            throw NativeExecutionError.invalidInputShape("Extended graph shape or horizon mismatch")
+        }
+        let keepIndices = graph.keepMask72.indices.filter { graph.keepMask72[$0] }
+        guard !keepIndices.isEmpty else {
+            throw NativeExecutionError.invalidInputShape("Empty keepMask72 in extended graph")
+        }
+        for w in graph.branchWeights {
+            guard w.count == 3,
+                  w.allSatisfy({ $0.isFinite && $0 >= 0.0 && $0 <= 1.0 }),
+                  abs(w.reduce(0.0, +) - 1.0) <= 1e-12 else {
+                throw NativeExecutionError.invalidParameters("Invalid 3-branch convex weights")
+            }
+        }
+        for trees in graph.independentTrees {
+            for t in trees { try NativeLightGBMScorer.validateTree(t, featureCount: 72) }
+        }
+        for t in graph.conditionedTrees {
+            try NativeLightGBMScorer.validateTree(t, featureCount: 73)
+        }
+        for rb in graph.residualBranches {
+            guard rb.imputer.count == keepIndices.count,
+                  rb.mean.count == keepIndices.count,
+                  rb.scale.count == keepIndices.count,
+                  rb.coefficients.count == keepIndices.count,
+                  rb.scale.allSatisfy({ $0 > 0.0 && $0.isFinite }),
+                  rb.intercept.isFinite else {
+                throw NativeExecutionError.invalidParameters("Invalid residual projection parameters")
+            }
+            for t in rb.trees { try NativeLightGBMScorer.validateTree(t, featureCount: keepIndices.count) }
+        }
+
+        var outVals: [[Double]] = []
+        var outMask: [[Bool]] = []
+        for row in inputs72 {
+            guard row.count == 72 else {
+                throw NativeExecutionError.invalidInputShape("Expected 72 features per row")
+            }
+            let floatRow: [Double?] = row.map { $0.map { Double(Float32($0)) } }
+            let view: [Double?] = keepIndices.map { row[$0] }
+            let floatView: [Double?] = view.map { $0.map { Double(Float32($0)) } }
+
+            var rowVals: [Double] = []
+            var rowMask: [Bool] = []
+            for hIdx in graph.horizons.indices {
+                let hMin = Double(graph.horizons[hIdx])
+                var indSum = 0.0
+                for t in graph.independentTrees[hIdx] {
+                    indSum += try NativeLightGBMScorer.scoreTree(t, features: floatRow, missingSentinel: nil)
+                }
+                var condSum = 0.0
+                for t in graph.conditionedTrees {
+                    condSum += try NativeLightGBMScorer.scoreTree(
+                        t,
+                        features: floatRow + [Double(Float32(hMin))],
+                        missingSentinel: nil
+                    )
+                }
+                let rb = graph.residualBranches[hIdx]
+                var dot = 0.0
+                for k in keepIndices.indices {
+                    let v = view[k] ?? rb.imputer[k]
+                    dot += ((v - rb.mean[k]) / rb.scale[k]) * rb.coefficients[k]
+                }
+                var resBooster = 0.0
+                for t in rb.trees {
+                    resBooster += try NativeLightGBMScorer.scoreTree(t, features: floatView, missingSentinel: nil)
+                }
+                let resPred = dot + rb.intercept + resBooster
+                let w = graph.branchWeights[hIdx]
+                let blended = w[0] * indSum + w[1] * condSum + w[2] * resPred
+                if blended.isFinite {
+                    rowVals.append(blended)
+                    rowMask.append(true)
+                } else {
+                    rowVals.append(0.0)
+                    rowMask.append(false)
+                }
+            }
+            outVals.append(rowVals)
+            outMask.append(rowMask)
+        }
+        return NativeMaskedOutput(values: outVals, validMask: outMask)
     }
 }

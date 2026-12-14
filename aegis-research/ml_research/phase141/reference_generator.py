@@ -590,6 +590,9 @@ def export_cross_language_reference_bundle(
         "components": {
             cid: {
                 "horizons": [int(h) for h in spec["horizons"]],
+                "output_channels": list(
+                    spec.get("output_channels", ["point"])
+                ),
                 "shape": [int(d) for d in spec["shape"]],
                 "dtype": str(spec.get("dtype", "float64")),
                 "values": [
@@ -621,6 +624,10 @@ def export_cross_language_reference_bundle(
         "component_identities": sorted(components.keys()),
         "horizon_ordering": {
             cid: [int(h) for h in components[cid]["horizons"]]
+            for cid in sorted(components.keys())
+        },
+        "output_channels": {
+            cid: list(components[cid].get("output_channels", ["point"]))
             for cid in sorted(components.keys())
         },
         "feature_contracts": {

@@ -27,6 +27,7 @@ public struct ComponentSpec: Codable, Sendable, Equatable {
     public let expectedInputShape: [Int]
     public let expectedOutputShape: [Int]
     public let horizons: [Int]
+    public let outputChannels: [String]
     public let expectedOriginIDs: [String]
     public let maxAllowedTolerance: Double
 
@@ -41,6 +42,7 @@ public struct ComponentSpec: Codable, Sendable, Equatable {
         expectedInputShape: [Int],
         expectedOutputShape: [Int],
         horizons: [Int],
+        outputChannels: [String] = ["point"],
         expectedOriginIDs: [String],
         maxAllowedTolerance: Double = 0.001
     ) {
@@ -54,6 +56,7 @@ public struct ComponentSpec: Codable, Sendable, Equatable {
         self.expectedInputShape = expectedInputShape
         self.expectedOutputShape = expectedOutputShape
         self.horizons = horizons
+        self.outputChannels = outputChannels
         self.expectedOriginIDs = expectedOriginIDs
         self.maxAllowedTolerance = maxAllowedTolerance
     }

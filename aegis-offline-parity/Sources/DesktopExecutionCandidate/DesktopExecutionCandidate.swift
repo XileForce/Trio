@@ -41,10 +41,13 @@ public enum NativeComponentExecutable: Sendable {
     )
     /// Genuine LightGBM JSON tree execution on [N][F] feature rows using the authenticated artifact path.
     case lightGBMJSON(featureRows: [[Double?]])
-    /// Genuine native portfolio graph node derived from upstream native outputs.
+    /// Genuine 3-branch extended LightGBM graph (72 independent + 73 conditioned + 46 residual).
+    case extendedGraphJSON(featureRows72: [[Double?]])
+    /// Genuine native portfolio graph node derived from upstream native outputs + authenticated parameter file.
     case derivedPortfolioNode(
         dependencies: [String],
-        compute: @Sendable ([String: NativeMaskedOutput]) throws -> NativeMaskedOutput
+        outputChannels: Int = 1,
+        compute: @Sendable (URL, [String: NativeMaskedOutput]) throws -> NativeMaskedOutput
     )
     /// Explicitly labeled orchestration-only test mode (NEVER produces SYNTHETIC_NATIVE_EXECUTION_PASS).
     case orchestrationOnlyArrays(values: [[Double]], mask: [[Bool]])
@@ -306,19 +309,31 @@ public enum DesktopExecutionCoordinator {
                     computePolicy = res.computePolicy
                     invocationCount = windows.count
                 case let .lightGBMJSON(featureRows):
-                    let expectedSlots = refPayload.horizons.count
+                    let expectedSlots = refPayload.values.first?.count ?? spec.horizons.count
                     let res = try NativeLightGBMScorer.execute(
                         authenticatedArtifactURL: authenticatedURL,
                         inputs: featureRows,
                         expectedFeatureOrder: spec.featureOrder,
+                        expectedHorizons: spec.horizons,
                         expectedOutputSlots: expectedSlots
                     )
                     nativeOut = NativeMaskedOutput(values: res.values, validMask: res.validMask)
                     executionMode = "GENUINE_LIGHTGBM_TREE_EXECUTION"
                     computePolicy = "cpuOnly_fp32"
                     invocationCount = featureRows.count
-                    outputChannels = 1
-                case let .derivedPortfolioNode(dependencies, compute):
+                    outputChannels = refPayload.outputChannels?.count ?? 1
+                case let .extendedGraphJSON(featureRows72):
+                    nativeOut = try NativeExtendedGraphExecutor.execute(
+                        authenticatedArtifactURL: authenticatedURL,
+                        inputs72: featureRows72,
+                        expectedFeatureOrder72: spec.featureOrder,
+                        expectedHorizons: spec.horizons
+                    )
+                    executionMode = "GENUINE_EXTENDED_3BRANCH_GRAPH"
+                    computePolicy = "cpuOnly_fp32"
+                    invocationCount = featureRows72.count
+                    outputChannels = refPayload.outputChannels?.count ?? 1
+                case let .derivedPortfolioNode(dependencies, chCount, compute):
                     for dep in dependencies {
                         guard upstreamOutputs[dep] != nil else {
                             return earlyFail(
@@ -330,11 +345,11 @@ public enum DesktopExecutionCoordinator {
                             )
                         }
                     }
-                    nativeOut = try compute(upstreamOutputs)
+                    nativeOut = try compute(authenticatedURL, upstreamOutputs)
                     executionMode = "GENUINE_NATIVE_PORTFOLIO_GRAPH"
                     computePolicy = "cpuOnly_fp32"
                     invocationCount = nativeOut.values.count
-                    outputChannels = 1
+                    outputChannels = chCount
                 case let .orchestrationOnlyArrays(values, mask):
                     usedOrchestrationOnly = true
                     nativeOut = NativeMaskedOutput(values: values, validMask: mask)

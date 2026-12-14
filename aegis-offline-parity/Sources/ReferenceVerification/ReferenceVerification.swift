@@ -15,11 +15,13 @@ public enum ReferenceVerificationStatus: String, Codable, Sendable, Equatable {
     case horizonMismatch = "REFERENCE_HORIZON_MISMATCH"
     case componentCoverageMismatch = "REFERENCE_COMPONENT_COVERAGE_MISMATCH"
     case featureContractMismatch = "REFERENCE_FEATURE_CONTRACT_MISMATCH"
+    case outputChannelMismatch = "REFERENCE_OUTPUT_CHANNEL_MISMATCH"
     case validityMaskMismatch = "REFERENCE_VALIDITY_MASK_MISMATCH"
 }
 
 public struct ReferenceComponentPayload: Codable, Sendable, Equatable {
     public let horizons: [Int]
+    public let outputChannels: [String]?
     public let shape: [Int]
     public let dtype: String
     public let values: [[Double]]
@@ -27,6 +29,7 @@ public struct ReferenceComponentPayload: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case horizons
+        case outputChannels = "output_channels"
         case shape
         case dtype
         case values
@@ -35,12 +38,14 @@ public struct ReferenceComponentPayload: Codable, Sendable, Equatable {
 
     public init(
         horizons: [Int],
+        outputChannels: [String]? = nil,
         shape: [Int],
         dtype: String = "float64",
         values: [[Double]],
         validMask: [[Bool]]
     ) {
         self.horizons = horizons
+        self.outputChannels = outputChannels
         self.shape = shape
         self.dtype = dtype
         self.values = values
@@ -82,6 +87,7 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
     public let originBindingSHA256: String
     public let componentIdentities: [String]
     public let horizonOrdering: [String: [Int]]
+    public let outputChannels: [String: [String]]?
     public let featureContracts: [String: [String]]
     public let referenceArchiveSHA256: String
     public let validityMaskSHA256: String
@@ -96,6 +102,7 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
         case originBindingSHA256 = "origin_binding_sha256"
         case componentIdentities = "component_identities"
         case horizonOrdering = "horizon_ordering"
+        case outputChannels = "output_channels"
         case featureContracts = "feature_contracts"
         case referenceArchiveSHA256 = "reference_archive_sha256"
         case validityMaskSHA256 = "validity_mask_sha256"
@@ -111,6 +118,7 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
         originBindingSHA256: String,
         componentIdentities: [String],
         horizonOrdering: [String: [Int]],
+        outputChannels: [String: [String]]? = nil,
         featureContracts: [String: [String]] = [:],
         referenceArchiveSHA256: String,
         validityMaskSHA256: String
@@ -124,6 +132,7 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
         self.originBindingSHA256 = originBindingSHA256
         self.componentIdentities = componentIdentities
         self.horizonOrdering = horizonOrdering
+        self.outputChannels = outputChannels
         self.featureContracts = featureContracts
         self.referenceArchiveSHA256 = referenceArchiveSHA256
         self.validityMaskSHA256 = validityMaskSHA256
@@ -135,6 +144,7 @@ public struct ReferenceBundleExpectation: Sendable, Equatable {
     public let expectedOriginIDs: [String]
     public let expectedComponents: [String]
     public let expectedHorizonOrdering: [String: [Int]]
+    public let expectedOutputChannels: [String: [String]]?
     public let expectedFeatureContracts: [String: [String]]?
     public let expectedValidityMaskSHA256: String?
     public let approvedProvenances: Set<String>
@@ -144,6 +154,7 @@ public struct ReferenceBundleExpectation: Sendable, Equatable {
         expectedOriginIDs: [String],
         expectedComponents: [String],
         expectedHorizonOrdering: [String: [Int]],
+        expectedOutputChannels: [String: [String]]? = nil,
         expectedFeatureContracts: [String: [String]]? = nil,
         expectedValidityMaskSHA256: String? = nil,
         approvedProvenances: Set<String> = [
@@ -155,6 +166,7 @@ public struct ReferenceBundleExpectation: Sendable, Equatable {
         self.expectedOriginIDs = expectedOriginIDs
         self.expectedComponents = expectedComponents
         self.expectedHorizonOrdering = expectedHorizonOrdering
+        self.expectedOutputChannels = expectedOutputChannels
         self.expectedFeatureContracts = expectedFeatureContracts
         self.expectedValidityMaskSHA256 = expectedValidityMaskSHA256
         self.approvedProvenances = approvedProvenances
@@ -286,6 +298,16 @@ public enum ReferenceBundleVerifier {
         for (cid, expectedHorizons) in expectation.expectedHorizonOrdering {
             guard archive.components[cid]?.horizons == expectedHorizons else {
                 return fail(.horizonMismatch, archiveSHA: actualArchiveSHA, "archive_horizon_mismatch:\(cid)")
+            }
+        }
+        if let expChannels = expectation.expectedOutputChannels {
+            guard manifest.outputChannels == expChannels else {
+                return fail(.outputChannelMismatch, archiveSHA: actualArchiveSHA, "manifest_output_channel_mismatch")
+            }
+            for (cid, expectedCh) in expChannels {
+                guard archive.components[cid]?.outputChannels == expectedCh else {
+                    return fail(.outputChannelMismatch, archiveSHA: actualArchiveSHA, "archive_output_channel_mismatch:\(cid)")
+                }
             }
         }
         if let expFeatures = expectation.expectedFeatureContracts,

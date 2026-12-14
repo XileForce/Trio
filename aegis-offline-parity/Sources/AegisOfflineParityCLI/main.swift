@@ -25,6 +25,7 @@ private struct BundleExecutionDescriptor: Codable {
         let expectedFeatureOrder: [String]
         let expectedNumericalDependencyID: String
         let expectedHorizonAssociation: [Int]
+        let expectedOutputChannels: [String]?
         let expectedPreprocessingID: String
         let expectedCalibrationID: String
         let expectedResidualDependencyID: String
@@ -32,14 +33,6 @@ private struct BundleExecutionDescriptor: Codable {
         let inputShape: [Int]
         let outputShape: [Int]
         let maxAllowedTolerance: Double
-    }
-
-    struct PortfolioGraphParams: Codable {
-        let parentBlendWeights: [Double]
-        let calibrationOffsets: [Double]
-        let methodCIntercepts: [Double]
-        let methodCSlopes: [Double]
-        let methodCMultipliers: [Double]
     }
 
     let evidenceClassification: String
@@ -52,8 +45,31 @@ private struct BundleExecutionDescriptor: Codable {
     let lstmCompareAllThreeChannels: Bool?
     let lstmWindows: [[[Double]]]?
     let lightgbmComponents: [String: [[Double?]]]?
-    let portfolioGraphParams: PortfolioGraphParams?
+    let extendedGraphComponents: [String: [[Double?]]]?
     let artifacts: [ComponentArtifactEntry]
+}
+
+private func interleaveChannels(_ channels: [NativeMaskedOutput]) -> NativeMaskedOutput {
+    guard let first = channels.first else {
+        return NativeMaskedOutput(values: [], validMask: [])
+    }
+    let nOrigins = first.values.count
+    let nHorizons = first.values.first?.count ?? 0
+    var outVals: [[Double]] = []
+    var outMask: [[Bool]] = []
+    for i in 0..<nOrigins {
+        var rVals: [Double] = []
+        var rMask: [Bool] = []
+        for h in 0..<nHorizons {
+            for ch in channels {
+                rVals.append(ch.values[i][h])
+                rMask.append(ch.validMask[i][h])
+            }
+        }
+        outVals.append(rVals)
+        outMask.append(rMask)
+    }
+    return NativeMaskedOutput(values: outVals, validMask: outMask)
 }
 
 @main
@@ -88,7 +104,9 @@ struct AegisOfflineParityCLI {
             var specs: [ComponentSpec] = []
             var executions: [String: PreparedComponentExecution] = [:]
             var expectedHorizons: [String: [Int]] = [:]
+            var expectedChannels: [String: [String]] = [:]
             var expectedFeatures: [String: [String]] = [:]
+            var hasExplicitChannels = false
 
             for item in desc.artifacts {
                 let artURL = bundleDir.appendingPathComponent(item.artifactRelPath)
@@ -131,12 +149,17 @@ struct AegisOfflineParityCLI {
                         expectedInputShape: item.inputShape,
                         expectedOutputShape: item.outputShape,
                         horizons: item.expectedHorizonAssociation,
+                        outputChannels: item.expectedOutputChannels ?? ["point"],
                         expectedOriginIDs: desc.expectedOriginIDs,
                         maxAllowedTolerance: item.maxAllowedTolerance
                     )
                 )
                 expectedHorizons[item.componentID] = item.expectedHorizonAssociation
                 expectedFeatures[item.componentID] = item.expectedFeatureOrder
+                if let ch = item.expectedOutputChannels {
+                    expectedChannels[item.componentID] = ch
+                    hasExplicitChannels = true
+                }
 
                 if item.componentID == desc.lstmComponentID,
                    let inName = desc.lstmInputName,
@@ -154,6 +177,14 @@ struct AegisOfflineParityCLI {
                             windows: windows
                         )
                     )
+                } else if let rows72 = desc.extendedGraphComponents?[item.componentID] {
+                    executions[item.componentID] = PreparedComponentExecution(
+                        componentID: item.componentID,
+                        featureOrder: item.expectedFeatureOrder,
+                        inputShape: item.inputShape,
+                        outputShape: item.outputShape,
+                        executable: .extendedGraphJSON(featureRows72: rows72)
+                    )
                 } else if let rows = desc.lightgbmComponents?[item.componentID] {
                     executions[item.componentID] = PreparedComponentExecution(
                         componentID: item.componentID,
@@ -162,7 +193,8 @@ struct AegisOfflineParityCLI {
                         outputShape: item.outputShape,
                         executable: .lightGBMJSON(featureRows: rows)
                     )
-                } else if let gParams = desc.portfolioGraphParams {
+                } else {
+                    let expectedDep = item.expectedNumericalDependencyID
                     switch item.componentID {
                     case "parent_lightgbm":
                         executions[item.componentID] = PreparedComponentExecution(
@@ -170,11 +202,15 @@ struct AegisOfflineParityCLI {
                             featureOrder: item.expectedFeatureOrder,
                             inputShape: item.inputShape,
                             outputShape: item.outputShape,
-                            executable: .derivedPortfolioNode(dependencies: ["broad_lightgbm", "recent_lightgbm"]) { up in
-                                try NativePortfolioCombiner.parentBlend(
+                            executable: .derivedPortfolioNode(dependencies: ["broad_lightgbm", "recent_lightgbm"]) { authURL, up in
+                                let p = try JSONDecoder().decode(AuthenticatedParentBlendArtifact.self, from: Data(contentsOf: authURL))
+                                guard p.dependencyID == expectedDep else {
+                                    throw NativeExecutionError.invalidParameters("Parent dependency mismatch")
+                                }
+                                return try NativePortfolioCombiner.parentBlend(
                                     broad: up["broad_lightgbm"]!,
                                     recent: up["recent_lightgbm"]!,
-                                    weights: gParams.parentBlendWeights
+                                    weights: p.weights
                                 )
                             }
                         )
@@ -184,7 +220,7 @@ struct AegisOfflineParityCLI {
                             featureOrder: item.expectedFeatureOrder,
                             inputShape: item.inputShape,
                             outputShape: item.outputShape,
-                            executable: .derivedPortfolioNode(dependencies: ["parent_lightgbm", "contextual_lstm_q50"]) { up in
+                            executable: .derivedPortfolioNode(dependencies: ["parent_lightgbm", "contextual_lstm_q50"]) { _, up in
                                 try NativePortfolioCombiner.extendedEnsemble5050(
                                     parent: up["parent_lightgbm"]!,
                                     lstm: up["contextual_lstm_q50"]!
@@ -192,35 +228,67 @@ struct AegisOfflineParityCLI {
                             }
                         )
                     case "calibrated_forecast":
-                        executions[item.componentID] = PreparedComponentExecution(
-                            componentID: item.componentID,
-                            featureOrder: item.expectedFeatureOrder,
-                            inputShape: item.inputShape,
-                            outputShape: item.outputShape,
-                            executable: .derivedPortfolioNode(dependencies: ["extended_ensemble"]) { up in
-                                try NativePortfolioCombiner.applyCalibration(
-                                    raw: up["extended_ensemble"]!,
-                                    offsets: gParams.calibrationOffsets
-                                )
-                            }
-                        )
-                    case "method_c_uncertainty":
+                        let chCount = item.expectedOutputChannels?.count ?? 1
                         executions[item.componentID] = PreparedComponentExecution(
                             componentID: item.componentID,
                             featureOrder: item.expectedFeatureOrder,
                             inputShape: item.inputShape,
                             outputShape: item.outputShape,
                             executable: .derivedPortfolioNode(
-                                dependencies: ["parent_lightgbm", "contextual_lstm_q50", "calibrated_forecast"]
-                            ) { up in
+                                dependencies: ["extended_ensemble"],
+                                outputChannels: chCount
+                            ) { authURL, up in
+                                let c = try JSONDecoder().decode(AuthenticatedCalibrationArtifact.self, from: Data(contentsOf: authURL))
+                                guard c.dependencyID == expectedDep else {
+                                    throw NativeExecutionError.invalidParameters("Calibration dependency mismatch")
+                                }
+                                let res = try NativePortfolioCombiner.applyCalibration(
+                                    raw: up["extended_ensemble"]!,
+                                    offsets: c.offsets,
+                                    pads: chCount == 3 ? c.pads : nil
+                                )
+                                if chCount == 3, let lo = res.low, let hi = res.high {
+                                    return interleaveChannels([res.point, lo, hi])
+                                }
+                                return res.point
+                            }
+                        )
+                    case "method_c_uncertainty":
+                        let chCount = item.expectedOutputChannels?.count ?? 1
+                        executions[item.componentID] = PreparedComponentExecution(
+                            componentID: item.componentID,
+                            featureOrder: item.expectedFeatureOrder,
+                            inputShape: item.inputShape,
+                            outputShape: item.outputShape,
+                            executable: .derivedPortfolioNode(
+                                dependencies: ["parent_lightgbm", "contextual_lstm_q50", "calibrated_forecast"],
+                                outputChannels: chCount
+                            ) { authURL, up in
+                                let m = try JSONDecoder().decode(AuthenticatedMethodCArtifact.self, from: Data(contentsOf: authURL))
+                                guard m.dependencyID == expectedDep else {
+                                    throw NativeExecutionError.invalidParameters("Method C dependency mismatch")
+                                }
+                                // calibrated_forecast may hold interleaved [point, low, high]; extract point channel if 3ch
+                                let rawCal = up["calibrated_forecast"]!
+                                let calPt: NativeMaskedOutput
+                                if rawCal.values.first?.count == m.intercepts.count * 3 {
+                                    let pts = rawCal.values.map { row in stride(from: 0, to: row.count, by: 3).map { row[$0] } }
+                                    let pMask = rawCal.validMask.map { row in stride(from: 0, to: row.count, by: 3).map { row[$0] } }
+                                    calPt = NativeMaskedOutput(values: pts, validMask: pMask)
+                                } else {
+                                    calPt = rawCal
+                                }
                                 let mc = try NativePortfolioCombiner.methodCUncertainty(
                                     lgbm: up["parent_lightgbm"]!,
                                     lstm: up["contextual_lstm_q50"]!,
-                                    calibratedPoint: up["calibrated_forecast"]!,
-                                    intercepts: gParams.methodCIntercepts,
-                                    slopes: gParams.methodCSlopes,
-                                    multipliers: gParams.methodCMultipliers
+                                    calibratedPoint: calPt,
+                                    intercepts: m.intercepts,
+                                    slopes: m.slopes,
+                                    multipliers: m.multipliers
                                 )
+                                if chCount == 3 {
+                                    return interleaveChannels([mc.halfWidth, mc.low, mc.high])
+                                }
                                 return mc.halfWidth
                             }
                         )
@@ -247,6 +315,7 @@ struct AegisOfflineParityCLI {
                         expectedOriginIDs: desc.expectedOriginIDs,
                         expectedComponents: desc.artifacts.map { $0.componentID },
                         expectedHorizonOrdering: expectedHorizons,
+                        expectedOutputChannels: hasExplicitChannels ? expectedChannels : nil,
                         expectedFeatureContracts: expectedFeatures
                     ),
                     componentSpecs: specs,

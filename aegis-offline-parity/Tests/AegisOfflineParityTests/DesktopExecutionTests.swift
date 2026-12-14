@@ -352,7 +352,7 @@ final class DesktopExecutionTests: XCTestCase {
                 featureOrder: b.componentSpec.featureOrder,
                 inputShape: [2, 2],
                 outputShape: [2, 2],
-                executable: .derivedPortfolioNode(dependencies: []) { _ in
+                executable: .derivedPortfolioNode(dependencies: []) { _, _ in
                     NativeMaskedOutput(
                         values: [[105.0, 110.0], [145.0, 150.0]],
                         validMask: [[true, false], [true, true]]
@@ -469,5 +469,77 @@ final class DesktopExecutionTests: XCTestCase {
             NativeTreeNode(leafValue: 1.0),
         ]
         XCTAssertThrowsError(try NativeLightGBMScorer.validateTree(cyclicTree, featureCount: 1))
+
+        // 3. Explicit LightGBM horizon association mismatch must fail even when slot count matches
+        let hMismatchURL = dir.appendingPathComponent("h_mismatch.json")
+        let hArtifact = NativeLightGBMArtifact(
+            componentID: "short",
+            featureOrder: ["x"],
+            horizons: [45],
+            horizonTrees: [[[NativeTreeNode(leafValue: 100.0)]]]
+        )
+        try JSONEncoder().encode(hArtifact).write(to: hMismatchURL)
+        XCTAssertThrowsError(
+            try NativeLightGBMScorer.execute(
+                authenticatedArtifactURL: hMismatchURL,
+                inputs: [[1.0]],
+                expectedFeatureOrder: ["x"],
+                expectedHorizons: [30],
+                expectedOutputSlots: 1
+            )
+        )
+    }
+
+    func testExtended3BranchGraphExecution() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("aegis_p145_ext_\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let feats72 = (0..<72).map { "f_\($0)" }
+        var keepMask = Array(repeating: false, count: 72)
+        for i in 0..<46 { keepMask[i] = true }
+
+        let indTree = [NativeTreeNode(leafValue: 100.0)]
+        let condTree = [
+            NativeTreeNode(featureIndex: 72, threshold: 7.5, defaultLeft: true, leftChild: 1, rightChild: 2),
+            NativeTreeNode(leafValue: 10.0),
+            NativeTreeNode(leafValue: 20.0),
+        ]
+        let rb = NativeExtendedGraphArtifact.ResidualBranch(
+            dependencyID: "res_dep_v1",
+            imputer: Array(repeating: 0.0, count: 46),
+            mean: Array(repeating: 1.0, count: 46),
+            scale: Array(repeating: 2.0, count: 46),
+            coefficients: [2.0] + Array(repeating: 0.0, count: 45),
+            intercept: 5.0,
+            trees: [[NativeTreeNode(leafValue: 3.0)]]
+        )
+        let graph = NativeExtendedGraphArtifact(
+            componentID: "broad_lightgbm",
+            graphID: "broad_full_s6",
+            featureOrder72: feats72,
+            horizons: [5, 10],
+            keepMask72: keepMask,
+            independentTrees: [[indTree], [indTree]],
+            conditionedTrees: [condTree],
+            residualBranches: [rb, rb],
+            branchWeights: [[0.5, 0.25, 0.25], [0.5, 0.25, 0.25]]
+        )
+        let url = dir.appendingPathComponent("ext_graph.json")
+        try JSONEncoder().encode(graph).write(to: url)
+
+        // Row with f_0 = 3.0 -> dot = ((3 - 1) / 2) * 2 = 2.0; resPred = 2 + 5 + 3 = 10.0
+        // h=5 (<= 7.5): cond = 10.0 -> 0.5*100 + 0.25*10 + 0.25*10 = 55.0
+        // h=10 (> 7.5): cond = 20.0 -> 0.5*100 + 0.25*20 + 0.25*10 = 57.5
+        let out = try NativeExtendedGraphExecutor.execute(
+            authenticatedArtifactURL: url,
+            inputs72: [[3.0] + Array(repeating: 0.0, count: 71)],
+            expectedFeatureOrder72: feats72,
+            expectedHorizons: [5, 10]
+        )
+        XCTAssertEqual(out.validMask, [[true, true]])
+        XCTAssertEqual(out.values[0][0], 55.0, accuracy: 1e-9)
+        XCTAssertEqual(out.values[0][1], 57.5, accuracy: 1e-9)
     }
 }
