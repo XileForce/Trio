@@ -546,3 +546,94 @@ def generate_frozen_private_references(
         },
         allow_overwrite=allow_overwrite,
     )
+
+
+CROSS_LANGUAGE_REFERENCE_SCHEMA = "aegis.phase143_reference_bundle.v1"
+
+
+def compute_cross_language_origin_binding(origin_ids: list[str]) -> str:
+    """Canonical newline-joined UTF-8 SHA-256 shared with Swift."""
+    payload = "\n".join(str(o) for o in origin_ids).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def compute_cross_language_validity_mask_sha256(
+    components: dict[str, dict[str, Any]],
+) -> str:
+    """Canonical bitstring SHA-256 over sorted component validity masks."""
+    hasher = hashlib.sha256()
+    for cid in sorted(components.keys()):
+        mask = components[cid]["valid_mask"]
+        bits = "".join("1" if bool(v) else "0" for row in mask for v in row)
+        hasher.update(f"{cid}:{bits}\n".encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def export_cross_language_reference_bundle(
+    dest_dir: Path,
+    *,
+    sample_id: str,
+    origin_ids: list[str],
+    freeze_receipt_sha256: str,
+    provenance: str,
+    components: dict[str, dict[str, Any]],
+    feature_contracts: dict[str, list[str]],
+) -> tuple[Path, Path]:
+    """Export canonical snake_case JSON archive + manifest for Swift."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = dest_dir / "reference_archive.json"
+    manifest_path = dest_dir / "reference_manifest.json"
+
+    archive_doc = {
+        "schema_version": CROSS_LANGUAGE_REFERENCE_SCHEMA,
+        "origin_ids": [str(o) for o in origin_ids],
+        "components": {
+            cid: {
+                "horizons": [int(h) for h in spec["horizons"]],
+                "shape": [int(d) for d in spec["shape"]],
+                "dtype": str(spec.get("dtype", "float64")),
+                "values": [
+                    [float(x) for x in row] for row in spec["values"]
+                ],
+                "valid_mask": [
+                    [bool(m) for m in row] for row in spec["valid_mask"]
+                ],
+            }
+            for cid, spec in sorted(components.items())
+        },
+    }
+    archive_bytes = json.dumps(
+        archive_doc, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    archive_path.write_bytes(archive_bytes)
+    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+
+    manifest_doc = {
+        "schema_version": CROSS_LANGUAGE_REFERENCE_SCHEMA,
+        "provenance": provenance,
+        "freeze_receipt_sha256": freeze_receipt_sha256,
+        "sample_id": sample_id,
+        "n_origins": len(origin_ids),
+        "origin_ids": [str(o) for o in origin_ids],
+        "origin_binding_sha256": compute_cross_language_origin_binding(
+            origin_ids
+        ),
+        "component_identities": sorted(components.keys()),
+        "horizon_ordering": {
+            cid: [int(h) for h in components[cid]["horizons"]]
+            for cid in sorted(components.keys())
+        },
+        "feature_contracts": {
+            cid: list(feature_contracts[cid])
+            for cid in sorted(feature_contracts.keys())
+        },
+        "reference_archive_sha256": archive_sha,
+        "validity_mask_sha256": compute_cross_language_validity_mask_sha256(
+            components
+        ),
+    }
+    manifest_bytes = json.dumps(
+        manifest_doc, sort_keys=True, indent=2, allow_nan=False
+    ).encode("utf-8")
+    manifest_path.write_bytes(manifest_bytes)
+    return archive_path, manifest_path

@@ -14,11 +14,64 @@ public enum ReferenceVerificationStatus: String, Codable, Sendable, Equatable {
     case originMismatch = "REFERENCE_ORIGIN_MISMATCH"
     case horizonMismatch = "REFERENCE_HORIZON_MISMATCH"
     case componentCoverageMismatch = "REFERENCE_COMPONENT_COVERAGE_MISMATCH"
+    case featureContractMismatch = "REFERENCE_FEATURE_CONTRACT_MISMATCH"
     case validityMaskMismatch = "REFERENCE_VALIDITY_MASK_MISMATCH"
 }
 
+public struct ReferenceComponentPayload: Codable, Sendable, Equatable {
+    public let horizons: [Int]
+    public let shape: [Int]
+    public let dtype: String
+    public let values: [[Double]]
+    public let validMask: [[Bool]]
+
+    enum CodingKeys: String, CodingKey {
+        case horizons
+        case shape
+        case dtype
+        case values
+        case validMask = "valid_mask"
+    }
+
+    public init(
+        horizons: [Int],
+        shape: [Int],
+        dtype: String = "float64",
+        values: [[Double]],
+        validMask: [[Bool]]
+    ) {
+        self.horizons = horizons
+        self.shape = shape
+        self.dtype = dtype
+        self.values = values
+        self.validMask = validMask
+    }
+}
+
+public struct CrossLanguageReferenceArchive: Codable, Sendable, Equatable {
+    public let schemaVersion: String
+    public let originIDs: [String]
+    public let components: [String: ReferenceComponentPayload]
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case originIDs = "origin_ids"
+        case components
+    }
+
+    public init(
+        schemaVersion: String = ReferenceManifestDocument.expectedSchemaVersion,
+        originIDs: [String],
+        components: [String: ReferenceComponentPayload]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.originIDs = originIDs
+        self.components = components
+    }
+}
+
 public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
-    public static let expectedSchemaVersion = "aegis.phase142_reference_manifest.v1"
+    public static let expectedSchemaVersion = "aegis.phase143_reference_bundle.v1"
 
     public let schemaVersion: String
     public let provenance: String
@@ -29,8 +82,24 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
     public let originBindingSHA256: String
     public let componentIdentities: [String]
     public let horizonOrdering: [String: [Int]]
+    public let featureContracts: [String: [String]]
     public let referenceArchiveSHA256: String
     public let validityMaskSHA256: String
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case provenance
+        case freezeReceiptSHA256 = "freeze_receipt_sha256"
+        case sampleID = "sample_id"
+        case nOrigins = "n_origins"
+        case originIDs = "origin_ids"
+        case originBindingSHA256 = "origin_binding_sha256"
+        case componentIdentities = "component_identities"
+        case horizonOrdering = "horizon_ordering"
+        case featureContracts = "feature_contracts"
+        case referenceArchiveSHA256 = "reference_archive_sha256"
+        case validityMaskSHA256 = "validity_mask_sha256"
+    }
 
     public init(
         schemaVersion: String = expectedSchemaVersion,
@@ -42,6 +111,7 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
         originBindingSHA256: String,
         componentIdentities: [String],
         horizonOrdering: [String: [Int]],
+        featureContracts: [String: [String]] = [:],
         referenceArchiveSHA256: String,
         validityMaskSHA256: String
     ) {
@@ -54,6 +124,7 @@ public struct ReferenceManifestDocument: Codable, Sendable, Equatable {
         self.originBindingSHA256 = originBindingSHA256
         self.componentIdentities = componentIdentities
         self.horizonOrdering = horizonOrdering
+        self.featureContracts = featureContracts
         self.referenceArchiveSHA256 = referenceArchiveSHA256
         self.validityMaskSHA256 = validityMaskSHA256
     }
@@ -64,7 +135,8 @@ public struct ReferenceBundleExpectation: Sendable, Equatable {
     public let expectedOriginIDs: [String]
     public let expectedComponents: [String]
     public let expectedHorizonOrdering: [String: [Int]]
-    public let expectedValidityMaskSHA256: String
+    public let expectedFeatureContracts: [String: [String]]?
+    public let expectedValidityMaskSHA256: String?
     public let approvedProvenances: Set<String>
 
     public init(
@@ -72,7 +144,8 @@ public struct ReferenceBundleExpectation: Sendable, Equatable {
         expectedOriginIDs: [String],
         expectedComponents: [String],
         expectedHorizonOrdering: [String: [Int]],
-        expectedValidityMaskSHA256: String,
+        expectedFeatureContracts: [String: [String]]? = nil,
+        expectedValidityMaskSHA256: String? = nil,
         approvedProvenances: Set<String> = [
             "SYNTHETIC_REFERENCE_FIXTURE",
             "NEWLY_GENERATED_FROZEN_PYTHON_REFERENCE",
@@ -82,6 +155,7 @@ public struct ReferenceBundleExpectation: Sendable, Equatable {
         self.expectedOriginIDs = expectedOriginIDs
         self.expectedComponents = expectedComponents
         self.expectedHorizonOrdering = expectedHorizonOrdering
+        self.expectedFeatureContracts = expectedFeatureContracts
         self.expectedValidityMaskSHA256 = expectedValidityMaskSHA256
         self.approvedProvenances = approvedProvenances
     }
@@ -106,6 +180,12 @@ public struct ReferenceVerificationReport: Codable, Sendable, Equatable {
     }
 }
 
+public struct VerifiedReferenceBundle: Sendable, Equatable {
+    public let report: ReferenceVerificationReport
+    public let manifest: ReferenceManifestDocument?
+    public let archive: CrossLanguageReferenceArchive?
+}
+
 public enum ReferenceBundleVerifier {
     public static func sha256Hex(data: Data) -> String {
         let digest = SHA256.hash(data: data)
@@ -117,21 +197,37 @@ public enum ReferenceBundleVerifier {
         return sha256Hex(data: Data(joined.utf8))
     }
 
-    public static func verify(
+    public static func validityMaskSHA256(
+        components: [String: ReferenceComponentPayload]
+    ) -> String {
+        var buffer = ""
+        for cid in components.keys.sorted() {
+            let mask = components[cid]?.validMask ?? []
+            let bits = mask.flatMap { $0 }.map { $0 ? "1" : "0" }.joined()
+            buffer += "\(cid):\(bits)\n"
+        }
+        return sha256Hex(data: Data(buffer.utf8))
+    }
+
+    public static func verifyAndLoad(
         archiveURL: URL,
         manifestURL: URL,
         expectation: ReferenceBundleExpectation
-    ) -> ReferenceVerificationReport {
+    ) -> VerifiedReferenceBundle {
         func fail(
             _ status: ReferenceVerificationStatus,
             archiveSHA: String? = nil,
             _ reason: String
-        ) -> ReferenceVerificationReport {
-            ReferenceVerificationReport(
-                status: status,
-                verified: false,
-                computedArchiveSHA256: archiveSHA,
-                reasons: [reason]
+        ) -> VerifiedReferenceBundle {
+            VerifiedReferenceBundle(
+                report: ReferenceVerificationReport(
+                    status: status,
+                    verified: false,
+                    computedArchiveSHA256: archiveSHA,
+                    reasons: [reason]
+                ),
+                manifest: nil,
+                archive: nil
             )
         }
 
@@ -163,27 +259,70 @@ public enum ReferenceBundleVerifier {
         guard manifest.referenceArchiveSHA256 == actualArchiveSHA else {
             return fail(.archiveDigestMismatch, archiveSHA: actualArchiveSHA, "reference_archive_sha256_mismatch")
         }
+
+        let archive: CrossLanguageReferenceArchive
+        do {
+            archive = try JSONDecoder().decode(CrossLanguageReferenceArchive.self, from: archiveData)
+        } catch {
+            return fail(.invalidManifest, archiveSHA: actualArchiveSHA, "invalid_reference_archive_json:\(error)")
+        }
+        guard archive.schemaVersion == ReferenceManifestDocument.expectedSchemaVersion else {
+            return fail(.invalidManifest, archiveSHA: actualArchiveSHA, "unexpected_archive_schema")
+        }
         guard manifest.nOrigins == expectation.expectedOriginIDs.count,
               manifest.originIDs == expectation.expectedOriginIDs,
+              archive.originIDs == expectation.expectedOriginIDs,
               manifest.originBindingSHA256 == originBindingSHA256(expectation.expectedOriginIDs) else {
             return fail(.originMismatch, archiveSHA: actualArchiveSHA, "origin_ids_or_binding_mismatch")
         }
         guard Set(manifest.componentIdentities) == Set(expectation.expectedComponents),
-              manifest.componentIdentities.count == expectation.expectedComponents.count else {
+              manifest.componentIdentities.count == expectation.expectedComponents.count,
+              Set(archive.components.keys) == Set(expectation.expectedComponents) else {
             return fail(.componentCoverageMismatch, archiveSHA: actualArchiveSHA, "component_coverage_mismatch")
         }
         guard manifest.horizonOrdering == expectation.expectedHorizonOrdering else {
             return fail(.horizonMismatch, archiveSHA: actualArchiveSHA, "horizon_ordering_mismatch")
         }
-        guard manifest.validityMaskSHA256 == expectation.expectedValidityMaskSHA256 else {
-            return fail(.validityMaskMismatch, archiveSHA: actualArchiveSHA, "validity_mask_sha256_mismatch")
+        for (cid, expectedHorizons) in expectation.expectedHorizonOrdering {
+            guard archive.components[cid]?.horizons == expectedHorizons else {
+                return fail(.horizonMismatch, archiveSHA: actualArchiveSHA, "archive_horizon_mismatch:\(cid)")
+            }
+        }
+        if let expFeatures = expectation.expectedFeatureContracts,
+           manifest.featureContracts != expFeatures {
+            return fail(.featureContractMismatch, archiveSHA: actualArchiveSHA, "feature_contract_mismatch")
         }
 
-        return ReferenceVerificationReport(
-            status: .verified,
-            verified: true,
-            computedArchiveSHA256: actualArchiveSHA,
-            reasons: []
+        let computedMaskSHA = validityMaskSHA256(components: archive.components)
+        guard manifest.validityMaskSHA256 == computedMaskSHA else {
+            return fail(.validityMaskMismatch, archiveSHA: actualArchiveSHA, "validity_mask_sha256_mismatch")
+        }
+        if let expMaskSHA = expectation.expectedValidityMaskSHA256,
+           computedMaskSHA != expMaskSHA {
+            return fail(.validityMaskMismatch, archiveSHA: actualArchiveSHA, "expected_validity_mask_sha256_mismatch")
+        }
+
+        return VerifiedReferenceBundle(
+            report: ReferenceVerificationReport(
+                status: .verified,
+                verified: true,
+                computedArchiveSHA256: actualArchiveSHA,
+                reasons: []
+            ),
+            manifest: manifest,
+            archive: archive
         )
+    }
+
+    public static func verify(
+        archiveURL: URL,
+        manifestURL: URL,
+        expectation: ReferenceBundleExpectation
+    ) -> ReferenceVerificationReport {
+        verifyAndLoad(
+            archiveURL: archiveURL,
+            manifestURL: manifestURL,
+            expectation: expectation
+        ).report
     }
 }

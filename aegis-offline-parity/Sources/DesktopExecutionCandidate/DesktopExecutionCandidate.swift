@@ -25,54 +25,50 @@ public enum DesktopExecutionDisposition: String, Codable, Sendable, Equatable {
     case artifactAuthenticationFailed = "ARTIFACT_AUTHENTICATION_FAILED"
     case referenceIntegrityFailed = "REFERENCE_INTEGRITY_FAILED"
     case featureContractFailed = "FEATURE_CONTRACT_FAILED"
+    case nativeExecutionFailed = "NATIVE_EXECUTION_FAILED"
     case numericalParityFailed = "NUMERICAL_PARITY_FAILED"
 }
 
-public struct ComponentPreparedArrays: Sendable, Equatable {
-    public let horizons: [Int]
-    public let originIDs: [String]
+public enum NativeComponentExecutable: Sendable {
+    /// Genuine Core ML FP32 cpuOnly execution on [N][288][38] windows.
+    case coreMLLSTM(mlpackageURL: URL, windows: [[[Double]]])
+    /// Genuine LightGBM JSON tree execution on [N][F] feature rows.
+    case lightGBMJSON(artifactURL: URL, featureRows: [[Double?]])
+    /// Genuine native portfolio math (parent blend, 50/50 ensemble, calibration, Method C).
+    case portfolioCombiner(
+        compute: @Sendable () throws -> [[Double]]
+    )
+    /// Explicitly labeled orchestration-only test mode (NOT model inference).
+    case orchestrationOnlyArrays(values: [[Double]], mask: [[Bool]])
+}
+
+public struct PreparedComponentExecution: Sendable {
+    public let componentID: String
+    public let featureOrder: [String]
+    public let inputShape: [Int]
     public let outputShape: [Int]
-    public let actualValues: [[Double]]
-    public let actualMask: [[Bool]]
-    public let referenceValues: [[Double]]
-    public let referenceMask: [[Bool]]
+    public let executable: NativeComponentExecutable
 
     public init(
-        horizons: [Int],
-        originIDs: [String],
+        componentID: String,
+        featureOrder: [String],
+        inputShape: [Int],
         outputShape: [Int],
-        actualValues: [[Double]],
-        actualMask: [[Bool]],
-        referenceValues: [[Double]],
-        referenceMask: [[Bool]]
+        executable: NativeComponentExecutable
     ) {
-        self.horizons = horizons
-        self.originIDs = originIDs
+        self.componentID = componentID
+        self.featureOrder = featureOrder
+        self.inputShape = inputShape
         self.outputShape = outputShape
-        self.actualValues = actualValues
-        self.actualMask = actualMask
-        self.referenceValues = referenceValues
-        self.referenceMask = referenceMask
+        self.executable = executable
     }
 }
 
-public struct PreparedPortfolioInputs: Sendable {
-    public let componentInputs: [String: [[Double]]]
-    public let componentFeatureOrders: [String: [String]]
-    public let componentInputShapes: [String: [Int]]
-    public let componentArrays: [String: ComponentPreparedArrays]
-
-    public init(
-        componentInputs: [String: [[Double]]] = [:],
-        componentFeatureOrders: [String: [String]],
-        componentInputShapes: [String: [Int]],
-        componentArrays: [String: ComponentPreparedArrays]
-    ) {
-        self.componentInputs = componentInputs
-        self.componentFeatureOrders = componentFeatureOrders
-        self.componentInputShapes = componentInputShapes
-        self.componentArrays = componentArrays
-    }
+public struct ExecutedComponentEvidence: Codable, Sendable, Equatable {
+    public let componentID: String
+    public let executionMode: String
+    public let executedArtifactSHA256: String
+    public let computePolicy: String
 }
 
 public struct DesktopExecutionRequest: Sendable {
@@ -84,7 +80,7 @@ public struct DesktopExecutionRequest: Sendable {
     public let referenceManifestURL: URL
     public let referenceExpectation: ReferenceBundleExpectation
     public let componentSpecs: [ComponentSpec]
-    public let preparedInputs: PreparedPortfolioInputs
+    public let executions: [String: PreparedComponentExecution]
 
     public init(
         trustPolicy: ArtifactTrustPolicy,
@@ -95,7 +91,7 @@ public struct DesktopExecutionRequest: Sendable {
         referenceManifestURL: URL,
         referenceExpectation: ReferenceBundleExpectation,
         componentSpecs: [ComponentSpec],
-        preparedInputs: PreparedPortfolioInputs
+        executions: [String: PreparedComponentExecution]
     ) {
         self.trustPolicy = trustPolicy
         self.evidenceClassification = evidenceClassification
@@ -105,7 +101,7 @@ public struct DesktopExecutionRequest: Sendable {
         self.referenceManifestURL = referenceManifestURL
         self.referenceExpectation = referenceExpectation
         self.componentSpecs = componentSpecs
-        self.preparedInputs = preparedInputs
+        self.executions = executions
     }
 }
 
@@ -113,6 +109,7 @@ public struct DesktopExecutionReport: Codable, Sendable, Equatable {
     public let disposition: DesktopExecutionDisposition
     public let artifactReports: [ArtifactAuthenticationReport]
     public let referenceReport: ReferenceVerificationReport
+    public let executedComponents: [ExecutedComponentEvidence]
     public let parityResult: OfflineParityResult?
     public let canonicalPolicy: String
     public let clinicalValidityClaimed: Bool
@@ -120,15 +117,11 @@ public struct DesktopExecutionReport: Codable, Sendable, Equatable {
 }
 
 public enum DesktopExecutionCoordinator {
-    /// Canonical policy is always CPU-only FP32.
     public static func canonicalMLConfiguration() -> MLModelConfiguration {
-        let cfg = MLModelConfiguration()
-        cfg.computeUnits = .cpuOnly
-        return cfg
+        CoreMLLSTMExecutor.canonicalConfiguration()
     }
 
     public static func execute(_ request: DesktopExecutionRequest) -> DesktopExecutionReport {
-        // 1. Fail closed if unauthorized private execution is requested
         if case let .privateOffline(approved, reviewer) = request.trustPolicy {
             guard approved,
                   let reviewer,
@@ -142,6 +135,7 @@ public enum DesktopExecutionCoordinator {
                         computedArchiveSHA256: nil,
                         reasons: ["skipped_due_to_missing_review_authorization"]
                     ),
+                    executedComponents: [],
                     parityResult: nil,
                     canonicalPolicy: "cpuOnly_fp32",
                     clinicalValidityClaimed: false,
@@ -164,6 +158,7 @@ public enum DesktopExecutionCoordinator {
                     computedArchiveSHA256: nil,
                     reasons: ["unreviewed_private_evidence_classification"]
                 ),
+                executedComponents: [],
                 parityResult: nil,
                 canonicalPolicy: "cpuOnly_fp32",
                 clinicalValidityClaimed: false,
@@ -171,7 +166,7 @@ public enum DesktopExecutionCoordinator {
             )
         }
 
-        // 2. Authenticate all required disk artifacts
+        // 1. Authenticate all disk artifacts
         let artifactReports = request.artifactSubmissions.map {
             ArtifactAuthenticator.authenticate($0, policy: request.trustPolicy)
         }
@@ -187,6 +182,7 @@ public enum DesktopExecutionCoordinator {
                     computedArchiveSHA256: nil,
                     reasons: ["skipped_due_to_artifact_authentication_failure"]
                 ),
+                executedComponents: [],
                 parityResult: nil,
                 canonicalPolicy: "cpuOnly_fp32",
                 clinicalValidityClaimed: false,
@@ -194,84 +190,163 @@ public enum DesktopExecutionCoordinator {
             )
         }
 
-        // 3. Verify reference archive and manifest integrity
-        let refReport = ReferenceBundleVerifier.verify(
+        // 2. Verify & load cross-language reference bundle (references originate ONLY from here)
+        let verifiedRef = ReferenceBundleVerifier.verifyAndLoad(
             archiveURL: request.referenceArchiveURL,
             manifestURL: request.referenceManifestURL,
             expectation: request.referenceExpectation
         )
-        guard refReport.verified else {
+        guard verifiedRef.report.verified, let refArchive = verifiedRef.archive else {
             return DesktopExecutionReport(
                 disposition: .referenceIntegrityFailed,
                 artifactReports: artifactReports,
-                referenceReport: refReport,
+                referenceReport: verifiedRef.report,
+                executedComponents: [],
                 parityResult: nil,
                 canonicalPolicy: "cpuOnly_fp32",
                 clinicalValidityClaimed: false,
-                reasons: refReport.reasons
+                reasons: verifiedRef.report.reasons
             )
         }
 
-        // 4. Verify input tensor shapes and feature ordering against ComponentSpecs
+        // 3. Execute each component natively & pair with verified reference arrays
         var observations: [ComponentObservation] = []
+        var executedEvidence: [ExecutedComponentEvidence] = []
+
         for spec in request.componentSpecs {
-            guard let actualOrder = request.preparedInputs.componentFeatureOrders[spec.componentID],
-                  actualOrder == spec.featureOrder else {
+            guard let exec = request.executions[spec.componentID] else {
+                return DesktopExecutionReport(
+                    disposition: .nativeExecutionFailed,
+                    artifactReports: artifactReports,
+                    referenceReport: verifiedRef.report,
+                    executedComponents: executedEvidence,
+                    parityResult: nil,
+                    canonicalPolicy: "cpuOnly_fp32",
+                    clinicalValidityClaimed: false,
+                    reasons: ["missing_execution_spec:\(spec.componentID)"]
+                )
+            }
+            guard exec.featureOrder == spec.featureOrder else {
                 return DesktopExecutionReport(
                     disposition: .featureContractFailed,
                     artifactReports: artifactReports,
-                    referenceReport: refReport,
+                    referenceReport: verifiedRef.report,
+                    executedComponents: executedEvidence,
                     parityResult: nil,
                     canonicalPolicy: "cpuOnly_fp32",
                     clinicalValidityClaimed: false,
                     reasons: ["feature_order_mismatch:\(spec.componentID)"]
                 )
             }
-            guard let actualInputShape = request.preparedInputs.componentInputShapes[spec.componentID],
-                  actualInputShape == spec.expectedInputShape else {
+            guard exec.inputShape == spec.expectedInputShape else {
                 return DesktopExecutionReport(
                     disposition: .featureContractFailed,
                     artifactReports: artifactReports,
-                    referenceReport: refReport,
+                    referenceReport: verifiedRef.report,
+                    executedComponents: executedEvidence,
                     parityResult: nil,
                     canonicalPolicy: "cpuOnly_fp32",
                     clinicalValidityClaimed: false,
                     reasons: ["input_tensor_shape_mismatch:\(spec.componentID)"]
                 )
             }
-            guard let arrays = request.preparedInputs.componentArrays[spec.componentID] else {
+            guard let refPayload = refArchive.components[spec.componentID] else {
                 return DesktopExecutionReport(
-                    disposition: .numericalParityFailed,
+                    disposition: .referenceIntegrityFailed,
                     artifactReports: artifactReports,
-                    referenceReport: refReport,
+                    referenceReport: verifiedRef.report,
+                    executedComponents: executedEvidence,
                     parityResult: nil,
                     canonicalPolicy: "cpuOnly_fp32",
                     clinicalValidityClaimed: false,
-                    reasons: ["missing_component_arrays:\(spec.componentID)"]
+                    reasons: ["missing_verified_reference_component:\(spec.componentID)"]
                 )
             }
+
+            let actualValues: [[Double]]
+            let actualMask: [[Bool]]
+            let executionMode: String
+            let computePolicy: String
+            do {
+                switch exec.executable {
+                case let .coreMLLSTM(mlpackageURL, windows):
+                    let res = try CoreMLLSTMExecutor.executeFP32(
+                        mlpackageURL: mlpackageURL,
+                        inputs: windows
+                    )
+                    actualValues = res.point48
+                    actualMask = res.point48.map { Array(repeating: true, count: $0.count) }
+                    executionMode = "GENUINE_COREML_FP32_EXECUTION"
+                    computePolicy = res.computePolicy
+                case let .lightGBMJSON(artifactURL, featureRows):
+                    let vals = try NativeLightGBMScorer.execute(
+                        artifactURL: artifactURL,
+                        inputs: featureRows,
+                        expectedFeatureOrder: spec.featureOrder,
+                        expectedHorizons: spec.horizons
+                    )
+                    actualValues = vals
+                    actualMask = vals.map { Array(repeating: true, count: $0.count) }
+                    executionMode = "GENUINE_LIGHTGBM_TREE_EXECUTION"
+                    computePolicy = "cpuOnly_fp32"
+                case let .portfolioCombiner(compute):
+                    let vals = try compute()
+                    actualValues = vals
+                    actualMask = refPayload.validMask
+                    executionMode = "GENUINE_NATIVE_COMBINER_EXECUTION"
+                    computePolicy = "cpuOnly_fp32"
+                case let .orchestrationOnlyArrays(values, mask):
+                    actualValues = values
+                    actualMask = mask
+                    executionMode = "ORCHESTRATION_ONLY_SUPPLIED_ARRAYS"
+                    computePolicy = "cpuOnly_fp32"
+                }
+            } catch {
+                return DesktopExecutionReport(
+                    disposition: .nativeExecutionFailed,
+                    artifactReports: artifactReports,
+                    referenceReport: verifiedRef.report,
+                    executedComponents: executedEvidence,
+                    parityResult: nil,
+                    canonicalPolicy: "cpuOnly_fp32",
+                    clinicalValidityClaimed: false,
+                    reasons: ["native_execution_error:\(spec.componentID):\(error)"]
+                )
+            }
+
+            let authSHA = artifactReports.first { $0.componentID == spec.componentID }?.computedArtifactSHA256
+                ?? spec.artifactSHA256
+            executedEvidence.append(
+                ExecutedComponentEvidence(
+                    componentID: spec.componentID,
+                    executionMode: executionMode,
+                    executedArtifactSHA256: authSHA,
+                    computePolicy: computePolicy
+                )
+            )
+
             observations.append(
                 ComponentObservation(
                     componentID: spec.componentID,
                     role: spec.role,
                     artifactID: spec.artifactID,
-                    artifactSHA256: spec.artifactSHA256,
+                    artifactSHA256: authSHA,
                     dependencyID: spec.dependencyID,
                     featureSchemaID: spec.featureSchemaID,
-                    featureOrder: actualOrder,
-                    inputShape: actualInputShape,
-                    outputShape: arrays.outputShape,
-                    horizons: arrays.horizons,
-                    originIDs: arrays.originIDs,
-                    actualValues: arrays.actualValues,
-                    actualMask: arrays.actualMask,
-                    referenceValues: arrays.referenceValues,
-                    referenceMask: arrays.referenceMask
+                    featureOrder: exec.featureOrder,
+                    inputShape: exec.inputShape,
+                    outputShape: exec.outputShape,
+                    horizons: refPayload.horizons,
+                    originIDs: refArchive.originIDs,
+                    actualValues: actualValues,
+                    actualMask: actualMask,
+                    referenceValues: refPayload.values,
+                    referenceMask: refPayload.validMask
                 )
             )
         }
 
-        // 5. Run hardened OfflineParityEngine
+        // 4. Evaluate numerical parity against verified reference bundle
         let contract = ParityInputContract(
             evidenceClassification: request.evidenceClassification,
             referenceProvenance: request.referenceProvenance,
@@ -290,7 +365,8 @@ public enum DesktopExecutionCoordinator {
         return DesktopExecutionReport(
             disposition: disposition,
             artifactReports: artifactReports,
-            referenceReport: refReport,
+            referenceReport: verifiedRef.report,
+            executedComponents: executedEvidence,
             parityResult: parityResult,
             canonicalPolicy: "cpuOnly_fp32",
             clinicalValidityClaimed: false,

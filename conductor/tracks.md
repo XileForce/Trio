@@ -140,3 +140,7 @@
 ---
 - [x] **Track: Phase 1.42 — Personalized Native Execution & Numerical Acceptance**
   *Link: [./tracks/phase1_42_desktop_native_execution_candidate_20261214/index.md](./tracks/phase1_42_desktop_native_execution_candidate_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.43 — Actual Native Inference Verification**
+  *Link: [./tracks/phase1_43_actual_native_inference_20261214/index.md](./tracks/phase1_43_actual_native_inference_20261214/index.md)*
