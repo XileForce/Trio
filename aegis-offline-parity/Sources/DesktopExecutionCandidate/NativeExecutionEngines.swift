@@ -613,12 +613,15 @@ public struct AuthenticatedParentBlendArtifact: Codable, Sendable, Equatable {
     }
 }
 
-/// Authenticated on-disk LSTM sidecar metadata binding targetScale, targetCenter, and channel order.
+/// Authenticated on-disk LSTM sidecar metadata binding targetScale, targetCenter, channel order,
+/// and optional native preprocessing roles + normalization stats.
 public struct AuthenticatedLSTMSidecarArtifact: Codable, Sendable, Equatable {
     public let componentID: String
     public let dependencyID: String
     public let contextLength: Int
     public let channelNames: [String]
+    public let channelRoles: [NativeChannelRole]?
+    public let channelStats: [NativeChannelStat]?
     public let targetScale: Double
     public let targetCenter: Double
 
@@ -627,6 +630,8 @@ public struct AuthenticatedLSTMSidecarArtifact: Codable, Sendable, Equatable {
         dependencyID: String,
         contextLength: Int = 288,
         channelNames: [String],
+        channelRoles: [NativeChannelRole]? = nil,
+        channelStats: [NativeChannelStat]? = nil,
         targetScale: Double,
         targetCenter: Double
     ) {
@@ -634,6 +639,8 @@ public struct AuthenticatedLSTMSidecarArtifact: Codable, Sendable, Equatable {
         self.dependencyID = dependencyID
         self.contextLength = contextLength
         self.channelNames = channelNames
+        self.channelRoles = channelRoles
+        self.channelStats = channelStats
         self.targetScale = targetScale
         self.targetCenter = targetCenter
     }

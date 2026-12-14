@@ -166,6 +166,31 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
         win_288, obs, roles, list(sidecar_raw["channel_stats"])
     )
     packed_lstm = np.asarray(pack_typed(scaled, obs), dtype=np.float64)
+    name_to_idx = {n: i for i, n in enumerate(sidecar_raw["names"])}
+    swift_roles = [
+        {
+            "name": r.name,
+            "kind": r.kind,
+            "observationPartnerIndex": (
+                name_to_idx[r.observation]
+                if r.observation is not None
+                else None
+            ),
+        }
+        for r in roles
+    ]
+    swift_stats = [
+        {
+            "center": float(st["center"]),
+            "scale": float(st["scale"]),
+            "method": str(st["method"]),
+        }
+        for st in sidecar_raw["channel_stats"]
+    ]
+    raw_lstm_json = [
+        [[None if np.isnan(v) else float(v) for v in step] for step in win]
+        for win in win_288
+    ]
 
     staging_parent = aegis_root / "data_local"
     with tempfile.TemporaryDirectory(
@@ -461,6 +486,29 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
                 }
             )
 
+        staged_sc = json.loads(
+            (bdir / "contextual_lstm.sidecar.json").read_text(encoding="utf-8")
+        )
+        staged_sc["channelRoles"] = swift_roles
+        staged_sc["channelStats"] = swift_stats
+        staged_sc_bytes = json.dumps(
+            staged_sc, sort_keys=True, indent=2
+        ).encode("utf-8")
+        (bdir / "contextual_lstm.sidecar.json").write_bytes(staged_sc_bytes)
+        staged_sc_sha = _sha256_bytes(staged_sc_bytes)
+
+        pre_req_path = bdir / "preprocess_req.json"
+        pre_req_path.write_text(
+            json.dumps(
+                {
+                    "roles": swift_roles,
+                    "stats": swift_stats,
+                    "rawWindows": raw_lstm_json,
+                }
+            ),
+            encoding="utf-8",
+        )
+
         desc = {
             "evidenceClassification": "owner_authorized_private_offline",
             "referenceProvenance": "NEWLY_GENERATED_FROZEN_PYTHON_REFERENCE",
@@ -472,9 +520,9 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             "lstmInputName": "features",
             "lstmOutputName": "var_102",
             "lstmSidecarRelPath": "contextual_lstm.sidecar.json",
-            "lstmSidecarSHA256": lstm_info["derived_sidecar_sha256"],
+            "lstmSidecarSHA256": staged_sc_sha,
             "lstmCompareAllThreeChannels": True,
-            "lstmWindows": packed_lstm.tolist(),
+            "lstmRawWindows": raw_lstm_json,
             "lightgbmComponents": lgbm_inputs,
             "extendedGraphComponents": ext_inputs,
             "artifacts": artifacts_meta,
@@ -484,6 +532,29 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
         )
 
         exe, git_head_sha, exe_sha256 = _parity_bin(aegis_root.parent)
+        dirty_res = subprocess.run(
+            ["git", "-C", str(aegis_root.parent), "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        git_dirty = bool(dirty_res.stdout.strip())
+
+        pre_res = subprocess.run(
+            [str(exe), "--preprocess-lstm", str(pre_req_path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        pre_out = json.loads(pre_res.stdout)
+        packed_swift = np.asarray(pre_out["packedWindows"], dtype=np.float64)
+        pre_val_diff = float(
+            np.max(np.abs(packed_swift[:, :, :19] - packed_lstm[:, :, :19]))
+        )
+        pre_mask_mismatches = int(
+            np.sum(packed_swift[:, :, 19:] != packed_lstm[:, :, 19:])
+        )
+
         res = subprocess.run(
             [
                 str(exe),
@@ -509,7 +580,11 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             "canonical_policy": report["canonicalPolicy"],
             "clinical_validity_claimed": report["clinicalValidityClaimed"],
             "git_head_sha": git_head_sha,
+            "git_dirty": git_dirty,
             "executable_sha256": exe_sha256,
+            "lstm_preprocessing_mode": pre_out["mode"],
+            "preprocessing_max_abs_error": pre_val_diff,
+            "preprocessing_mask_mismatches": pre_mask_mismatches,
             "parity_status": parity.get("status"),
             "max_abs_error": parity.get("maxAbsError"),
             "mean_abs_error": parity.get("meanAbsError"),

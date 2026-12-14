@@ -48,6 +48,7 @@ private struct BundleExecutionDescriptor: Codable {
     let lstmTargetCenter: Double?
     let lstmCompareAllThreeChannels: Bool?
     let lstmWindows: [[[Double]]]?
+    let lstmRawWindows: [[[Double?]]]?
     let lightgbmComponents: [String: [[Double?]]]?
     let extendedGraphComponents: [String: [[Double?]]]?
     let artifacts: [ComponentArtifactEntry]
@@ -76,12 +77,43 @@ private func interleaveChannels(_ channels: [NativeMaskedOutput]) -> NativeMaske
     return NativeMaskedOutput(values: outVals, validMask: outMask)
 }
 
+private struct PreprocessLSTMRequest: Codable {
+    let roles: [NativeChannelRole]
+    let stats: [NativeChannelStat]
+    let rawWindows: [[[Double?]]]
+}
+
+private struct PreprocessLSTMResponse: Codable {
+    let packedWindows: [[[Double]]]
+    let mode: String
+}
+
 @main
 struct AegisOfflineParityCLI {
     static func main() throws {
         let args = CommandLine.arguments
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+
+        if let idx = args.firstIndex(of: "--preprocess-lstm"), idx + 1 < args.count {
+            let url = URL(fileURLWithPath: args[idx + 1])
+            let req = try JSONDecoder().decode(PreprocessLSTMRequest.self, from: Data(contentsOf: url))
+            let packed = try req.rawWindows.map { win in
+                try NativeContextualLSTMPreprocessor.preprocess(
+                    rawWindow: win,
+                    roles: req.roles,
+                    stats: req.stats
+                )
+            }
+            let out = try encoder.encode(
+                PreprocessLSTMResponse(
+                    packedWindows: packed,
+                    mode: "NATIVE_SWIFT_CONTEXTUAL_PREPROCESSING"
+                )
+            )
+            print(String(decoding: out, as: UTF8.self))
+            return
+        }
 
         if let idx = args.firstIndex(of: "--verify"), idx + 1 < args.count {
             let url = URL(fileURLWithPath: args[idx + 1])
@@ -168,9 +200,10 @@ struct AegisOfflineParityCLI {
                 if item.componentID == desc.lstmComponentID,
                    let inName = desc.lstmInputName,
                    let outName = desc.lstmOutputName,
-                   let windows = desc.lstmWindows {
+                   desc.lstmRawWindows != nil || desc.lstmWindows != nil {
                     var resolvedScale = desc.lstmTargetScale ?? 1.0
                     var resolvedCenter = desc.lstmTargetCenter ?? 0.0
+                    var decodedSidecar: AuthenticatedLSTMSidecarArtifact? = nil
                     if let sidecarRel = desc.lstmSidecarRelPath,
                        let expectedSidecarSHA = desc.lstmSidecarSHA256 {
                         let scURL = bundleDir.appendingPathComponent(sidecarRel)
@@ -192,6 +225,28 @@ struct AegisOfflineParityCLI {
                         }
                         resolvedScale = sc.targetScale
                         resolvedCenter = sc.targetCenter
+                        decodedSidecar = sc
+                    }
+                    let packedWindows: [[[Double]]]
+                    if let rawWins = desc.lstmRawWindows {
+                        guard let sc = decodedSidecar,
+                              let roles = sc.channelRoles,
+                              let stats = sc.channelStats else {
+                            throw NativeExecutionError.invalidParameters(
+                                "lstmRawWindows requires authenticated sidecar with channelRoles and channelStats"
+                            )
+                        }
+                        packedWindows = try rawWins.map { win in
+                            try NativeContextualLSTMPreprocessor.preprocess(
+                                rawWindow: win,
+                                roles: roles,
+                                stats: stats
+                            )
+                        }
+                    } else if let prepacked = desc.lstmWindows {
+                        packedWindows = prepacked
+                    } else {
+                        throw NativeExecutionError.invalidInputShape("Missing LSTM windows")
                     }
                     executions[item.componentID] = PreparedComponentExecution(
                         componentID: item.componentID,
@@ -204,7 +259,7 @@ struct AegisOfflineParityCLI {
                             targetScale: resolvedScale,
                             targetCenter: resolvedCenter,
                             compareAllThreeChannels: desc.lstmCompareAllThreeChannels ?? true,
-                            windows: windows
+                            windows: packedWindows
                         )
                     )
                 } else if let rows72 = desc.extendedGraphComponents?[item.componentID] {

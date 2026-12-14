@@ -164,3 +164,7 @@
 ---
 - [x] **Track: Phase 1.48 — Native Preprocessing & Research Acceptance**
   *Link: [./tracks/phase1_48_native_preprocessing_and_acceptance_20261214/index.md](./tracks/phase1_48_native_preprocessing_and_acceptance_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.49 — End-to-End Native Input Verification**
+  *Link: [./tracks/phase1_49_end_to_end_native_input_verification_20261214/index.md](./tracks/phase1_49_end_to_end_native_input_verification_20261214/index.md)*
