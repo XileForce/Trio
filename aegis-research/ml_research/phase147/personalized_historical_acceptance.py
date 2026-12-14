@@ -185,6 +185,81 @@ def _slice_tables_for_swift(
     }
 
 
+EXPECTED_47_NATIVE_FEATURES: frozenset[str] = frozenset(
+    {
+        "bg_now",
+        "cgm_age_sec",
+        "bg_delta_5m",
+        "bg_delta_15m",
+        "bg_roc_5m",
+        "bg_roc_15m",
+        "bg_accel_15m",
+        "bg_mean_30m",
+        "bg_std_30m",
+        "bg_min_60m",
+        "bg_max_60m",
+        "bg_mean_3h",
+        "bg_std_3h",
+        "bg_mean_24h",
+        "bg_std_24h",
+        "cgm_count_1h",
+        "cgm_count_6h",
+        "local_hour_sin",
+        "local_hour_cos",
+        "dow_sin",
+        "dow_cos",
+        "is_overnight_00_06",
+        "is_tz_shift_recent_24h",
+        "is_post_gap_warmup",
+        "is_anomalous_jump",
+        "hr_latest",
+        "hr_mean_30m",
+        "hr_mean_2h",
+        "active_kcal_30m",
+        "active_kcal_2h",
+        "steps_1h",
+        "steps_3h",
+        "workout_active_flag",
+        "workout_elapsed_min",
+        "workout_kcal_so_far",
+        "mins_since_last_workout_end",
+        "hrv_latest_ms",
+        "rhr_latest_bpm",
+        "exercise_mins_30m",
+        "sleep_mins_last_24h",
+        "hours_since_sleep_end",
+        "watch_worn_flag",
+        "sleep_available_flag",
+        "manual_high_fat_meal_3h",
+        "manual_alcohol_6h",
+        "manual_illness_24h",
+        "manual_unknown_flag",
+    }
+)
+
+EXPECTED_19_CONTEXT_CHANNELS: tuple[str, ...] = (
+    "glucose",
+    "glucose_observed",
+    "glucose_trend",
+    "minutes_since_last_glucose",
+    "hr",
+    "hr_observed",
+    "active_energy",
+    "active_energy_observed",
+    "steps",
+    "steps_observed",
+    "sleep",
+    "sleep_observed",
+    "workout_elapsed_min",
+    "workout_observed",
+    "tod_sin",
+    "tod_cos",
+    "dow_sin",
+    "dow_cos",
+    "circadian_observed",
+)
+
+
 def evaluate_historical_preparation_acceptance(
     summary: dict[str, Any],
     *,
@@ -200,7 +275,7 @@ def evaluate_historical_preparation_acceptance(
         reasons.append(
             f"ORIGIN_COUNT_MISMATCH:{summary.get('origin_count')}!={expected_origins}"
         )
-    if not summary.get("origin_source_verified"):
+    if summary.get("origin_source_verified") is not True:
         reasons.append("ORIGIN_SOURCE_UNVERIFIED")
 
     hf = summary.get("historical_features") or {}
@@ -212,14 +287,28 @@ def evaluate_historical_preparation_acceptance(
         reasons.append(
             f"UNSUPPORTED_FEATURE_COUNT_MISMATCH:{hf.get('unsupported_count')}"
         )
-    if hf.get("expected_cells") != expected_origins * expected_raw_features:
+    supp_ids = hf.get("supported_feature_identities")
+    if supp_ids is None or set(supp_ids) != EXPECTED_47_NATIVE_FEATURES:
+        reasons.append("SUPPORTED_FEATURE_IDENTITIES_MISMATCH")
+    unsupp_ids = hf.get("unsupported_feature_identities")
+    if unsupp_ids is None or set(unsupp_ids) != set(TREATMENT_25_FEATURES):
+        reasons.append("UNSUPPORTED_FEATURE_IDENTITIES_MISMATCH")
+    exp_cells = expected_origins * expected_raw_features
+    if hf.get("expected_cells") != exp_cells:
         reasons.append("HISTORICAL_EXPECTED_CELLS_MISMATCH")
-    if int(hf.get("compared_available_cells") or 0) <= 0:
-        reasons.append("NO_AVAILABLE_HISTORICAL_FEATURE_CELLS")
-    if int(hf.get("missingness_mismatches") or 0) != 0:
-        reasons.append(
-            f"HISTORICAL_MISSINGNESS_MISMATCH:{hf.get('missingness_mismatches')}"
-        )
+    avail_cells = hf.get("compared_available_cells")
+    miss_cells = hf.get("missing_cells")
+    if (
+        not isinstance(avail_cells, int)
+        or not isinstance(miss_cells, int)
+        or avail_cells <= 0
+        or miss_cells < 0
+        or avail_cells + miss_cells != exp_cells
+    ):
+        reasons.append("HISTORICAL_CELL_ACCOUNTING_INCOMPLETE")
+    hf_mm = hf.get("missingness_mismatches")
+    if not isinstance(hf_mm, int) or hf_mm != 0:
+        reasons.append(f"HISTORICAL_MISSINGNESS_MISMATCH:{hf_mm}")
     hf_max = hf.get("max_abs_diff")
     hf_mean = hf.get("mean_abs_diff")
     if (
@@ -227,16 +316,21 @@ def evaluate_historical_preparation_acceptance(
         or hf_mean is None
         or not math.isfinite(float(hf_max))
         or not math.isfinite(float(hf_mean))
+        or float(hf_max) < 0.0
+        or float(hf_mean) < 0.0
     ):
-        reasons.append("NONFINITE_HISTORICAL_FEATURE_METRICS")
+        reasons.append("INVALID_HISTORICAL_FEATURE_METRICS")
     elif float(hf_max) > raw_feature_tol:
         reasons.append(
             f"HISTORICAL_FEATURE_TOL_EXCEEDED:{hf_max}>{raw_feature_tol}"
         )
 
     cs = summary.get("contextual_sequence") or {}
-    if not cs.get("channel_order_verified"):
+    if cs.get("channel_order_verified") is not True:
         reasons.append("CONTEXTUAL_CHANNEL_ORDER_MISMATCH")
+    ch_ids = cs.get("channel_identities")
+    if ch_ids is None or tuple(ch_ids) != EXPECTED_19_CONTEXT_CHANNELS:
+        reasons.append("CONTEXTUAL_CHANNEL_IDENTITIES_MISMATCH")
     if cs.get("raw_shape") != [expected_origins, 288, expected_channels]:
         reasons.append(f"RAW_CONTEXT_SHAPE_MISMATCH:{cs.get('raw_shape')}")
     if (
@@ -244,13 +338,19 @@ def evaluate_historical_preparation_acceptance(
         != expected_origins * 288 * expected_channels
     ):
         reasons.append("RAW_CONTEXT_EXPECTED_CELLS_MISMATCH")
-    if int(cs.get("compared_valid_raw_cells") or 0) <= 0:
+    valid_raw = cs.get("compared_valid_raw_cells")
+    if not isinstance(valid_raw, int) or valid_raw <= 0:
         reasons.append("NO_VALID_RAW_CONTEXT_CELLS")
-    if int(cs.get("raw_nan_mismatches") or 0) != 0:
-        reasons.append(f"RAW_CONTEXT_NAN_MISMATCH:{cs.get('raw_nan_mismatches')}")
+    raw_mm = cs.get("raw_nan_mismatches")
+    if not isinstance(raw_mm, int) or raw_mm != 0:
+        reasons.append(f"RAW_CONTEXT_NAN_MISMATCH:{raw_mm}")
     rc_max = cs.get("raw_max_abs_diff")
-    if rc_max is None or not math.isfinite(float(rc_max)):
-        reasons.append("NONFINITE_RAW_CONTEXT_DIFF")
+    if (
+        rc_max is None
+        or not math.isfinite(float(rc_max))
+        or float(rc_max) < 0.0
+    ):
+        reasons.append("INVALID_RAW_CONTEXT_DIFF")
     elif float(rc_max) > raw_context_tol:
         reasons.append(
             f"RAW_CONTEXT_TOL_EXCEEDED:{rc_max}>{raw_context_tol}"
@@ -258,12 +358,18 @@ def evaluate_historical_preparation_acceptance(
     pa = cs.get("packed_acceptance") or {}
     if pa.get("status") != "PREPROCESSING_PARITY_PASS":
         reasons.append(f"PACKED_PREPROCESSING_FAILED:{pa.get('status')}")
+    if pa.get("total_cells") != expected_origins * 288 * 38:
+        reasons.append("PACKED_PREPROCESSING_CELL_COUNT_MISMATCH")
+    if (
+        not isinstance(pa.get("mask_mismatches"), int)
+        or pa["mask_mismatches"] != 0
+    ):
+        reasons.append("PACKED_PREPROCESSING_MASK_MISMATCH")
 
     tb = summary.get("treatment_boundary") or {}
-    if int(tb.get("mask_prepared_mismatches_72cols") or 0) != 0:
-        reasons.append(
-            f"MASK_PREPARED_MISMATCH:{tb.get('mask_prepared_mismatches_72cols')}"
-        )
+    mp_mm = tb.get("mask_prepared_mismatches_72cols")
+    if not isinstance(mp_mm, int) or mp_mm != 0:
+        reasons.append(f"MASK_PREPARED_MISMATCH:{mp_mm}")
 
     return {
         "status": (
@@ -522,7 +628,9 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
         "executable_sha256": exe_sha256,
         "historical_features": {
             "supported_count": len(supported_set),
+            "supported_feature_identities": sorted(supported_set),
             "unsupported_count": len(TREATMENT_25_FEATURES),
+            "unsupported_feature_identities": list(TREATMENT_25_FEATURES),
             "expected_cells": len(origins_int) * len(supported_set),
             "compared_available_cells": len(feat_diffs),
             "missing_cells": feat_missing_cells,
@@ -537,6 +645,7 @@ def run_personalized_historical_acceptance(aegis_root: Path) -> dict[str, Any]:
             "channel_order_verified": (
                 list(out["contextChannelNames"]) == list(sidecar_raw["names"])
             ),
+            "channel_identities": list(out["contextChannelNames"]),
             "raw_shape": list(raw_swift.shape),
             "expected_raw_cells": int(raw_py.size),
             "compared_valid_raw_cells": int(raw_abs_diffs.size),

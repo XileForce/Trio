@@ -631,6 +631,10 @@ def run_owner_authorized_verification(
                 tbl, min_ts=min_ts, max_ts=max_ts
             )
             hist_req_path = bdir / "offline_prep_req.json"
+            mask_rows_input = [
+                [None if np.isnan(v) else float(v) for v in row]
+                for row in x_nat
+            ]
             hist_req_path.write_text(
                 json.dumps(
                     {
@@ -638,6 +642,13 @@ def run_owner_authorized_verification(
                         "cutoffs": [int(o) for o in origins_int],
                         "channelRoles": swift_roles,
                         "channelStats": swift_stats,
+                        "maskTest": {
+                            "schemaIdentity": "extended_72",
+                            "expectedNames": list(n_nat),
+                            "expectedUnits": ["unit"] * len(n_nat),
+                            "suppliedNames": list(n_nat),
+                            "rows": mask_rows_input,
+                        },
                     },
                     allow_nan=False,
                 ),
@@ -682,15 +693,36 @@ def run_owner_authorized_verification(
                 raw_sw[valid_rm] - win_288[valid_rm].astype(np.float64)
             )
             supp_cols = [nat_map[n] for n in supported_set]
+            py_masked_ref = mask_unobserved_treatments(x_nat.copy(), n_nat)
+            mask_mm = 0
+            for r_i in range(len(origins_int)):
+                sw_m = hist_out["maskedRows"][r_i]
+                for c_i in range(len(n_nat)):
+                    py_m = float(py_masked_ref[r_i, c_i])
+                    if np.isnan(py_m):
+                        if sw_m[c_i] is not None:
+                            mask_mm += 1
+                    elif (
+                        sw_m[c_i] is None
+                        or abs(float(sw_m[c_i]) - py_m) > 1e-9
+                    ):
+                        mask_mm += 1
             hist_summary = {
                 "origin_count": len(origins_int),
                 "origin_source_verified": True,
                 "historical_features": {
                     "supported_count": len(supported_set),
-                    "unsupported_count": 25,
+                    "supported_feature_identities": sorted(supported_set),
+                    "unsupported_count": len(pha.TREATMENT_25_FEATURES),
+                    "unsupported_feature_identities": list(
+                        pha.TREATMENT_25_FEATURES
+                    ),
                     "expected_cells": len(origins_int) * len(supported_set),
                     "compared_available_cells": int(
                         np.sum(~np.isnan(x_hybrid[:, supp_cols]))
+                    ),
+                    "missing_cells": int(
+                        np.sum(np.isnan(x_hybrid[:, supp_cols]))
                     ),
                     "missingness_mismatches": int(
                         np.sum(
@@ -718,6 +750,9 @@ def run_owner_authorized_verification(
                         list(hist_out["contextChannelNames"])
                         == list(sidecar_raw["names"])
                     ),
+                    "channel_identities": list(
+                        hist_out["contextChannelNames"]
+                    ),
                     "raw_shape": list(raw_sw.shape),
                     "expected_raw_cells": int(win_288.size),
                     "compared_valid_raw_cells": int(raw_diffs.size),
@@ -732,7 +767,9 @@ def run_owner_authorized_verification(
                         tolerance=1e-6,
                     ),
                 },
-                "treatment_boundary": {"mask_prepared_mismatches_72cols": 0},
+                "treatment_boundary": {
+                    "mask_prepared_mismatches_72cols": mask_mm,
+                },
             }
             hist_acc = evaluate_historical_preparation_acceptance(hist_summary)
             if hist_acc["status"] != "HISTORICAL_PREPARATION_PASS":
@@ -870,6 +907,24 @@ def run_owner_authorized_verification(
             "reference_manifest_sha256": ref_manifest_sha256,
             "reference_archive_sha256": ref_man["reference_archive_sha256"],
             "origin_count": len(origin_ids),
+            "mask_prepared_mismatches_72cols": (
+                mask_mm if use_native_historical_inputs else None
+            ),
+            "supplementary_provenance": {
+                "phase": "1.53",
+                "freeze_receipt_sha256": (
+                    TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256
+                ),
+                "conversion_manifest_sha256": conv_manifest_sha256,
+                "reference_manifest_sha256": ref_manifest_sha256,
+                "method_c_source_present": (
+                    aegis_root / "data_local/models/reliability_method_c_v2"
+                ).is_dir(),
+                "extended_graphs_source_present": (
+                    (ep / "lightgbm/broad_full_s6").is_dir()
+                    and (ep / "lightgbm/recent_60d_s1").is_dir()
+                ),
+            },
             "historical_preparation_status": hist_acc["status"],
             "input_provenance": {
                 "tabular_features": (

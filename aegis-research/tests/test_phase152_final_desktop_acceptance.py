@@ -9,6 +9,9 @@ import pytest
 
 from ml_research.phase129.reference_kit_builder import _empty_tables
 from ml_research.phase147.personalized_historical_acceptance import (
+    EXPECTED_19_CONTEXT_CHANNELS,
+    EXPECTED_47_NATIVE_FEATURES,
+    TREATMENT_25_FEATURES,
     _slice_tables_for_swift,
     evaluate_historical_preparation_acceptance,
 )
@@ -20,7 +23,9 @@ def _valid_summary() -> dict[str, Any]:
         "origin_source_verified": True,
         "historical_features": {
             "supported_count": 47,
+            "supported_feature_identities": sorted(EXPECTED_47_NATIVE_FEATURES),
             "unsupported_count": 25,
+            "unsupported_feature_identities": list(TREATMENT_25_FEATURES),
             "expected_cells": 32 * 47,
             "compared_available_cells": 1382,
             "missing_cells": 122,
@@ -30,6 +35,7 @@ def _valid_summary() -> dict[str, Any]:
         },
         "contextual_sequence": {
             "channel_order_verified": True,
+            "channel_identities": list(EXPECTED_19_CONTEXT_CHANNELS),
             "raw_shape": [32, 288, 19],
             "expected_raw_cells": 32 * 288 * 19,
             "compared_valid_raw_cells": 148838,
@@ -66,9 +72,10 @@ def test_historical_preparation_acceptance_pass_and_rejections() -> None:
     # Zero available historical feature cells
     s2 = copy.deepcopy(good)
     s2["historical_features"]["compared_available_cells"] = 0
+    s2["historical_features"]["missing_cells"] = 32 * 47
     r2 = evaluate_historical_preparation_acceptance(s2)
     assert r2["status"] == "HISTORICAL_PREPARATION_FAIL"
-    assert "NO_AVAILABLE_HISTORICAL_FEATURE_CELLS" in r2["reasons"]
+    assert "HISTORICAL_CELL_ACCOUNTING_INCOMPLETE" in r2["reasons"]
 
     # Substituted feature count
     s3 = copy.deepcopy(good)
@@ -90,7 +97,7 @@ def test_historical_preparation_acceptance_pass_and_rejections() -> None:
     s5["historical_features"]["max_abs_diff"] = float("nan")
     r5 = evaluate_historical_preparation_acceptance(s5)
     assert r5["status"] == "HISTORICAL_PREPARATION_FAIL"
-    assert "NONFINITE_HISTORICAL_FEATURE_METRICS" in r5["reasons"]
+    assert "INVALID_HISTORICAL_FEATURE_METRICS" in r5["reasons"]
 
     # Packed preprocessing failure propagates
     s6 = copy.deepcopy(good)

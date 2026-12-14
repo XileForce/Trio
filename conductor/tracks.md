@@ -180,3 +180,7 @@
 ---
 - [x] **Track: Phase 1.52 — Final Desktop Acceptance & Device Research Readiness**
   *Link: [./tracks/phase1_52_final_desktop_acceptance_20261214/index.md](./tracks/phase1_52_final_desktop_acceptance_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.53 — Physical Apple Device Research & Final Desktop Closure**
+  *Link: [./tracks/phase1_53_physical_device_research_20261214/index.md](./tracks/phase1_53_physical_device_research_20261214/index.md)*
