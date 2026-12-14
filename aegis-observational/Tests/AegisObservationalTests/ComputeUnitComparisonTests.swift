@@ -406,14 +406,14 @@ final class ComputeUnitComparisonTests: XCTestCase {
     func testCyclePublicationClassificationAndUnknownSealingFailures() {
         let report = ArchiveIntegrityReport(
             status: .consistentWithoutIndependentInventory,
-            generationCount: 10,
+            generationCount: 1,
             sealedGenerationCount: 0,
             segmentCount: 0,
             inventory: nil,
             verifiedRecordDigests: ["r1": "sha1"]
         )
         let unknownFailures = PhysicalHardwareProfile.classifyCyclePublication(
-            expectedTotal: 10,
+            expectedTotal: 1,
             warmupFailures: 0,
             verifiedPublications: 1,
             failedPublications: 0,
@@ -424,11 +424,11 @@ final class ComputeUnitComparisonTests: XCTestCase {
         )
         XCTAssertNil(unknownFailures.sealingFailureGenerations)
         XCTAssertEqual(unknownFailures.sealingFailureCountStatus, "UNKNOWN_FROM_ARCHIVE_SCAN")
-        XCTAssertEqual(unknownFailures.sealingPendingGenerations, 10)
+        XCTAssertEqual(unknownFailures.sealingPendingGenerations, 1)
         XCTAssertEqual(unknownFailures.publicationClassification, "COMMITTED_AND_VERIFIED_WITH_NORMAL_UNSEALED")
 
         let explicitFailure = PhysicalHardwareProfile.classifyCyclePublication(
-            expectedTotal: 10,
+            expectedTotal: 1,
             warmupFailures: 0,
             verifiedPublications: 1,
             failedPublications: 0,
@@ -441,6 +441,19 @@ final class ComputeUnitComparisonTests: XCTestCase {
         XCTAssertEqual(explicitFailure.sealingFailureCountStatus, "OBSERVED_EXPLICIT_COUNT")
         XCTAssertEqual(explicitFailure.publicationClassification, "COMMITTED_WITH_EXPLICIT_SEALING_FAILURE")
         XCTAssertNotNil(explicitFailure.error)
+
+        let incompleteExpected = PhysicalHardwareProfile.classifyCyclePublication(
+            expectedTotal: 10,
+            warmupFailures: 0,
+            verifiedPublications: 1,
+            failedPublications: 0,
+            committedRecordIDCount: 1,
+            integrity: report,
+            expectedDigests: ["r1": "sha1"],
+            observedSealingFailures: 0
+        )
+        XCTAssertEqual(incompleteExpected.publicationClassification, "PUBLICATION_OR_VERIFICATION_FAILED")
+        XCTAssertTrue(incompleteExpected.error?.contains("incomplete_expected_digest_inventory") == true)
     }
 
     func testReferenceLoaderStaysCPUOnly() throws {

@@ -128,3 +128,7 @@
 ---
 - [x] **Track: Phase 1.40 — Personalized Offline Numerical Validation**
   *Link: [./tracks/phase1_40_personalized_offline_numerical_validation_20261214/index.md](./tracks/phase1_40_personalized_offline_numerical_validation_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.41 — Dedicated Offline Parity Utility & Reference Generation**
+  *Link: [./tracks/phase1_41_offline_parity_utility_20261214/index.md](./tracks/phase1_41_offline_parity_utility_20261214/index.md)*

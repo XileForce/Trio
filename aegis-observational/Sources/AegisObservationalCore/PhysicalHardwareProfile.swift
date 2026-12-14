@@ -472,6 +472,9 @@ public enum PhysicalHardwareProfile {
         if integrity.generationCount != expectedTotal {
             cycleErrors.append("verified_generation_mismatch:\(integrity.generationCount)/\(expectedTotal)")
         }
+        if expectedDigests.count != expectedTotal {
+            cycleErrors.append("incomplete_expected_digest_inventory:\(expectedDigests.count)/\(expectedTotal)")
+        }
         if reconciledCount != expectedDigests.count {
             cycleErrors.append("digest_reconciliation_mismatch:\(reconciledCount)/\(expectedDigests.count)")
         }
