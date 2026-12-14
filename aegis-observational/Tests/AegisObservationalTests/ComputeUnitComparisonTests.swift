@@ -82,6 +82,62 @@ final class ComputeUnitComparisonTests: XCTestCase {
             pythonReference: ref
         )
         XCTAssertEqual(unsupported.status, "UNSUPPORTED_POLICY")
+
+        let emptyVector = ComputeUnitParityEvaluator.evaluate(
+            policy: "cpuOnly",
+            precision: "fp32",
+            platform: "Linux",
+            availableComputeDevices: [],
+            outputs: [[]],
+            cpuReference: [[]],
+            pythonReference: [[]]
+        )
+        XCTAssertEqual(emptyVector.status, "EMPTY_OUTPUT_VECTOR")
+        XCTAssertNil(emptyVector.maxAbsDiffVsCPUOnly)
+
+        let unknownPolicy = ComputeUnitParityEvaluator.evaluate(
+            policy: "tpu",
+            precision: "fp32",
+            platform: "Linux",
+            availableComputeDevices: [],
+            outputs: ref,
+            cpuReference: ref,
+            pythonReference: ref
+        )
+        XCTAssertEqual(unknownPolicy.status, "UNSUPPORTED_POLICY")
+        XCTAssertFalse(unknownPolicy.initialized)
+        XCTAssertFalse(unknownPolicy.predicted)
+
+        let huge = Double.greatestFiniteMagnitude
+        let overflow = ComputeUnitParityEvaluator.evaluate(
+            policy: "all",
+            precision: "fp32",
+            platform: "Linux",
+            availableComputeDevices: [],
+            outputs: [[huge]],
+            cpuReference: [[-huge]],
+            pythonReference: [[-huge]]
+        )
+        XCTAssertEqual(overflow.status, "NONFINITE_DIFFERENCE")
+        XCTAssertNil(overflow.maxAbsDiffVsCPUOnly)
+        XCTAssertNil(overflow.maxAbsDiffVsPythonReference)
+        let encoded = String(decoding: try JSONEncoder().encode(overflow), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("inf"))
+        XCTAssertFalse(encoded.contains("NaN"))
+
+        XCTAssertEqual(ComputeUnitParityEvaluator.overallAcceptance([passFP32]), "NUMERICAL_PARITY_PASS")
+        XCTAssertEqual(
+            ComputeUnitParityEvaluator.overallAcceptance([passFP32, failFP32]),
+            "NUMERICAL_PARITY_FAIL"
+        )
+        XCTAssertEqual(
+            ComputeUnitParityEvaluator.overallAcceptance([passFP32, unsupported]),
+            "NUMERICAL_PASS_WITH_EXPLICIT_CAPABILITY_GAPS"
+        )
+        XCTAssertNotEqual(
+            ComputeUnitParityEvaluator.overallAcceptance([passFP32, failFP32]),
+            "NUMERICAL_PARITY_PASS"
+        )
     }
 
     #if canImport(CoreML)
@@ -95,17 +151,29 @@ final class ComputeUnitComparisonTests: XCTestCase {
             let results = research.compareComputeUnits(precision: precision)
             XCTAssertEqual(results.map(\.policy), ["cpuOnly", "cpuAndGPU", "cpuAndNeuralEngine", "all"])
             let reference = try XCTUnwrap(results.first)
+            XCTAssertEqual(reference.policy, "cpuOnly")
             XCTAssertEqual(reference.maxAbsDiffVsCPUOnly, 0, "CPU-only reference is deterministic")
             XCTAssertEqual(reference.status, "NUMERICAL_PARITY_PASS")
-            XCTAssertLessThanOrEqual(try XCTUnwrap(reference.maxAbsDiffVsPythonReference), precision == "fp32" ? 0.001 : 0.05)
+            let tolerance = precision == "fp32" ? 0.001 : 0.05
+            XCTAssertLessThanOrEqual(try XCTUnwrap(reference.maxAbsDiffVsPythonReference), tolerance)
             for result in results {
+                XCTAssertEqual(result.cases, research.examples.count)
+                XCTAssertGreaterThan(result.cases, 0)
                 XCTAssertEqual(result.acceleratorAttribution, "ACCELERATOR_EXECUTION_NOT_MEASURED")
-                if result.predicted && result.status == "NUMERICAL_PARITY_PASS" {
-                    XCTAssertTrue(try XCTUnwrap(result.maxAbsDiffVsCPUOnly).isFinite)
-                } else {
-                    XCTAssertNotEqual(result.status, "NUMERICAL_PARITY_PASS")
-                }
+                XCTAssertEqual(
+                    result.status,
+                    "NUMERICAL_PARITY_PASS",
+                    "\(precision) \(result.policy) \(result.status) \(result.error ?? "")"
+                )
+                let cpu = try XCTUnwrap(result.maxAbsDiffVsCPUOnly)
+                let python = try XCTUnwrap(result.maxAbsDiffVsPythonReference)
+                XCTAssertTrue(cpu.isFinite && python.isFinite)
+                XCTAssertLessThanOrEqual(cpu, tolerance)
+                XCTAssertLessThanOrEqual(python, tolerance)
+                XCTAssertTrue(result.initialized)
+                XCTAssertTrue(result.predicted)
             }
+            XCTAssertEqual(ComputeUnitParityEvaluator.overallAcceptance(results), "NUMERICAL_PARITY_PASS")
             all += results
         }
         let encoder = JSONEncoder()

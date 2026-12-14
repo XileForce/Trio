@@ -448,4 +448,30 @@ private func run() throws {
     print(String(data: outData, encoding: .utf8) ?? "{}")
 }
 
-try run()
+if CommandLine.arguments.contains("--point-scale") {
+    let args = CommandLine.arguments
+    let kit: URL
+    if let index = args.firstIndex(of: "--kit"), index + 1 < args.count {
+        kit = URL(fileURLWithPath: args[index + 1])
+    } else {
+        kit = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("aegis-research/native_reference_kit/phase130_v2")
+    }
+    print(try OfflineResearchVerification.pointScaleBenchmarkJSON(kit: kit))
+} else {
+#if canImport(CoreML)
+    if CommandLine.arguments.contains("--hardware-profile") {
+        if #available(macOS 14.4, *) {
+            try await PhysicalHardwareProfile.runCommand()
+        } else {
+            throw NSError(domain: "AegisSyntheticHarness", code: 14, userInfo: [
+                NSLocalizedDescriptionKey: "MLComputePlan requires macOS 14.4",
+            ])
+        }
+    } else {
+        try run()
+    }
+#else
+    try run()
+#endif
+}

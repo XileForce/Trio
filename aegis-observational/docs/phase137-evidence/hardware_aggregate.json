@@ -1,0 +1,1289 @@
+{
+  "canonical_reference": "cpuOnly FP32",
+  "energy": {
+    "activeDurationSeconds": 38.47943711280823,
+    "activeMeanWatts": 96.70463046428576,
+    "activeSampleCount": 56,
+    "forecastCycles": 585,
+    "idleMeanWatts": 99.32229300000004,
+    "idleSampleCount": 32,
+    "idleStdevWatts": 2.7580495660509525,
+    "limitation": "Battery current and voltage from IORegistry, sampled about twice a second. While external power is connected, amperage is charge current and is not incremental load, so the result stays inconclusive. This is not a per-rail CPU, GPU, or Neural Engine measurement and not an iPhone Duo battery result.",
+    "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+    "powerSource": "external_or_charging",
+    "sampleIntervalSeconds": 0.5,
+    "status": "ENERGY_DIFFERENCE_INCONCLUSIVE",
+    "thermalState": "nominal"
+  },
+  "forecast_cycle": {
+    "initialization_ms": 167.317542,
+    "iterations": 100,
+    "model_load_count": 2,
+    "observed_execution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+    "peak_rss_bytes": 199294976,
+    "publications": 100,
+    "rss_after_bytes": 199294976,
+    "rss_after_init_bytes": 46252032,
+    "rss_before_bytes": 6455296,
+    "stages_ms": {
+      "complete_ms": {
+        "count": 100,
+        "max": 23.020542,
+        "median": 14.645,
+        "min": 7.057166,
+        "p95": 22.220875,
+        "p99": 22.877458,
+        "stdev": 4.607459791926029
+      },
+      "ensemble_uncertainty_ms": {
+        "count": 100,
+        "max": 0.025042,
+        "median": 0.019292,
+        "min": 0.016917,
+        "p95": 0.022333,
+        "p99": 0.024084,
+        "stdev": 0.0015068599733863597
+      },
+      "lstm_ms": {
+        "count": 100,
+        "max": 0.358542,
+        "median": 0.303833,
+        "min": 0.277666,
+        "p95": 0.345958,
+        "p99": 0.353417,
+        "stdev": 0.018535065795961075
+      },
+      "preprocessing_ms": {
+        "count": 100,
+        "max": 0.248041,
+        "median": 0.210875,
+        "min": 0.206042,
+        "p95": 0.228916,
+        "p99": 0.245333,
+        "stdev": 0.007589779232486199
+      },
+      "serialization_ms": {
+        "count": 100,
+        "max": 19.525084,
+        "median": 11.151083,
+        "min": 3.655834,
+        "p95": 18.632917,
+        "p99": 19.341084,
+        "stdev": 4.5785352272502
+      },
+      "tree_ms": {
+        "count": 100,
+        "max": 3.125834,
+        "median": 2.937167,
+        "min": 2.851084,
+        "p95": 3.032791,
+        "p99": 3.049541,
+        "stdev": 0.0508864044865154
+      }
+    }
+  },
+  "instruments": "xctrace is unavailable with Command Line Tools alone. MLComputePlan placement is not observed execution.",
+  "latency": {
+    "fp16": {
+      "cold": {
+        "all": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.513542,
+            "median": 17.354458,
+            "min": 17.066917,
+            "p95": 17.513542,
+            "p99": 17.513542,
+            "stdev": 0.18297495959966817
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.064959,
+            "median": 1.018708,
+            "min": 1.002667,
+            "p95": 1.064959,
+            "p99": 1.064959,
+            "stdev": 0.025053916723738048
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 53.524875,
+            "median": 47.140834,
+            "min": 46.184167,
+            "p95": 53.524875,
+            "p99": 53.524875,
+            "stdev": 3.005932940373721
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 28426240,
+            "median": 28393472,
+            "min": 28360704,
+            "p95": 28426240,
+            "p99": 28426240,
+            "stdev": 29308.590194685243
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.299666,
+            "median": 0.278584,
+            "min": 0.266459,
+            "p95": 0.299666,
+            "p99": 0.299666,
+            "stdev": 0.012424169783128363
+          }
+        },
+        "cpuAndGPU": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.668709,
+            "median": 17.498792,
+            "min": 17.332666,
+            "p95": 17.668709,
+            "p99": 17.668709,
+            "stdev": 0.14399746314883524
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.046458,
+            "median": 1.014917,
+            "min": 1.006083,
+            "p95": 1.046458,
+            "p99": 1.046458,
+            "stdev": 0.01720120772794748
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 36.835541,
+            "median": 35.45175,
+            "min": 34.790667,
+            "p95": 36.835541,
+            "p99": 36.835541,
+            "stdev": 0.8518256724269948
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 27459584,
+            "median": 27426816,
+            "min": 27410432,
+            "p95": 27459584,
+            "p99": 27459584,
+            "stdev": 24847.56625506812
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.2995,
+            "median": 0.279875,
+            "min": 0.268083,
+            "p95": 0.2995,
+            "p99": 0.2995,
+            "stdev": 0.012552796728219559
+          }
+        },
+        "cpuAndNeuralEngine": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.694833,
+            "median": 17.475541,
+            "min": 17.322833,
+            "p95": 17.694833,
+            "p99": 17.694833,
+            "stdev": 0.15282497548502974
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.057667,
+            "median": 1.001791,
+            "min": 0.995416,
+            "p95": 1.057667,
+            "p99": 1.057667,
+            "stdev": 0.026948738612409994
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 46.303667,
+            "median": 46.096,
+            "min": 44.831625,
+            "p95": 46.303667,
+            "p99": 46.303667,
+            "stdev": 0.6006863010734453
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 27131904,
+            "median": 27115520,
+            "min": 27066368,
+            "p95": 27131904,
+            "p99": 27131904,
+            "stdev": 24847.566255068123
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.29775,
+            "median": 0.270042,
+            "min": 0.267042,
+            "p95": 0.29775,
+            "p99": 0.29775,
+            "stdev": 0.013039523526571064
+          }
+        },
+        "cpuOnly": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.672,
+            "median": 17.467666,
+            "min": 17.233208,
+            "p95": 17.672,
+            "p99": 17.672,
+            "stdev": 0.17542731477224405
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.309708,
+            "median": 1.00575,
+            "min": 0.980375,
+            "p95": 1.309708,
+            "p99": 1.309708,
+            "stdev": 0.1361239367168758
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 35.828667,
+            "median": 34.941709,
+            "min": 33.786833,
+            "p95": 35.828667,
+            "p99": 35.828667,
+            "stdev": 0.8138414002989165
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 26148864,
+            "median": 26132480,
+            "min": 26116096,
+            "p95": 26148864,
+            "p99": 26148864,
+            "stdev": 13707.837874734294
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.279083,
+            "median": 0.273666,
+            "min": 0.270083,
+            "p95": 0.279083,
+            "p99": 0.279083,
+            "stdev": 0.004031374728302992
+          }
+        }
+      },
+      "warm": {
+        "all": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.652917,
+            "median": 17.615125,
+            "min": 17.495209,
+            "p95": 17.652917,
+            "p99": 17.652917,
+            "stdev": 0.08234064972620328
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.040041,
+            "median": 1.016292,
+            "min": 1.013666,
+            "p95": 1.040041,
+            "p99": 1.040041,
+            "stdev": 0.01452900261545852
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 47.59725,
+            "median": 46.838084,
+            "min": 46.156875,
+            "p95": 47.59725,
+            "p99": 47.59725,
+            "stdev": 0.7205390178958635
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 28540928,
+            "median": 28491776,
+            "min": 28491776,
+            "p95": 28540928,
+            "p99": 28540928,
+            "stdev": 28377.920431208484
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.287791,
+            "median": 0.248042,
+            "min": 0.188625,
+            "p95": 0.260166,
+            "p99": 0.268208,
+            "stdev": 0.015677196053114625
+          }
+        },
+        "cpuAndGPU": {
+          "compile_ms": {
+            "count": 3,
+            "max": 23.608041,
+            "median": 17.519083,
+            "min": 17.200375,
+            "p95": 23.608041,
+            "p99": 23.608041,
+            "stdev": 3.610982504401999
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.097584,
+            "median": 1.003833,
+            "min": 0.977834,
+            "p95": 1.097584,
+            "p99": 1.097584,
+            "stdev": 0.06298843875664799
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 40.173792,
+            "median": 37.515416,
+            "min": 37.445,
+            "p95": 40.173792,
+            "p99": 40.173792,
+            "stdev": 1.5555399464331763
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 27705344,
+            "median": 27492352,
+            "min": 27492352,
+            "p95": 27705344,
+            "p99": 27705344,
+            "stdev": 122970.98853523677
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.299667,
+            "median": 0.250084,
+            "min": 0.189875,
+            "p95": 0.2645,
+            "p99": 0.2785,
+            "stdev": 0.017078486079852014
+          }
+        },
+        "cpuAndNeuralEngine": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.527959,
+            "median": 17.417875,
+            "min": 17.382166,
+            "p95": 17.527959,
+            "p99": 17.527959,
+            "stdev": 0.07599256387524507
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.032708,
+            "median": 0.980416,
+            "min": 0.980084,
+            "p95": 1.032708,
+            "p99": 1.032708,
+            "stdev": 0.030287095337783718
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 48.27375,
+            "median": 46.556667,
+            "min": 45.885334,
+            "p95": 48.27375,
+            "p99": 48.27375,
+            "stdev": 1.2317733161878177
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 27181056,
+            "median": 27181056,
+            "min": 27164672,
+            "p95": 27181056,
+            "p99": 27181056,
+            "stdev": 9459.30681040283
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.283791,
+            "median": 0.247333,
+            "min": 0.187667,
+            "p95": 0.258417,
+            "p99": 0.274875,
+            "stdev": 0.01682336101564157
+          }
+        },
+        "cpuOnly": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.45,
+            "median": 17.417709,
+            "min": 17.141333,
+            "p95": 17.45,
+            "p99": 17.45,
+            "stdev": 0.1696573600653188
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.123875,
+            "median": 1.060666,
+            "min": 0.961417,
+            "p95": 1.123875,
+            "p99": 1.123875,
+            "stdev": 0.08189255506047748
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 36.220333,
+            "median": 34.998958,
+            "min": 34.503667,
+            "p95": 36.220333,
+            "p99": 36.220333,
+            "stdev": 0.8835545843223248
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 26247168,
+            "median": 26198016,
+            "min": 26181632,
+            "p95": 26247168,
+            "p99": 26247168,
+            "stdev": 34106.015735253124
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.444708,
+            "median": 0.247375,
+            "min": 0.188,
+            "p95": 0.26175,
+            "p99": 0.291792,
+            "stdev": 0.02243083138187771
+          }
+        }
+      }
+    },
+    "fp32": {
+      "cold": {
+        "all": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.563458,
+            "median": 17.498375,
+            "min": 17.396792,
+            "p95": 17.563458,
+            "p99": 17.563458,
+            "stdev": 0.0718542510837039
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.144375,
+            "median": 1.074833,
+            "min": 1.050917,
+            "p95": 1.144375,
+            "p99": 1.144375,
+            "stdev": 0.037930224719872105
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 48.358708,
+            "median": 45.416833,
+            "min": 43.794208,
+            "p95": 48.358708,
+            "p99": 48.358708,
+            "stdev": 1.6855154251531794
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 28590080,
+            "median": 28540928,
+            "min": 28524544,
+            "p95": 28590080,
+            "p99": 28590080,
+            "stdev": 24847.566255068123
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.311667,
+            "median": 0.30525,
+            "min": 0.29925,
+            "p95": 0.311667,
+            "p99": 0.311667,
+            "stdev": 0.004857663193347194
+          }
+        },
+        "cpuAndGPU": {
+          "compile_ms": {
+            "count": 5,
+            "max": 18.049959,
+            "median": 17.402125,
+            "min": 17.26925,
+            "p95": 18.049959,
+            "p99": 18.049959,
+            "stdev": 0.31143314483448986
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.113667,
+            "median": 1.027875,
+            "min": 1.004042,
+            "p95": 1.113667,
+            "p99": 1.113667,
+            "stdev": 0.04270606197251155
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 41.734958,
+            "median": 37.113375,
+            "min": 35.823208,
+            "p95": 41.734958,
+            "p99": 41.734958,
+            "stdev": 2.3504647744376634
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 27705344,
+            "median": 27656192,
+            "min": 27656192,
+            "p95": 27705344,
+            "p99": 27705344,
+            "stdev": 21981.442646013933
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.306666,
+            "median": 0.30175,
+            "min": 0.2995,
+            "p95": 0.306666,
+            "p99": 0.306666,
+            "stdev": 0.0028234297759993964
+          }
+        },
+        "cpuAndNeuralEngine": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.669583,
+            "median": 17.472541,
+            "min": 17.381416,
+            "p95": 17.669583,
+            "p99": 17.669583,
+            "stdev": 0.12103539445674463
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.196583,
+            "median": 1.093708,
+            "min": 1.054625,
+            "p95": 1.196583,
+            "p99": 1.196583,
+            "stdev": 0.05626569867423669
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 45.822834,
+            "median": 42.667958,
+            "min": 41.692416,
+            "p95": 45.822834,
+            "p99": 45.822834,
+            "stdev": 1.690156749839552
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 27312128,
+            "median": 27279360,
+            "min": 27262976,
+            "p95": 27312128,
+            "p99": 27312128,
+            "stdev": 21981.442646013933
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.329416,
+            "median": 0.307542,
+            "min": 0.302541,
+            "p95": 0.329416,
+            "p99": 0.329416,
+            "stdev": 0.011073643018446997
+          }
+        },
+        "cpuOnly": {
+          "compile_ms": {
+            "count": 5,
+            "max": 17.728209,
+            "median": 17.528417,
+            "min": 17.351959,
+            "p95": 17.728209,
+            "p99": 17.728209,
+            "stdev": 0.14788857249226495
+          },
+          "first_prediction_ms": {
+            "count": 5,
+            "max": 1.063209,
+            "median": 1.040917,
+            "min": 1.019667,
+            "p95": 1.063209,
+            "p99": 1.063209,
+            "stdev": 0.017673674202044107
+          },
+          "load_ms": {
+            "count": 5,
+            "max": 35.965208,
+            "median": 35.241459,
+            "min": 34.246375,
+            "p95": 35.965208,
+            "p99": 35.965208,
+            "stdev": 0.7757320913303117
+          },
+          "peak_rss_bytes": {
+            "count": 5,
+            "max": 26427392,
+            "median": 26394624,
+            "min": 26394624,
+            "p95": 26427392,
+            "p99": 26427392,
+            "stdev": 17947.772764329286
+          },
+          "warm_prediction_ms": {
+            "count": 5,
+            "max": 0.32875,
+            "median": 0.299208,
+            "min": 0.296917,
+            "p95": 0.32875,
+            "p99": 0.32875,
+            "stdev": 0.013621660042006632
+          }
+        }
+      },
+      "warm": {
+        "all": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.543875,
+            "median": 17.24775,
+            "min": 17.193625,
+            "p95": 17.543875,
+            "p99": 17.543875,
+            "stdev": 0.18854468690030277
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.098209,
+            "median": 1.089167,
+            "min": 1.079625,
+            "p95": 1.098209,
+            "p99": 1.098209,
+            "stdev": 0.009293120968400912
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 47.093417,
+            "median": 46.286916,
+            "min": 45.421417,
+            "p95": 47.093417,
+            "p99": 47.093417,
+            "stdev": 0.8361734650579408
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 28622848,
+            "median": 28590080,
+            "min": 28573696,
+            "p95": 28622848,
+            "p99": 28622848,
+            "stdev": 25026.973395385492
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.309708,
+            "median": 0.251041,
+            "min": 0.244208,
+            "p95": 0.269125,
+            "p99": 0.286875,
+            "stdev": 0.008164820422544324
+          }
+        },
+        "cpuAndGPU": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.484958,
+            "median": 17.471958,
+            "min": 17.294917,
+            "p95": 17.484958,
+            "p99": 17.484958,
+            "stdev": 0.10616661226738422
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.045125,
+            "median": 0.995084,
+            "min": 0.974334,
+            "p95": 1.045125,
+            "p99": 1.045125,
+            "stdev": 0.036391459304805786
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 43.1425,
+            "median": 38.471,
+            "min": 37.341917,
+            "p95": 43.1425,
+            "p99": 43.1425,
+            "stdev": 3.0752914173775996
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 27770880,
+            "median": 27721728,
+            "min": 27688960,
+            "p95": 27770880,
+            "p99": 27770880,
+            "stdev": 41232.16246249199
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.291208,
+            "median": 0.245375,
+            "min": 0.240333,
+            "p95": 0.263583,
+            "p99": 0.277042,
+            "stdev": 0.007143339739278686
+          }
+        },
+        "cpuAndNeuralEngine": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.664875,
+            "median": 17.417916,
+            "min": 17.37725,
+            "p95": 17.664875,
+            "p99": 17.664875,
+            "stdev": 0.1556548595782764
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.109834,
+            "median": 1.045625,
+            "min": 1.034125,
+            "p95": 1.109834,
+            "p99": 1.109834,
+            "stdev": 0.04079807667443814
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 44.453334,
+            "median": 43.444375,
+            "min": 41.088209,
+            "p95": 44.453334,
+            "p99": 44.453334,
+            "stdev": 1.726923215281154
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 27361280,
+            "median": 27344896,
+            "min": 27328512,
+            "p95": 27361280,
+            "p99": 27361280,
+            "stdev": 16384
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.289667,
+            "median": 0.250458,
+            "min": 0.245625,
+            "p95": 0.267417,
+            "p99": 0.279833,
+            "stdev": 0.0067660223415517045
+          }
+        },
+        "cpuOnly": {
+          "compile_ms": {
+            "count": 3,
+            "max": 17.717375,
+            "median": 17.471708,
+            "min": 17.347625,
+            "p95": 17.717375,
+            "p99": 17.717375,
+            "stdev": 0.18817718967239364
+          },
+          "first_prediction_ms": {
+            "count": 3,
+            "max": 1.090334,
+            "median": 1.071959,
+            "min": 1.025792,
+            "p95": 1.090334,
+            "p99": 1.090334,
+            "stdev": 0.033253326344893634
+          },
+          "load_ms": {
+            "count": 3,
+            "max": 35.892875,
+            "median": 35.275292,
+            "min": 34.37525,
+            "p95": 35.892875,
+            "p99": 35.892875,
+            "stdev": 0.7631808440422209
+          },
+          "peak_rss_bytes": {
+            "count": 3,
+            "max": 26460160,
+            "median": 26460160,
+            "min": 26460160,
+            "p95": 26460160,
+            "p99": 26460160,
+            "stdev": 0
+          },
+          "warm_prediction_ms": {
+            "count": 300,
+            "max": 0.289958,
+            "median": 0.245667,
+            "min": 0.238916,
+            "p95": 0.262416,
+            "p99": 0.282041,
+            "stdev": 0.007473700857815156
+          }
+        }
+      }
+    }
+  },
+  "lightgbm_point_scale": {
+    "boosters": 194,
+    "cold_ms": 466.090375,
+    "compiled_nodes": 356240,
+    "encoded_bytes": 22288564,
+    "graphs": 2,
+    "method": "existing benchmarkScale legacy=false: 6 predictions, drop the first, median is the middle of the remaining 5, p95 is the largest of those 5",
+    "peak_rss_bytes_final": 62013440,
+    "point_trees": 5840,
+    "prediction_sha256": "3129d7cc4d22fd75981224d9195c6177297468f2b621989edad7710e9e5f566e",
+    "prior_macos_baseline": {
+      "cold_ms": 606,
+      "encoded_bytes": 22288564,
+      "peak_rss_megabytes_approx": 77.28,
+      "warm_median_ms": 4.43,
+      "warm_p95_ms": 4.63
+    },
+    "warm_median_ms": 5.465042,
+    "warm_p95_ms": 5.654458
+  },
+  "machine": {
+    "arch": "arm64",
+    "chip": "Apple M5 Pro",
+    "command_line_tools": "Xcode 27.2 CLT",
+    "coremltools": "9.0",
+    "cpu_cores_reported": "18:6:12:0",
+    "desktop_and_documents_icloud": "current=NO",
+    "filevault": "On",
+    "gpu": "Apple M5 Pro, 20 cores",
+    "lightgbm": "4.7.0",
+    "model": "MacBook Pro",
+    "model_identifier": "Mac17,12",
+    "mps_available": true,
+    "neural_engine_cores": 16,
+    "onnx": "1.18.0",
+    "onnxruntime": "1.22.1",
+    "os": "macOS 27.2.1 (26B8132)",
+    "python": "3.12.12 arm64",
+    "restic": "0.20.0 darwin/arm64 go1.27.4",
+    "swift": "6.4.2 (swiftlang-6.4.2.1.9)",
+    "torch": "2.11.0 macos wheel (lock pin is 2.11.0+cu128; CUDA wheel not used)",
+    "unified_memory_bytes": 25769803776,
+    "xcode_app": "NOT_INSTALLED"
+  },
+  "method": {
+    "cold_process_launches_per_policy": 5,
+    "cold_warm_count_of_5_is_one_post_first_sample_per_launch": true,
+    "default_compute_units_unchanged": "cpuOnly",
+    "models_held_across_policies": false,
+    "policy_order_rotated": true,
+    "warm_batches": 3,
+    "warm_measured_iterations_per_batch": 100,
+    "warm_warmup_iterations": 20
+  },
+  "numerical": {
+    "fp16": {
+      "errors": [],
+      "overall": "NUMERICAL_PARITY_PASS",
+      "parity": {
+        "all": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 0.0009176135063171387
+        },
+        "cpuAndGPU": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 0.0009176135063171387
+        },
+        "cpuAndNeuralEngine": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 0.0009176135063171387
+        },
+        "cpuOnly": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 0.0009176135063171387
+        }
+      },
+      "plans": [
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 1.0000000000000002,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.add",
+            "ios18.concat",
+            "ios18.expand_dims",
+            "ios18.less",
+            "ios18.linear",
+            "ios18.logical_and",
+            "ios18.lstm",
+            "ios18.reshape",
+            "ios18.slice_by_index",
+            "ios18.softplus",
+            "ios18.sub",
+            "ios18.transpose",
+            "select"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "cpuOnly",
+          "precision": "fp16",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "cpuOnly",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 19
+        },
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 1.0000000000000002,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.add",
+            "ios18.concat",
+            "ios18.expand_dims",
+            "ios18.less",
+            "ios18.linear",
+            "ios18.logical_and",
+            "ios18.lstm",
+            "ios18.reshape",
+            "ios18.slice_by_index",
+            "ios18.softplus",
+            "ios18.sub",
+            "ios18.transpose",
+            "select"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "cpuAndGPU",
+          "precision": "fp16",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "cpuAndGPU",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 19
+        },
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 1.0000000000000002,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.lstm"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "cpuAndNeuralEngine",
+          "precision": "fp16",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "cpuAndNeuralEngine",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 1
+        },
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 1.0000000000000002,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.lstm"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "all",
+          "precision": "fp16",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "all",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 1
+        }
+      ]
+    },
+    "fp32": {
+      "errors": [],
+      "overall": "NUMERICAL_PARITY_PASS",
+      "parity": {
+        "all": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 1.1920928955078125e-07
+        },
+        "cpuAndGPU": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 1.1920928955078125e-07
+        },
+        "cpuAndNeuralEngine": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 1.1920928955078125e-07
+        },
+        "cpuOnly": {
+          "accelerator_attribution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "cases": 5,
+          "initialized": true,
+          "predicted": true,
+          "rounds": 5,
+          "status": [
+            "NUMERICAL_PARITY_PASS"
+          ],
+          "worst_max_abs_vs_cpu_only": 0,
+          "worst_max_abs_vs_python": 1.1920928955078125e-07
+        }
+      },
+      "plans": [
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 0.9999999999999998,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.add",
+            "ios18.concat",
+            "ios18.expand_dims",
+            "ios18.less",
+            "ios18.linear",
+            "ios18.logical_and",
+            "ios18.lstm",
+            "ios18.reshape",
+            "ios18.slice_by_index",
+            "ios18.softplus",
+            "ios18.sub",
+            "ios18.transpose",
+            "select"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "cpuOnly",
+          "precision": "fp32",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "cpuOnly",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 19
+        },
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 0.9999999999999999,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.add",
+            "ios18.concat",
+            "ios18.expand_dims",
+            "ios18.less",
+            "ios18.linear",
+            "ios18.logical_and",
+            "ios18.lstm",
+            "ios18.reshape",
+            "ios18.slice_by_index",
+            "ios18.softplus",
+            "ios18.sub",
+            "ios18.transpose",
+            "select"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "cpuAndGPU",
+          "precision": "fp32",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "cpuAndGPU",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 19
+        },
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 0.9899717328269215,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.add",
+            "ios18.concat",
+            "ios18.expand_dims",
+            "ios18.less",
+            "ios18.linear",
+            "ios18.lstm",
+            "ios18.reshape",
+            "ios18.slice_by_index",
+            "ios18.softplus",
+            "ios18.sub",
+            "ios18.transpose",
+            "select"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "cpuAndNeuralEngine",
+          "precision": "fp32",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "cpuAndNeuralEngine",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 18
+        },
+        {
+          "availableComputeDevices": [
+            "neuralEngine:16",
+            "gpu:Apple M5 Pro",
+            "cpu"
+          ],
+          "estimatedCostWeightSum": 0.9899717328269215,
+          "neuralEngineUnsupportedOperators": [
+            "ios18.add",
+            "ios18.concat",
+            "ios18.expand_dims",
+            "ios18.less",
+            "ios18.linear",
+            "ios18.lstm",
+            "ios18.reshape",
+            "ios18.slice_by_index",
+            "ios18.softplus",
+            "ios18.sub",
+            "ios18.transpose",
+            "select"
+          ],
+          "observedExecution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+          "operationCount": 58,
+          "placementUnknown": 39,
+          "policy": "all",
+          "precision": "fp32",
+          "preferredCounts": {
+            "cpu": 19
+          },
+          "requestedPolicy": "all",
+          "structure": "program",
+          "supportedButNotNeuralEngine": 18
+        }
+      ]
+    }
+  },
+  "observed_execution": "ACCELERATOR_EXECUTION_NOT_MEASURED",
+  "phase": "1.37",
+  "synthetic_contract": {
+    "architecture": "lstm_typed_step_v1",
+    "committed_phase124_manifests_overwritten": false,
+    "context": 288,
+    "fp16_comparison_tolerance": 0.05,
+    "fp32_tolerance": 0.001,
+    "full_scale_digest": "3129d7cc4d22fd75981224d9195c6177297468f2b621989edad7710e9e5f566e",
+    "input_shape": [
+      1,
+      288,
+      38
+    ],
+    "missingness_features": 19,
+    "output_shape": [
+      1,
+      48,
+      3
+    ],
+    "parameters": 31177,
+    "raw_features": 19
+  }
+}

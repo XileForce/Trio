@@ -20,12 +20,45 @@ public struct SyntheticComputeUnitResult: Codable, Sendable, Equatable {
 }
 
 public enum ComputeUnitParityEvaluator {
+    public static let knownPolicies = ["cpuOnly", "cpuAndGPU", "cpuAndNeuralEngine", "all"]
+
     public static func tolerance(for precision: String) -> Double? {
         switch precision {
         case "fp32": return 0.001
         case "fp16": return 0.05
         default: return nil
         }
+    }
+
+    /// Numerical failures fail acceptance. Initialization, prediction, and
+    /// unsupported-capability results stay distinct and are not a numerical pass.
+    public static func overallAcceptance(_ results: [SyntheticComputeUnitResult]) -> String {
+        if results.isEmpty { return "EMPTY_RESULT_SET" }
+        let numericalFailure: Set<String> = [
+            "NUMERICAL_PARITY_FAIL", "NONFINITE_DIFFERENCE", "NONFINITE_OUTPUT",
+            "OUTPUT_SHAPE_MISMATCH", "EMPTY_OUTPUT_VECTOR", "EMPTY_RESULT_SET",
+        ]
+        if results.contains(where: { numericalFailure.contains($0.status) }) {
+            return "NUMERICAL_PARITY_FAIL"
+        }
+        let capability: Set<String> = [
+            "INITIALIZATION_FAILED", "PREDICTION_FAILED", "UNSUPPORTED_POLICY",
+            "REFERENCE_GENERATION_FAILED",
+        ]
+        let passes = results.filter { $0.status == "NUMERICAL_PARITY_PASS" }
+        let gaps = results.filter { capability.contains($0.status) }
+        guard passes.count + gaps.count == results.count else { return "NUMERICAL_PARITY_FAIL" }
+        if passes.isEmpty { return "NO_NUMERICAL_RESULT" }
+        for result in passes {
+            guard result.initialized, result.predicted, result.cases > 0,
+                  let cpu = result.maxAbsDiffVsCPUOnly, cpu.isFinite,
+                  let python = result.maxAbsDiffVsPythonReference, python.isFinite,
+                  let tol = tolerance(for: result.precision),
+                  cpu <= tol, python <= tol else {
+                return "NUMERICAL_PARITY_FAIL"
+            }
+        }
+        return gaps.isEmpty ? "NUMERICAL_PARITY_PASS" : "NUMERICAL_PASS_WITH_EXPLICIT_CAPABILITY_GAPS"
     }
 
     public static func evaluate(
@@ -61,6 +94,16 @@ public enum ComputeUnitParityEvaluator {
             )
         }
 
+        guard knownPolicies.contains(policy) else {
+            return make(
+                initialized: false,
+                predicted: false,
+                cpu: nil,
+                python: nil,
+                status: "UNSUPPORTED_POLICY",
+                error: "unsupported_policy:\(policy)"
+            )
+        }
         guard let tol = tolerance(for: precision) else {
             return make(
                 initialized: false,
@@ -99,7 +142,17 @@ public enum ComputeUnitParityEvaluator {
             let out = outputs[idx]
             let cpuRef = cpuReference[idx]
             let pyRef = pythonReference[idx]
-            guard !out.isEmpty, out.count == cpuRef.count, out.count == pyRef.count else {
+            if out.isEmpty || cpuRef.isEmpty || pyRef.isEmpty {
+                return make(
+                    initialized: true,
+                    predicted: true,
+                    cpu: nil,
+                    python: nil,
+                    status: "EMPTY_OUTPUT_VECTOR",
+                    error: "empty_output_vector_at_\(idx)"
+                )
+            }
+            guard out.count == cpuRef.count, out.count == pyRef.count else {
                 return make(
                     initialized: true,
                     predicted: true,
@@ -122,8 +175,23 @@ public enum ComputeUnitParityEvaluator {
                 )
             }
             for j in out.indices {
-                maxCPU = max(maxCPU, abs(out[j] - cpuRef[j]))
-                maxPython = max(maxPython, abs(out[j] - pyRef[j]))
+                let cpuDelta = abs(out[j] - cpuRef[j])
+                let pythonDelta = abs(out[j] - pyRef[j])
+                // Finite inputs can still overflow the difference (for example
+                // greatestFiniteMagnitude minus its negation). Store no
+                // non-finite Double; JSON cannot represent it.
+                guard cpuDelta.isFinite, pythonDelta.isFinite else {
+                    return make(
+                        initialized: true,
+                        predicted: true,
+                        cpu: nil,
+                        python: nil,
+                        status: "NONFINITE_DIFFERENCE",
+                        error: "nonfinite_difference_at_\(idx)"
+                    )
+                }
+                maxCPU = max(maxCPU, cpuDelta)
+                maxPython = max(maxPython, pythonDelta)
             }
         }
 

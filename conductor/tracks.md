@@ -111,3 +111,8 @@
 ---
 - [x] **Track: Phase 1.36A — Portable Regression Closure**
   *Link: [./tracks/phase1_36a_portable_regression_closure_20261211/index.md](./tracks/phase1_36a_portable_regression_closure_20261211/index.md)*
+
+---
+- [x] **Track: Phase 1.37 — Local Apple hardware validation**
+  *Phase 1.36B was never executed and is superseded by this phase.*
+  *Link: [./tracks/phase1_37_local_apple_hardware_20261213/index.md](./tracks/phase1_37_local_apple_hardware_20261213/index.md)*

@@ -50,6 +50,13 @@ public enum OfflineResearchVerification {
         case mismatch(String, Int, Double?, Double?)
     }
 
+    public static func pointScaleBenchmarkJSON(kit: URL) throws -> String {
+        let report = try benchmarkScale(kit: kit, legacy: false)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(report), as: UTF8.self)
+    }
+
     static func benchmarkScale(kit: URL, legacy: Bool) throws -> ScaleReport {
         let before = memory()
         let start = ContinuousClock.now
