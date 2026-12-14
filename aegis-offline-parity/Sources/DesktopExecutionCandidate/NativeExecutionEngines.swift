@@ -36,8 +36,13 @@ public enum CoreMLLSTMExecutor {
         authenticatedPackageURL: URL,
         inputFeatureName: String,
         outputFeatureName: String,
+        targetScale: Double = 1.0,
+        targetCenter: Double = 0.0,
         inputs: [[[Double]]]
     ) throws -> LSTMExecutionOutput {
+        guard targetScale.isFinite, targetScale > 0.0, targetCenter.isFinite else {
+            throw NativeExecutionError.invalidParameters("Invalid LSTM targetScale or targetCenter")
+        }
         let cfg = canonicalConfiguration()
         let compiledURL = try MLModel.compileModel(at: authenticatedPackageURL)
         defer { try? FileManager.default.removeItem(at: compiledURL) }
@@ -98,12 +103,16 @@ public enum CoreMLLSTMExecutor {
             chVals.reserveCapacity(144)
             chMask.reserveCapacity(144)
             for h in 0..<48 {
-                let q0 = outFeature[[0, NSNumber(value: h), 0]].doubleValue
-                let q1 = outFeature[[0, NSNumber(value: h), 1]].doubleValue
-                let q2 = outFeature[[0, NSNumber(value: h), 2]].doubleValue
-                guard q0.isFinite, q1.isFinite, q2.isFinite else {
+                let rawQ0 = outFeature[[0, NSNumber(value: h), 0]].doubleValue
+                let rawQ1 = outFeature[[0, NSNumber(value: h), 1]].doubleValue
+                let rawQ2 = outFeature[[0, NSNumber(value: h), 2]].doubleValue
+                guard rawQ0.isFinite, rawQ1.isFinite, rawQ2.isFinite else {
                     throw NativeExecutionError.nonfiniteValue("Nonfinite Core ML output at step \(h)")
                 }
+                // Apply target transformation exactly once: restored = raw * scale + center
+                let q0 = rawQ0 * targetScale + targetCenter
+                let q1 = rawQ1 * targetScale + targetCenter
+                let q2 = rawQ2 * targetScale + targetCenter
                 pts.append(q1)
                 pMask.append(true)
                 chVals.append(contentsOf: [q0, q1, q2])
@@ -332,15 +341,21 @@ public struct NativeMaskedOutput: Sendable, Equatable {
 /// Genuine native math for parent blend, 50/50 extended ensemble, calibration, and Method C.
 /// Every function computes its own `validMask` independently from actual inputs (never from references).
 public enum NativePortfolioCombiner {
-    public static func parentBlend(
+    /// Preserves `[48, 2]` frozen weight pairs `[w_broad, w_recent]` without silent normalization.
+    public static func parentBlendPairs(
         broad: NativeMaskedOutput,
         recent: NativeMaskedOutput,
-        weights: [Double]
+        weightPairs: [[Double]]
     ) throws -> NativeMaskedOutput {
         guard broad.values.count == recent.values.count,
               broad.validMask.count == broad.values.count,
               recent.validMask.count == recent.values.count else {
-            throw NativeExecutionError.invalidInputShape("Origin count mismatch in parentBlend")
+            throw NativeExecutionError.invalidInputShape("Origin count mismatch in parentBlendPairs")
+        }
+        for pair in weightPairs {
+            guard pair.count == 2, pair[0].isFinite, pair[1].isFinite else {
+                throw NativeExecutionError.invalidParameters("Invalid [2] parent blend weight pair")
+            }
         }
         var outVals: [[Double]] = []
         var outMask: [[Bool]] = []
@@ -349,16 +364,18 @@ public enum NativePortfolioCombiner {
             let rRow = recent.values[i]
             let bm = broad.validMask[i]
             let rm = recent.validMask[i]
-            guard bRow.count == weights.count, rRow.count == weights.count,
-                  bm.count == weights.count, rm.count == weights.count else {
-                throw NativeExecutionError.invalidInputShape("Horizon count mismatch in parentBlend")
+            guard bRow.count == weightPairs.count, rRow.count == weightPairs.count,
+                  bm.count == weightPairs.count, rm.count == weightPairs.count else {
+                throw NativeExecutionError.invalidInputShape("Horizon count mismatch in parentBlendPairs")
             }
             var rowVals: [Double] = []
             var rowMask: [Bool] = []
-            for h in 0..<weights.count {
-                let valid = bm[h] && rm[h] && bRow[h].isFinite && rRow[h].isFinite && weights[h].isFinite
+            for h in 0..<weightPairs.count {
+                let w0 = weightPairs[h][0]
+                let w1 = weightPairs[h][1]
+                let valid = bm[h] && rm[h] && bRow[h].isFinite && rRow[h].isFinite
                 if valid {
-                    rowVals.append(weights[h] * bRow[h] + (1.0 - weights[h]) * rRow[h])
+                    rowVals.append(w0 * bRow[h] + w1 * rRow[h])
                     rowMask.append(true)
                 } else {
                     rowVals.append(0.0)
@@ -369,6 +386,15 @@ public enum NativePortfolioCombiner {
             outMask.append(rowMask)
         }
         return NativeMaskedOutput(values: outVals, validMask: outMask)
+    }
+
+    public static func parentBlend(
+        broad: NativeMaskedOutput,
+        recent: NativeMaskedOutput,
+        weights: [Double]
+    ) throws -> NativeMaskedOutput {
+        let pairs = weights.map { [$0, 1.0 - $0] }
+        return try parentBlendPairs(broad: broad, recent: recent, weightPairs: pairs)
     }
 
     public static func extendedEnsemble5050(
@@ -556,15 +582,88 @@ public enum NativePortfolioCombiner {
 }
 
 /// Authenticated on-disk parameter artifact for parent horizon-specific aggregation.
+/// Supports both frozen `[48, 2]` `weightPairs` and legacy `[48]` `weights`.
 public struct AuthenticatedParentBlendArtifact: Codable, Sendable, Equatable {
     public let componentID: String
     public let dependencyID: String
-    public let weights: [Double]
+    public let weights: [Double]?
+    public let weightPairs: [[Double]]?
 
-    public init(componentID: String, dependencyID: String, weights: [Double]) {
+    public init(
+        componentID: String,
+        dependencyID: String,
+        weights: [Double]? = nil,
+        weightPairs: [[Double]]? = nil
+    ) {
         self.componentID = componentID
         self.dependencyID = dependencyID
         self.weights = weights
+        self.weightPairs = weightPairs
+    }
+}
+
+/// Short-horizon quantile clamping, conformal calibration, and abstention contract
+/// mirroring `LoadedFrozenBundle.predict` in `ml_research/artifacts.py`.
+public struct ShortHorizonAbstentionContract: Codable, Sendable, Equatable {
+    public let conformalHalfPad: Double
+    public let maxIntervalWidth: Double
+    public let maxCgmAgeSec: Double
+
+    public init(
+        conformalHalfPad: Double = 0.0,
+        maxIntervalWidth: Double = .infinity,
+        maxCgmAgeSec: Double = 900.0
+    ) {
+        self.conformalHalfPad = conformalHalfPad
+        self.maxIntervalWidth = maxIntervalWidth
+        self.maxCgmAgeSec = maxCgmAgeSec
+    }
+
+    public func apply(
+        rawQuantiles3Col: [[Double]],
+        featureRows: [[Double?]],
+        featureOrder: [String]
+    ) throws -> NativeMaskedOutput {
+        guard rawQuantiles3Col.count == featureRows.count else {
+            throw NativeExecutionError.invalidInputShape("Origin count mismatch in ShortHorizonAbstentionContract")
+        }
+        let ageIdx = featureOrder.firstIndex(of: "cgm_age_sec")
+        let warmupIdx = featureOrder.firstIndex(of: "is_post_gap_warmup")
+        var outVals: [[Double]] = []
+        var outMask: [[Bool]] = []
+        for i in 0..<rawQuantiles3Col.count {
+            let q = rawQuantiles3Col[i]
+            guard q.count == 3 else {
+                throw NativeExecutionError.invalidInputShape("Expected [pt, lo, hi] 3-column short-horizon output")
+            }
+            let pt = q[0]
+            let lo = min(q[1], pt) - conformalHalfPad
+            let hi = max(q[2], pt) + conformalHalfPad
+            let width = hi - lo
+            let row = featureRows[i]
+            var abstain = !(pt.isFinite && lo.isFinite && hi.isFinite)
+            if let aIdx = ageIdx {
+                if let age = row[aIdx], age.isFinite {
+                    if age > maxCgmAgeSec { abstain = true }
+                } else {
+                    abstain = true
+                }
+            }
+            if let wIdx = warmupIdx, let wu = row[wIdx], wu.isFinite, wu > 0.5 {
+                abstain = true
+            }
+            if width.isFinite && width > maxIntervalWidth {
+                abstain = true
+            }
+            if abstain {
+                outVals.append([0.0, 0.0, 0.0])
+                outMask.append([false, false, false])
+            } else {
+                outVals.append([pt, lo, hi])
+                outMask.append([true, true, true])
+            }
+        }
+        return NativeMaskedOutput(values: outVals, validMask: outMask)
     }
 }
 
@@ -755,7 +854,8 @@ public enum NativeExtendedGraphExecutor {
                 let rb = graph.residualBranches[hIdx]
                 var dot = 0.0
                 for k in keepIndices.indices {
-                    let v = view[k] ?? rb.imputer[k]
+                    // Match Python `np.where(np.isfinite(raw), raw, stats)` for nil, NaN, and Inf
+                    let v = view[k].flatMap({ $0.isFinite ? $0 : nil }) ?? rb.imputer[k]
                     dot += ((v - rb.mean[k]) / rb.scale[k]) * rb.coefficients[k]
                 }
                 var resBooster = 0.0

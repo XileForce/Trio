@@ -152,3 +152,7 @@
 ---
 - [x] **Track: Phase 1.45 — Frozen Portfolio Compatibility & Numerical Verification**
   *Link: [./tracks/phase1_45_frozen_portfolio_compatibility_20261214/index.md](./tracks/phase1_45_frozen_portfolio_compatibility_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.46 — Frozen Artifact Conversion & Personalized Offline Verification**
+  *Link: [./tracks/phase1_46_frozen_artifact_verification_20261214/index.md](./tracks/phase1_46_frozen_artifact_verification_20261214/index.md)*

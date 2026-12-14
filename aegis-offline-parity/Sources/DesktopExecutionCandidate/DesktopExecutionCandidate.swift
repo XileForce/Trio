@@ -36,6 +36,8 @@ public enum NativeComponentExecutable: Sendable {
     case coreMLLSTM(
         inputFeatureName: String,
         outputFeatureName: String,
+        targetScale: Double = 1.0,
+        targetCenter: Double = 0.0,
         compareAllThreeChannels: Bool,
         windows: [[[Double]]]
     )
@@ -281,11 +283,13 @@ public enum DesktopExecutionCoordinator {
 
             do {
                 switch exec.executable {
-                case let .coreMLLSTM(inName, outName, compareAllThreeChannels, windows):
+                case let .coreMLLSTM(inName, outName, tScale, tCenter, compareAllThreeChannels, windows):
                     let res = try CoreMLLSTMExecutor.executeFP32(
                         authenticatedPackageURL: authenticatedURL,
                         inputFeatureName: inName,
                         outputFeatureName: outName,
+                        targetScale: tScale,
+                        targetCenter: tCenter,
                         inputs: windows
                     )
                     upstreamOutputs["\(spec.componentID)_q50"] = NativeMaskedOutput(

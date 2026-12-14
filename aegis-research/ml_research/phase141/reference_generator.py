@@ -644,3 +644,247 @@ def export_cross_language_reference_bundle(
     ).encode("utf-8")
     manifest_path.write_bytes(manifest_bytes)
     return archive_path, manifest_path
+
+
+def export_complete_cross_language_references(
+    aegis_root: Path,
+    *,
+    out_dir: Path | None = None,
+    n_origins: int = 32,
+    allow_overwrite: bool = False,
+) -> dict[str, Any]:
+    """Export all 11 frozen portfolio components in cross-language schema."""
+    import torch
+
+    from ml_research.phase17.neural_data import (
+        apply_channel_stats,
+        observation_mask,
+        pack_typed,
+    )
+    from ml_research.phase17.typed_channels import (
+        ModelSpec,
+        build_model,
+        roles_for,
+    )
+    from ml_research.phase18.artifacts import load_checkpoint
+
+    freeze_res = verify_research_freeze(aegis_root)
+    if (
+        not freeze_res.get("verified")
+        or not freeze_res.get("epoch_tree_verified")
+        or freeze_res.get("freeze_receipt_sha256")
+        != TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256
+    ):
+        raise ValueError("TRUSTED_FREEZE_RECEIPT_VERIFICATION_FAILED")
+
+    dest = assert_private_output_path(
+        out_dir or (aegis_root / "data_local" / "phase146_references")
+    )
+    if not allow_overwrite and (
+        (dest / "reference_archive.json").exists()
+        or (dest / "reference_manifest.json").exists()
+    ):
+        raise FileExistsError(
+            f"Refusing silent overwrite of existing reference set in {dest}"
+        )
+
+    cfg = Phase1Config()
+    ev_dir = aegis_root / "data_local/phase114_real_eval"
+    origins = np.load(ev_dir / "artifacts/causal_prep.npz")["origins"][
+        :n_origins
+    ].astype(np.int64)
+    if len(origins) != n_origins or len(origins) == 0:
+        raise ValueError(
+            f"Incomplete origin sample: {len(origins)} != {n_origins}"
+        )
+
+    tbl = load_processed_tables(aegis_root / "data_local/processed_v2")
+    x_nat, n_nat, _ = build_feature_matrix(tbl, origins, cfg)
+    nat_map = {n: i for i, n in enumerate(n_nat)}
+    x_masked = mask_unobserved_treatments(x_nat, n_nat)
+    win_288 = np.asarray(
+        IndexedSequenceBuilder(tbl)
+        .build(origins, contract="contextual", context_len=288)
+        .values,
+        dtype=np.float32,
+    )
+
+    ep = aegis_root / "models_local/phase19_baseline_epoch"
+    gb = load_parent_graph(ep / "lightgbm/broad_full_s6")
+    gr = load_parent_graph(ep / "lightgbm/recent_60d_s1")
+    w_blend = np.load(ep / "ensemble/parent_blend_weights.npy")
+    comp_b = predict_components(gb, x_masked)
+    comp_r = predict_components(gr, x_masked)
+    broad_48 = np.asarray(comp_b["ensemble"], dtype=np.float64)
+    recent_48 = np.asarray(comp_r["ensemble"], dtype=np.float64)
+    parent_48 = predict_blend(broad_48, recent_48, w_blend)
+
+    sidecar = json.loads(
+        (ep / "lstm/model.sidecar.json").read_text(encoding="utf-8")
+    )
+    spec = ModelSpec.from_dict(sidecar["spec"])
+    net = build_model(spec)
+    load_checkpoint(ep / "lstm/model.pt", net)
+    roles = roles_for(tuple(sidecar["names"]))
+    obs = observation_mask(win_288, roles)
+    scaled = apply_channel_stats(
+        win_288, obs, roles, list(sidecar["channel_stats"])
+    )
+    packed = pack_typed(scaled, obs)
+    net.eval()
+    with torch.no_grad():
+        raw_lstm = (
+            net(torch.from_numpy(np.ascontiguousarray(packed)))
+            .float()
+            .cpu()
+            .numpy()
+        )
+    lstm_3ch = raw_lstm.astype(np.float64) * float(
+        sidecar["target_scale"]
+    ) + float(sidecar["target_center"])
+    lstm_48 = lstm_3ch[:, :, 1]
+
+    raw_48 = blend_equal(parent_48, lstm_48)
+    cal_npz = np.load(ep / "calibration/equal_weight_baseline.npz")
+    cal_pt = apply_residual_offsets(raw_48, cal_npz["offsets"])
+    cal_lo, cal_hi = apply_symmetric_interval(cal_pt, cal_npz["floor"])
+
+    rel_art = DisagreementReliabilityArtifact.load(
+        aegis_root / "data_local/models/reliability_method_c_v2"
+    )
+    mc_ref = compute_method_c_reference_arrays(
+        artifact=rel_art,
+        parent_48=parent_48,
+        lstm_48=lstm_48,
+        calibrated_48=cal_pt,
+        normalization_id="sealed_epoch_sidecar",
+    )
+
+    horizons_48 = [5 * (i + 1) for i in range(48)]
+    origin_strs = [str(int(o)) for o in origins]
+    components: dict[str, dict[str, Any]] = {}
+    feature_contracts: dict[str, list[str]] = {}
+
+    def _mask_entry(
+        cid: str,
+        horizons: list[int],
+        channels: list[str],
+        shape: list[int],
+        arr: np.ndarray,
+        valid: np.ndarray,
+        feats: list[str],
+    ) -> None:
+        components[cid] = {
+            "horizons": horizons,
+            "output_channels": channels,
+            "shape": shape,
+            "dtype": "float64",
+            "values": np.where(valid, arr, 0.0).tolist(),
+            "valid_mask": valid.tolist(),
+        }
+        feature_contracts[cid] = feats
+
+    for label, bdir, h_min in (
+        ("phase1_3", aegis_root / "models_local/frozen_phase1_3", 30),
+        ("phase1_3", aegis_root / "models_local/frozen_phase1_3", 60),
+        ("phase1_5", aegis_root / "data_local/freeze/phase15_epoch", 30),
+        ("phase1_5", aegis_root / "data_local/freeze/phase15_epoch", 60),
+    ):
+        h = f"{h_min}m"
+        bun = load_frozen_bundle(
+            bdir / f"C1_NEAR_RT_{h}_LightGBM.bundle.json",
+            bdir / f"C1_NEAR_RT_{h}_LightGBM.manifest_v2.json",
+            cfg,
+        )
+        x_in = x_nat[:, [nat_map[c] for c in bun.feature_names]]
+        chk = validate_short_horizon_repeat_and_quantiles(
+            bun.predict,
+            x_in,
+            expected_origins=len(origins),
+            label=f"{label}_{h}",
+        )
+        vals_3 = np.stack([chk["point"], chk["low"], chk["high"]], axis=1)
+        m_3 = np.stack([chk["valid"]] * 3, axis=1)
+        _mask_entry(
+            f"{label}_{h}",
+            [h_min],
+            ["point", "low", "high"],
+            [len(origins), 3],
+            vals_3,
+            m_3,
+            list(bun.feature_names),
+        )
+
+    ext_feats = list(gb["feature_names"])
+    for cid, arr in (
+        ("broad_lightgbm", broad_48),
+        ("recent_lightgbm", recent_48),
+        ("parent_lightgbm", parent_48),
+        ("extended_ensemble", raw_48),
+    ):
+        feats = (
+            ext_feats
+            if "lightgbm" in cid and cid != "parent_lightgbm"
+            else ["h"]
+        )
+        _mask_entry(
+            cid,
+            horizons_48,
+            ["point"],
+            [len(origins), 48],
+            arr,
+            np.isfinite(arr),
+            feats,
+        )
+
+    lstm_m = np.isfinite(lstm_3ch).reshape(len(origins), 144)
+    _mask_entry(
+        "contextual_lstm",
+        horizons_48,
+        ["q05", "q50", "q95"],
+        [len(origins), 48, 3],
+        lstm_3ch.reshape(len(origins), 144),
+        lstm_m,
+        list(sidecar["names"]),
+    )
+
+    cal_3ch = np.stack([cal_pt, cal_lo, cal_hi], axis=2).reshape(
+        len(origins), 144
+    )
+    cal_m = np.isfinite(cal_3ch)
+    _mask_entry(
+        "calibrated_forecast",
+        horizons_48,
+        ["point", "low", "high"],
+        [len(origins), 48, 3],
+        cal_3ch,
+        cal_m,
+        ["h"],
+    )
+
+    mc_3ch = np.stack(
+        [mc_ref["half_width"], mc_ref["low"], mc_ref["high"]], axis=2
+    ).reshape(len(origins), 144)
+    mc_m = np.stack([mc_ref["valid_mask"]] * 3, axis=2).reshape(
+        len(origins), 144
+    )
+    _mask_entry(
+        "method_c_uncertainty",
+        horizons_48,
+        ["half_width", "low", "high"],
+        [len(origins), 48, 3],
+        mc_3ch,
+        mc_m,
+        ["h"],
+    )
+
+    _, man_path = export_cross_language_reference_bundle(
+        dest,
+        sample_id="phase114_real_eval_bounded_32_origins",
+        origin_ids=origin_strs,
+        freeze_receipt_sha256=TRUSTED_PHASE120A_FREEZE_RECEIPT_SHA256,
+        provenance=NEWLY_GENERATED_PROVENANCE,
+        components=components,
+        feature_contracts=feature_contracts,
+    )
+    return json.loads(man_path.read_text(encoding="utf-8"))

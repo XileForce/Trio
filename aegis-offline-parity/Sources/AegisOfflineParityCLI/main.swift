@@ -42,6 +42,8 @@ private struct BundleExecutionDescriptor: Codable {
     let lstmComponentID: String?
     let lstmInputName: String?
     let lstmOutputName: String?
+    let lstmTargetScale: Double?
+    let lstmTargetCenter: Double?
     let lstmCompareAllThreeChannels: Bool?
     let lstmWindows: [[[Double]]]?
     let lightgbmComponents: [String: [[Double?]]]?
@@ -173,6 +175,8 @@ struct AegisOfflineParityCLI {
                         executable: .coreMLLSTM(
                             inputFeatureName: inName,
                             outputFeatureName: outName,
+                            targetScale: desc.lstmTargetScale ?? 1.0,
+                            targetCenter: desc.lstmTargetCenter ?? 0.0,
                             compareAllThreeChannels: desc.lstmCompareAllThreeChannels ?? true,
                             windows: windows
                         )
@@ -195,6 +199,8 @@ struct AegisOfflineParityCLI {
                     )
                 } else {
                     let expectedDep = item.expectedNumericalDependencyID
+                    let expectedCID = item.componentID
+                    let expectedHCount = item.expectedHorizonAssociation.count
                     switch item.componentID {
                     case "parent_lightgbm":
                         executions[item.componentID] = PreparedComponentExecution(
@@ -204,13 +210,26 @@ struct AegisOfflineParityCLI {
                             outputShape: item.outputShape,
                             executable: .derivedPortfolioNode(dependencies: ["broad_lightgbm", "recent_lightgbm"]) { authURL, up in
                                 let p = try JSONDecoder().decode(AuthenticatedParentBlendArtifact.self, from: Data(contentsOf: authURL))
-                                guard p.dependencyID == expectedDep else {
-                                    throw NativeExecutionError.invalidParameters("Parent dependency mismatch")
+                                guard p.componentID == expectedCID, p.dependencyID == expectedDep else {
+                                    throw NativeExecutionError.invalidParameters("Parent componentID or dependencyID mismatch")
+                                }
+                                if let pairs = p.weightPairs {
+                                    guard pairs.count == expectedHCount else {
+                                        throw NativeExecutionError.invalidParameters("Parent weightPairs horizon count mismatch")
+                                    }
+                                    return try NativePortfolioCombiner.parentBlendPairs(
+                                        broad: up["broad_lightgbm"]!,
+                                        recent: up["recent_lightgbm"]!,
+                                        weightPairs: pairs
+                                    )
+                                }
+                                guard let w = p.weights, w.count == expectedHCount else {
+                                    throw NativeExecutionError.invalidParameters("Parent weights missing or horizon count mismatch")
                                 }
                                 return try NativePortfolioCombiner.parentBlend(
                                     broad: up["broad_lightgbm"]!,
                                     recent: up["recent_lightgbm"]!,
-                                    weights: p.weights
+                                    weights: w
                                 )
                             }
                         )
@@ -239,8 +258,11 @@ struct AegisOfflineParityCLI {
                                 outputChannels: chCount
                             ) { authURL, up in
                                 let c = try JSONDecoder().decode(AuthenticatedCalibrationArtifact.self, from: Data(contentsOf: authURL))
-                                guard c.dependencyID == expectedDep else {
-                                    throw NativeExecutionError.invalidParameters("Calibration dependency mismatch")
+                                guard c.componentID == expectedCID,
+                                      c.dependencyID == expectedDep,
+                                      c.offsets.count == expectedHCount,
+                                      c.pads.count == expectedHCount else {
+                                    throw NativeExecutionError.invalidParameters("Calibration componentID, dependencyID, or dimension mismatch")
                                 }
                                 let res = try NativePortfolioCombiner.applyCalibration(
                                     raw: up["extended_ensemble"]!,
@@ -265,8 +287,10 @@ struct AegisOfflineParityCLI {
                                 outputChannels: chCount
                             ) { authURL, up in
                                 let m = try JSONDecoder().decode(AuthenticatedMethodCArtifact.self, from: Data(contentsOf: authURL))
-                                guard m.dependencyID == expectedDep else {
-                                    throw NativeExecutionError.invalidParameters("Method C dependency mismatch")
+                                guard m.componentID == expectedCID,
+                                      m.dependencyID == expectedDep,
+                                      m.intercepts.count == expectedHCount else {
+                                    throw NativeExecutionError.invalidParameters("Method C componentID, dependencyID, or dimension mismatch")
                                 }
                                 // calibrated_forecast may hold interleaved [point, low, high]; extract point channel if 3ch
                                 let rawCal = up["calibrated_forecast"]!

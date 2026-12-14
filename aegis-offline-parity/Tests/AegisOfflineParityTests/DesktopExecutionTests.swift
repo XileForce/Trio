@@ -532,14 +532,60 @@ final class DesktopExecutionTests: XCTestCase {
         // Row with f_0 = 3.0 -> dot = ((3 - 1) / 2) * 2 = 2.0; resPred = 2 + 5 + 3 = 10.0
         // h=5 (<= 7.5): cond = 10.0 -> 0.5*100 + 0.25*10 + 0.25*10 = 55.0
         // h=10 (> 7.5): cond = 20.0 -> 0.5*100 + 0.25*20 + 0.25*10 = 57.5
+        // Also verify NaN and nil impute identically to rb.imputer[0] = 0.0 -> dot = ((0-1)/2)*2 = -1.0 -> resPred = 7.0
         let out = try NativeExtendedGraphExecutor.execute(
             authenticatedArtifactURL: url,
-            inputs72: [[3.0] + Array(repeating: 0.0, count: 71)],
+            inputs72: [
+                [3.0] + Array(repeating: 0.0, count: 71),
+                [Double.nan] + Array(repeating: 0.0, count: 71),
+                [nil] + Array(repeating: 0.0, count: 71),
+            ],
             expectedFeatureOrder72: feats72,
             expectedHorizons: [5, 10]
         )
-        XCTAssertEqual(out.validMask, [[true, true]])
+        XCTAssertEqual(out.validMask, [[true, true], [true, true], [true, true]])
         XCTAssertEqual(out.values[0][0], 55.0, accuracy: 1e-9)
         XCTAssertEqual(out.values[0][1], 57.5, accuracy: 1e-9)
+        XCTAssertEqual(out.values[1][0], out.values[2][0], accuracy: 1e-12)
+        XCTAssertEqual(out.values[1][1], out.values[2][1], accuracy: 1e-12)
+    }
+
+    func testParentWeightPairsAndShortHorizonAbstentionContract() throws {
+        let broad = NativeMaskedOutput(values: [[100.0, 200.0]], validMask: [[true, true]])
+        let recent = NativeMaskedOutput(values: [[120.0, 240.0]], validMask: [[true, true]])
+        let blended = try NativePortfolioCombiner.parentBlendPairs(
+            broad: broad,
+            recent: recent,
+            weightPairs: [[0.25, 0.75], [0.6, 0.4]]
+        )
+        XCTAssertEqual(blended.values[0][0], 115.0, accuracy: 1e-9)
+        XCTAssertEqual(blended.values[0][1], 216.0, accuracy: 1e-9)
+
+        let gate = ShortHorizonAbstentionContract(
+            conformalHalfPad: 2.0,
+            maxIntervalWidth: 30.0,
+            maxCgmAgeSec: 900.0
+        )
+        let feats = ["cgm_age_sec", "is_post_gap_warmup"]
+        let res = try gate.apply(
+            rawQuantiles3Col: [
+                [110.0, 105.0, 115.0],  // valid -> [110, 103, 117], width 14 <= 30
+                [110.0, 112.0, 108.0],  // non-monotonic raw + stale CGM -> abstain
+                [110.0, 105.0, 115.0],  // post-gap warmup -> abstain
+                [110.0, 90.0, 130.0],   // width 44 > 30 -> abstain
+            ],
+            featureRows: [
+                [300.0, 0.0],
+                [1200.0, 0.0],
+                [300.0, 1.0],
+                [300.0, 0.0],
+            ],
+            featureOrder: feats
+        )
+        XCTAssertEqual(res.validMask[0], [true, true, true])
+        XCTAssertEqual(res.values[0], [110.0, 103.0, 117.0])
+        XCTAssertEqual(res.validMask[1], [false, false, false])
+        XCTAssertEqual(res.validMask[2], [false, false, false])
+        XCTAssertEqual(res.validMask[3], [false, false, false])
     }
 }
