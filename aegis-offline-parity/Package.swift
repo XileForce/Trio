@@ -16,6 +16,9 @@ let package = Package(
         .library(name: "DesktopExecutionCandidate", targets: ["DesktopExecutionCandidate"]),
         .executable(name: "aegis-offline-parity", targets: ["AegisOfflineParityCLI"]),
     ],
+    dependencies: [
+        .package(path: "../aegis-observational"),
+    ],
     targets: [
         .target(
             name: "AegisOfflineParityCore",
@@ -45,6 +48,7 @@ let package = Package(
             dependencies: [
                 "AegisOfflineParityCore",
                 "DesktopExecutionCandidate",
+                .product(name: "AegisObservationalCore", package: "aegis-observational"),
             ],
             path: "Sources/AegisOfflineParityCLI"
         ),

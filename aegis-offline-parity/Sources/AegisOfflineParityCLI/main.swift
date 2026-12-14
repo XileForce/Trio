@@ -2,11 +2,38 @@
 #error("AegisOfflineParityCLI is macOS desktop-only and must never be compiled for iOS/mobile targets.")
 #endif
 
+import AegisObservationalCore
 import AegisOfflineParityCore
 import ArtifactVerification
 import DesktopExecutionCandidate
 import Foundation
 import ReferenceVerification
+
+private struct OfflinePrepCLIRequest: Decodable {
+    struct MaskTestRequest: Decodable {
+        let schemaIdentity: String
+        let expectedNames: [String]
+        let expectedUnits: [String]
+        let suppliedNames: [String]
+        let rows: [[Double?]]
+    }
+
+    let preparation: OfflineResearchPreparation
+    let cutoffs: [Int]
+    let channelRoles: [NativeChannelRole]?
+    let channelStats: [NativeChannelStat]?
+    let maskTest: MaskTestRequest?
+}
+
+private struct OfflinePrepCLIResponse: Encodable {
+    let mode: String
+    let supportedRawFeatures: [String]
+    let contextChannelNames: [String]
+    let featureRows: [[String: Double]]
+    let rawContextWindows: [[[Float?]]]
+    let packedWindows: [[[Double]]]?
+    let maskedRows: [[Double?]]?
+}
 
 private struct BundleExecutionDescriptor: Codable {
     struct ComponentArtifactEntry: Codable {
@@ -125,6 +152,53 @@ struct AegisOfflineParityCLI {
             if result.status != .numericalParityPass {
                 Foundation.exit(1)
             }
+            return
+        }
+
+        if let idx = args.firstIndex(of: "--prepare-offline"), idx + 1 < args.count {
+            let reqURL = URL(fileURLWithPath: args[idx + 1])
+            let req = try JSONDecoder().decode(OfflinePrepCLIRequest.self, from: Data(contentsOf: reqURL))
+            let featureRows = req.cutoffs.map { req.preparation.features(cutoff: $0) }
+            let rawWindows = try req.cutoffs.map { try req.preparation.context(cutoff: $0) }
+            var packedWindows: [[[Double]]]?
+            if let roles = req.channelRoles, let stats = req.channelStats {
+                packedWindows = try rawWindows.map { raw in
+                    let doubleRows = raw.map { row in row.map { $0.map(Double.init) } }
+                    return try NativeContextualLSTMPreprocessor.preprocess(
+                        rawWindow: doubleRows,
+                        roles: roles,
+                        stats: stats
+                    )
+                }
+            }
+            var maskedRows: [[Double?]]?
+            if let maskReq = req.maskTest {
+                let schema = try ResearchFeatureSchema(
+                    identity: maskReq.schemaIdentity,
+                    names: maskReq.expectedNames,
+                    units: maskReq.expectedUnits
+                )
+                maskedRows = try maskReq.rows.map { row in
+                    try OfflineResearchPreparation.maskPrepared(
+                        schema: schema,
+                        names: maskReq.suppliedNames,
+                        values: row
+                    )
+                }
+            }
+            let out = OfflinePrepCLIResponse(
+                mode: "NATIVE_SWIFT_OFFLINE_PREPARATION",
+                supportedRawFeatures: NativeCausalResearchFeatures.supported + OfflineResearchPreparation.additionalNames,
+                contextChannelNames: ResearchContext288.names,
+                featureRows: featureRows,
+                rawContextWindows: rawWindows,
+                packedWindows: packedWindows,
+                maskedRows: maskedRows
+            )
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys]
+            let data = try enc.encode(out)
+            FileHandle.standardOutput.write(data)
             return
         }
 

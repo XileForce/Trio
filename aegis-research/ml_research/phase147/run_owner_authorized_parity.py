@@ -107,6 +107,69 @@ def _write_private_manifest(
     return _sha256_bytes(raw)
 
 
+def evaluate_preprocessing_acceptance(
+    packed_swift: np.ndarray,
+    packed_python: np.ndarray,
+    *,
+    expected_origins: int,
+    tolerance: float = 1e-6,
+) -> dict[str, Any]:
+    """Enforce shape, finiteness, mask, and tolerance for preprocessing."""
+    expected_shape = (int(expected_origins), 288, 38)
+    reasons: list[str] = []
+    if packed_swift.shape != expected_shape:
+        reasons.append(
+            f"SWIFT_PREPROCESSING_SHAPE_MISMATCH:{list(packed_swift.shape)}!={list(expected_shape)}"
+        )
+    if packed_python.shape != expected_shape:
+        reasons.append(
+            f"PYTHON_PREPROCESSING_SHAPE_MISMATCH:{list(packed_python.shape)}!={list(expected_shape)}"
+        )
+    if reasons:
+        return {
+            "status": "PREPROCESSING_PARITY_FAIL",
+            "max_abs_error": None,
+            "mask_mismatches": None,
+            "total_cells": 0,
+            "reasons": reasons,
+        }
+    if not np.all(np.isfinite(packed_swift)):
+        reasons.append("NONFINITE_SWIFT_PREPROCESSING_OUTPUT")
+    if not np.all(np.isfinite(packed_python)):
+        reasons.append("NONFINITE_PYTHON_PREPROCESSING_OUTPUT")
+    if reasons:
+        return {
+            "status": "PREPROCESSING_PARITY_FAIL",
+            "max_abs_error": None,
+            "mask_mismatches": None,
+            "total_cells": int(packed_swift.size),
+            "reasons": reasons,
+        }
+    val_diff = float(
+        np.max(np.abs(packed_swift[:, :, :19] - packed_python[:, :, :19]))
+    )
+    mask_mismatches = int(
+        np.sum(packed_swift[:, :, 19:] != packed_python[:, :, 19:])
+    )
+    if not np.isfinite(val_diff):
+        reasons.append("NONFINITE_PREPROCESSING_ERROR_METRIC")
+    elif val_diff > tolerance:
+        reasons.append(
+            f"PREPROCESSING_TOLERANCE_EXCEEDED:{val_diff}>{tolerance}"
+        )
+    if mask_mismatches > 0:
+        reasons.append(f"PREPROCESSING_MASK_MISMATCHES:{mask_mismatches}")
+    return {
+        "status": "PREPROCESSING_PARITY_PASS"
+        if not reasons
+        else "PREPROCESSING_PARITY_FAIL",
+        "max_abs_error": val_diff,
+        "mask_mismatches": mask_mismatches,
+        "total_cells": int(packed_swift.size),
+        "reasons": reasons,
+    }
+
+
 def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
     """Execute owner-authorized native parity on all 11 frozen components."""
     t0 = time.perf_counter()
@@ -142,6 +205,14 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
     if len(ref_man.get("component_identities", [])) != 11:
         raise ValueError("Expected 11 components in reference manifest")
     origin_ids = list(ref_man["origin_ids"])
+    if len(origin_ids) != 32:
+        raise ValueError(
+            f"Expected bounded 32-origin inventory, got {len(origin_ids)}"
+        )
+    conv_manifest_sha256 = _sha256_file(
+        conv_dir / "conversion_provenance_manifest.json"
+    )
+    ref_manifest_sha256 = _sha256_file(ref_dir / "reference_manifest.json")
     origins_int = np.asarray([int(o) for o in origin_ids], dtype=np.int64)
 
     cfg = Phase1Config()
@@ -486,15 +557,24 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
                 }
             )
 
-        staged_sc = json.loads(
-            (bdir / "contextual_lstm.sidecar.json").read_text(encoding="utf-8")
+        staged_sc_path = bdir / "contextual_lstm.sidecar.json"
+        staged_sc = json.loads(staged_sc_path.read_text(encoding="utf-8"))
+        conv_lstm_entry = conv_man["components"]["contextual_lstm"]
+        if (
+            conv_lstm_entry.get("sidecar_sha256")
+            and conv_lstm_entry["sidecar_sha256"]
+            != _sha256_file(staged_sc_path)
+        ):
+            raise ValueError("LSTM sidecar provenance digest mismatch")
+        staged_sc["sourceSidecarSHA256"] = conv_lstm_entry.get(
+            "sidecar_sha256"
         )
         staged_sc["channelRoles"] = swift_roles
         staged_sc["channelStats"] = swift_stats
         staged_sc_bytes = json.dumps(
             staged_sc, sort_keys=True, indent=2
         ).encode("utf-8")
-        (bdir / "contextual_lstm.sidecar.json").write_bytes(staged_sc_bytes)
+        staged_sc_path.write_bytes(staged_sc_bytes)
         staged_sc_sha = _sha256_bytes(staged_sc_bytes)
 
         pre_req_path = bdir / "preprocess_req.json"
@@ -539,20 +619,32 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             text=True,
         )
         git_dirty = bool(dirty_res.stdout.strip())
+        dirty_diff_sha256 = None
+        if git_dirty:
+            diff_res = subprocess.run(
+                ["git", "-C", str(aegis_root.parent), "diff", "HEAD"],
+                check=True,
+                capture_output=True,
+            )
+            dirty_diff_sha256 = _sha256_bytes(diff_res.stdout)
 
         pre_res = subprocess.run(
             [str(exe), "--preprocess-lstm", str(pre_req_path)],
             capture_output=True,
             text=True,
-            check=True,
         )
+        if pre_res.returncode != 0 or not pre_res.stdout.strip():
+            raise RuntimeError(
+                f"Preprocessing CLI failed (rc={pre_res.returncode}): "
+                f"{pre_res.stderr}"
+            )
         pre_out = json.loads(pre_res.stdout)
         packed_swift = np.asarray(pre_out["packedWindows"], dtype=np.float64)
-        pre_val_diff = float(
-            np.max(np.abs(packed_swift[:, :, :19] - packed_lstm[:, :, :19]))
-        )
-        pre_mask_mismatches = int(
-            np.sum(packed_swift[:, :, 19:] != packed_lstm[:, :, 19:])
+        pre_acc = evaluate_preprocessing_acceptance(
+            packed_swift,
+            packed_lstm.astype(np.float64),
+            expected_origins=len(origin_ids),
+            tolerance=1e-6,
         )
 
         res = subprocess.run(
@@ -571,25 +663,43 @@ def run_owner_authorized_verification(aegis_root: Path) -> dict[str, Any]:
             )
         report = json.loads(res.stdout)
         parity = report.get("parityResult") or {}
+        disposition = report["disposition"]
+        reasons = list(report.get("reasons", []))
+        if pre_acc["status"] != "PREPROCESSING_PARITY_PASS":
+            disposition = "OWNER_AUTHORIZED_PREPROCESSING_FAIL"
+            reasons.extend(pre_acc["reasons"])
+        elif (
+            res.returncode != 0
+            and disposition == "OWNER_AUTHORIZED_NATIVE_EXECUTION_PASS"
+        ):
+            disposition = "OWNER_AUTHORIZED_CLI_SUBPROCESS_ERROR"
+            reasons.append(f"CLI_EXIT_NONZERO:{res.returncode}")
         sanitized_executed = [
             {k: v for k, v in item.items() if k != "authenticatedArtifactPath"}
             for item in report.get("executedComponents", [])
         ]
         return {
-            "disposition": report["disposition"],
+            "disposition": disposition,
             "canonical_policy": report["canonicalPolicy"],
             "clinical_validity_claimed": report["clinicalValidityClaimed"],
             "git_head_sha": git_head_sha,
             "git_dirty": git_dirty,
+            "dirty_diff_sha256": dirty_diff_sha256,
             "executable_sha256": exe_sha256,
+            "conversion_manifest_sha256": conv_manifest_sha256,
+            "reference_manifest_sha256": ref_manifest_sha256,
+            "reference_archive_sha256": ref_man["reference_archive_sha256"],
+            "origin_count": len(origin_ids),
             "lstm_preprocessing_mode": pre_out["mode"],
-            "preprocessing_max_abs_error": pre_val_diff,
-            "preprocessing_mask_mismatches": pre_mask_mismatches,
+            "preprocessing_status": pre_acc["status"],
+            "preprocessing_cells": pre_acc["total_cells"],
+            "preprocessing_max_abs_error": pre_acc["max_abs_error"],
+            "preprocessing_mask_mismatches": pre_acc["mask_mismatches"],
             "parity_status": parity.get("status"),
             "max_abs_error": parity.get("maxAbsError"),
             "mean_abs_error": parity.get("meanAbsError"),
             "rmse": parity.get("rmse"),
-            "reasons": report.get("reasons", []),
+            "reasons": reasons,
             "executed_components": sanitized_executed,
             "component_summaries": parity.get("componentSummaries", []),
             "elapsed_sec": round(time.perf_counter() - t0, 3),

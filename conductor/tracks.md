@@ -168,3 +168,7 @@
 ---
 - [x] **Track: Phase 1.49 — End-to-End Native Input Verification**
   *Link: [./tracks/phase1_49_end_to_end_native_input_verification_20261214/index.md](./tracks/phase1_49_end_to_end_native_input_verification_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.50 — Native Historical Feature Preparation**
+  *Link: [./tracks/phase1_50_native_historical_feature_preparation_20261214/index.md](./tracks/phase1_50_native_historical_feature_preparation_20261214/index.md)*
