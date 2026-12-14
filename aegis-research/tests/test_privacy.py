@@ -163,3 +163,16 @@ def test_private_containment_hardening(
     replaced.symlink_to(tmp_path / "other.txt")
     with pytest.raises(PermissionError):
         privacy.safe_open_private_output(replaced, mode="w")
+
+    # Append mode must not truncate existing content
+    with privacy.safe_open_private_output(valid_target, mode="a") as f:
+        f.write("_appended")
+    assert valid_target.read_text(encoding="utf-8") == "ok_appended"
+
+    # Exclusive creation mode must fail if file exists
+    with pytest.raises(FileExistsError):
+        privacy.safe_open_private_output(valid_target, mode="x")
+
+    # Unsupported mode must raise ValueError
+    with pytest.raises(ValueError):
+        privacy.safe_open_private_output(valid_target, mode="r+")

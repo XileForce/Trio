@@ -126,7 +126,8 @@ public enum PhysicalHardwareProfile {
         let verifiedArchiveGenerations: Int
         let sealedGenerations: Int
         let sealingPendingGenerations: Int
-        let sealingFailureGenerations: Int
+        let sealingFailureGenerations: Int?
+        let sealingFailureCountStatus: String
         let neverCommittedGenerations: Int
         let reconciledDigestCount: Int
         let publicationClassification: String
@@ -387,30 +388,16 @@ public enum PhysicalHardwareProfile {
                 }
             }
             let integrity = try SyntheticShadowArchive.verifyIntegrity(root: root)
-            let expectedTotal = warmup + iterations
-            let sealingPending = max(0, integrity.generationCount - integrity.sealedGenerationCount)
-            let neverCommitted = max(0, expectedTotal - integrity.generationCount)
-            let reconciledCount = expectedDigests.filter { integrity.verifiedRecordDigests[$0.key] == $0.value }.count
-            var cycleErrors: [String] = []
-            if warmupFailures > 0 { cycleErrors.append("warmup_publication_failures:\(warmupFailures)") }
-            if failedPublications > 0 { cycleErrors.append("measured_publication_failures:\(failedPublications)") }
-            if committedRecordIDs.count != verifiedPublications {
-                cycleErrors.append("duplicate_or_missing_record_ids:\(committedRecordIDs.count)/\(verifiedPublications)")
-            }
-            if integrity.generationCount != expectedTotal {
-                cycleErrors.append("verified_generation_mismatch:\(integrity.generationCount)/\(expectedTotal)")
-            }
-            if reconciledCount != expectedDigests.count {
-                cycleErrors.append("digest_reconciliation_mismatch:\(reconciledCount)/\(expectedDigests.count)")
-            }
-            let classification: String
-            if !cycleErrors.isEmpty {
-                classification = "PUBLICATION_OR_VERIFICATION_FAILED"
-            } else if sealingPending > 0 {
-                classification = "COMMITTED_AND_VERIFIED_WITH_NORMAL_UNSEALED"
-            } else {
-                classification = "ALL_COMMITTED_SEALED_AND_VERIFIED"
-            }
+            let summaryClassification = classifyCyclePublication(
+                expectedTotal: warmup + iterations,
+                warmupFailures: warmupFailures,
+                verifiedPublications: verifiedPublications,
+                failedPublications: failedPublications,
+                committedRecordIDCount: committedRecordIDs.count,
+                integrity: integrity,
+                expectedDigests: expectedDigests,
+                observedSealingFailures: nil
+            )
             let loads = research.initialization.keys.filter { $0.contains("verify_compile_load") }.count
             let after = SyntheticIntegratedResearch.memory()
             return CycleReport(
@@ -424,15 +411,16 @@ public enum PhysicalHardwareProfile {
                 failedPublications: failedPublications,
                 verifiedArchiveGenerations: integrity.generationCount,
                 sealedGenerations: integrity.sealedGenerationCount,
-                sealingPendingGenerations: sealingPending,
-                sealingFailureGenerations: 0,
-                neverCommittedGenerations: neverCommitted,
-                reconciledDigestCount: reconciledCount,
-                publicationClassification: classification,
+                sealingPendingGenerations: summaryClassification.sealingPendingGenerations,
+                sealingFailureGenerations: summaryClassification.sealingFailureGenerations,
+                sealingFailureCountStatus: summaryClassification.sealingFailureCountStatus,
+                neverCommittedGenerations: summaryClassification.neverCommittedGenerations,
+                reconciledDigestCount: summaryClassification.reconciledDigestCount,
+                publicationClassification: summaryClassification.publicationClassification,
                 archiveIntegrityStatus: integrity.status.rawValue,
                 modelLoadCount: loads,
                 observedExecution: observedExecution,
-                error: cycleErrors.isEmpty ? nil : cycleErrors.joined(separator: ";")
+                error: summaryClassification.error
             )
         } catch {
             return CycleReport(
@@ -440,7 +428,8 @@ public enum PhysicalHardwareProfile {
                 rssBefore: before, rssAfterInit: before, rssAfter: before, peakRSSBytes: 0,
                 publications: 0, failedPublications: iterations,
                 verifiedArchiveGenerations: 0, sealedGenerations: 0,
-                sealingPendingGenerations: 0, sealingFailureGenerations: 0,
+                sealingPendingGenerations: 0, sealingFailureGenerations: nil,
+                sealingFailureCountStatus: "UNKNOWN_VERIFICATION_FAILED",
                 neverCommittedGenerations: warmup + iterations,
                 reconciledDigestCount: 0,
                 publicationClassification: "VERIFICATION_FAILED",
@@ -449,6 +438,68 @@ public enum PhysicalHardwareProfile {
                 error: String(describing: error)
             )
         }
+    }
+
+    public struct CyclePublicationSummary: Sendable, Equatable {
+        public let sealingPendingGenerations: Int
+        public let sealingFailureGenerations: Int?
+        public let sealingFailureCountStatus: String
+        public let neverCommittedGenerations: Int
+        public let reconciledDigestCount: Int
+        public let publicationClassification: String
+        public let error: String?
+    }
+
+    public static func classifyCyclePublication(
+        expectedTotal: Int,
+        warmupFailures: Int,
+        verifiedPublications: Int,
+        failedPublications: Int,
+        committedRecordIDCount: Int,
+        integrity: ArchiveIntegrityReport,
+        expectedDigests: [String: String],
+        observedSealingFailures: Int?
+    ) -> CyclePublicationSummary {
+        let sealingPending = max(0, integrity.generationCount - integrity.sealedGenerationCount)
+        let neverCommitted = max(0, expectedTotal - integrity.generationCount)
+        let reconciledCount = expectedDigests.filter { integrity.verifiedRecordDigests[$0.key] == $0.value }.count
+        var cycleErrors: [String] = []
+        if warmupFailures > 0 { cycleErrors.append("warmup_publication_failures:\(warmupFailures)") }
+        if failedPublications > 0 { cycleErrors.append("measured_publication_failures:\(failedPublications)") }
+        if committedRecordIDCount != verifiedPublications {
+            cycleErrors.append("duplicate_or_missing_record_ids:\(committedRecordIDCount)/\(verifiedPublications)")
+        }
+        if integrity.generationCount != expectedTotal {
+            cycleErrors.append("verified_generation_mismatch:\(integrity.generationCount)/\(expectedTotal)")
+        }
+        if reconciledCount != expectedDigests.count {
+            cycleErrors.append("digest_reconciliation_mismatch:\(reconciledCount)/\(expectedDigests.count)")
+        }
+        if let observedSealingFailures, observedSealingFailures > 0 {
+            cycleErrors.append("explicit_sealing_failures:\(observedSealingFailures)")
+        }
+        let failureStatus = observedSealingFailures == nil
+            ? "UNKNOWN_FROM_ARCHIVE_SCAN"
+            : "OBSERVED_EXPLICIT_COUNT"
+        let classification: String
+        if let observedSealingFailures, observedSealingFailures > 0 {
+            classification = "COMMITTED_WITH_EXPLICIT_SEALING_FAILURE"
+        } else if !cycleErrors.isEmpty {
+            classification = "PUBLICATION_OR_VERIFICATION_FAILED"
+        } else if sealingPending > 0 {
+            classification = "COMMITTED_AND_VERIFIED_WITH_NORMAL_UNSEALED"
+        } else {
+            classification = "ALL_COMMITTED_SEALED_AND_VERIFIED"
+        }
+        return CyclePublicationSummary(
+            sealingPendingGenerations: sealingPending,
+            sealingFailureGenerations: observedSealingFailures,
+            sealingFailureCountStatus: failureStatus,
+            neverCommittedGenerations: neverCommitted,
+            reconciledDigestCount: reconciledCount,
+            publicationClassification: classification,
+            error: cycleErrors.isEmpty ? nil : cycleErrors.joined(separator: ";")
+        )
     }
 
     private static func isPublicationVerified(_ result: SyntheticIntegratedResearch.Result) -> Bool {

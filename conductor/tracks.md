@@ -124,3 +124,7 @@
 ---
 - [x] **Track: Phase 1.39 — Private Model Verification & Research Readiness**
   *Link: [./tracks/phase1_39_private_model_verification_readiness_20261214/index.md](./tracks/phase1_39_private_model_verification_readiness_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.40 — Personalized Offline Numerical Validation**
+  *Link: [./tracks/phase1_40_personalized_offline_numerical_validation_20261214/index.md](./tracks/phase1_40_personalized_offline_numerical_validation_20261214/index.md)*

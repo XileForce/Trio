@@ -364,11 +364,19 @@ def safe_open_private_output(
     an intermediate directory during ``mkdir``/``open`` remains a host-OS
     TOCTOU risk outside user-space atomic directory descriptors.
     """
+    if mode not in {"w", "wb", "a", "ab", "x", "xb"}:
+        raise ValueError(f"Unsupported safe_open_private_output mode: {mode!r}")
     resolved = assert_private_output_path(path)
     resolved.parent.mkdir(parents=True, exist_ok=True)
     if _symlink_escapes(resolved):
         raise PermissionError(f"Symlink detected at private output: {resolved}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    flags = os.O_WRONLY | os.O_CREAT
+    if "w" in mode:
+        flags |= os.O_TRUNC
+    elif "a" in mode:
+        flags |= os.O_APPEND
+    elif "x" in mode:
+        flags |= os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(resolved, flags, 0o600)

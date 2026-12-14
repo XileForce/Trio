@@ -360,8 +360,9 @@ final class ComputeUnitComparisonTests: XCTestCase {
                 if simulatorComparisonOnly && result.status == "NUMERICAL_PARITY_FAIL" {
                     XCTAssertTrue(result.initialized)
                     XCTAssertTrue(result.predicted)
-                    XCTAssertNotNil(result.maxAbsDiffVsCPUOnly)
-                    XCTAssertNotNil(result.maxAbsDiffVsPythonReference)
+                    let cpu = try XCTUnwrap(result.maxAbsDiffVsCPUOnly)
+                    let python = try XCTUnwrap(result.maxAbsDiffVsPythonReference)
+                    XCTAssertGreaterThan(max(cpu, python), tolerance)
                     continue
                 }
                 #endif
@@ -378,20 +379,68 @@ final class ComputeUnitComparisonTests: XCTestCase {
                 XCTAssertTrue(result.initialized)
                 XCTAssertTrue(result.predicted)
             }
+            let overall = ComputeUnitParityEvaluator.overallAcceptance(results)
             #if targetEnvironment(simulator)
             if precision == "fp16" {
-                XCTAssertTrue(["NUMERICAL_PARITY_PASS", "NUMERICAL_PARITY_FAIL"].contains(ComputeUnitParityEvaluator.overallAcceptance(results)))
+                let anyFailed = results.contains { $0.status == "NUMERICAL_PARITY_FAIL" }
+                if anyFailed {
+                    XCTAssertEqual(overall, "NUMERICAL_PARITY_FAIL")
+                } else {
+                    XCTAssertEqual(overall, "NUMERICAL_PARITY_PASS")
+                }
+                print("OPTIONAL_FP16_SIMULATOR_COMPARISON_STATUS=\(overall)")
             } else {
-                XCTAssertEqual(ComputeUnitParityEvaluator.overallAcceptance(results), "NUMERICAL_PARITY_PASS")
+                XCTAssertEqual(overall, "NUMERICAL_PARITY_PASS")
             }
             #else
-            XCTAssertEqual(ComputeUnitParityEvaluator.overallAcceptance(results), "NUMERICAL_PARITY_PASS")
+            XCTAssertEqual(overall, "NUMERICAL_PARITY_PASS")
             #endif
             all += results
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         print("COMPUTE_UNITS \(String(decoding: try encoder.encode(all), as: UTF8.self))")
+    }
+
+    @available(macOS 14.4, iOS 17.4, *)
+    func testCyclePublicationClassificationAndUnknownSealingFailures() {
+        let report = ArchiveIntegrityReport(
+            status: .consistentWithoutIndependentInventory,
+            generationCount: 10,
+            sealedGenerationCount: 0,
+            segmentCount: 0,
+            inventory: nil,
+            verifiedRecordDigests: ["r1": "sha1"]
+        )
+        let unknownFailures = PhysicalHardwareProfile.classifyCyclePublication(
+            expectedTotal: 10,
+            warmupFailures: 0,
+            verifiedPublications: 1,
+            failedPublications: 0,
+            committedRecordIDCount: 1,
+            integrity: report,
+            expectedDigests: ["r1": "sha1"],
+            observedSealingFailures: nil
+        )
+        XCTAssertNil(unknownFailures.sealingFailureGenerations)
+        XCTAssertEqual(unknownFailures.sealingFailureCountStatus, "UNKNOWN_FROM_ARCHIVE_SCAN")
+        XCTAssertEqual(unknownFailures.sealingPendingGenerations, 10)
+        XCTAssertEqual(unknownFailures.publicationClassification, "COMMITTED_AND_VERIFIED_WITH_NORMAL_UNSEALED")
+
+        let explicitFailure = PhysicalHardwareProfile.classifyCyclePublication(
+            expectedTotal: 10,
+            warmupFailures: 0,
+            verifiedPublications: 1,
+            failedPublications: 0,
+            committedRecordIDCount: 1,
+            integrity: report,
+            expectedDigests: ["r1": "sha1"],
+            observedSealingFailures: 1
+        )
+        XCTAssertEqual(explicitFailure.sealingFailureGenerations, 1)
+        XCTAssertEqual(explicitFailure.sealingFailureCountStatus, "OBSERVED_EXPLICIT_COUNT")
+        XCTAssertEqual(explicitFailure.publicationClassification, "COMMITTED_WITH_EXPLICIT_SEALING_FAILURE")
+        XCTAssertNotNil(explicitFailure.error)
     }
 
     func testReferenceLoaderStaysCPUOnly() throws {
