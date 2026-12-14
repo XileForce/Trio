@@ -184,3 +184,7 @@
 ---
 - [x] **Track: Phase 1.53 — Physical Apple Device Research & Final Desktop Closure**
   *Link: [./tracks/phase1_53_physical_device_research_20261214/index.md](./tracks/phase1_53_physical_device_research_20261214/index.md)*
+
+---
+- [~] **Track: Phase 1.54 — Isolated Physical iPhone Benchmarking**
+  *Link: [./tracks/phase1_54_physical_iphone_benchmarking_20261214/index.md](./tracks/phase1_54_physical_iphone_benchmarking_20261214/index.md)*
