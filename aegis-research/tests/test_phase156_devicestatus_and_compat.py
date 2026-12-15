@@ -16,18 +16,19 @@ from ml_research.phase147.trio_devicestatus_import import (
 def test_devicestatus_parser_and_alignment_synthetic() -> None:
     records = [
         {
+            "created_at": "2026-12-01T12:01:00Z",
+            "device": "Trio",
             "openaps": {
                 "version": "0.7.1",
                 "enacted": {
                     "timestamp": "2026-12-01T12:00:00Z",
                     "bg": 120,
                     "predBGs": {
-                        "IOB": [118, 0, 114],
-                        "ZT": [119, 117],
-                        # COB and UAM absent -> NaN
+                        "IOB": [120, 118, 0, 114],
+                        "ZT": [120, 119, 117],
                     },
                 },
-            }
+            },
         },
         {
             "openaps": {
@@ -36,34 +37,40 @@ def test_devicestatus_parser_and_alignment_synthetic() -> None:
                     "deliverAt": "2026-12-01T12:05:00+00:00",
                     "bg": 124,
                     "predBGs": {
-                        "IOB": [122, 120],
-                        "UAM": [125, 126],
+                        "IOB": [124, 122, 120],
+                        "UAM": [124, 125, 126],
                     },
                 },
             }
         },
     ]
     parsed = parse_trio_devicestatus_records(records)
-    assert parsed["n_origins"] == 2
+    assert parsed["horizon_convention"] == "index0_t0_index1_5m"
     assert parsed["versions"] == ["0.7.1"]
-    assert parsed["curves"]["IOB"][0, 1] == 0.0  # numeric zero preserved
-    assert np.isnan(parsed["curves"]["IOB"][0, 3])  # missing step -> NaN
-    assert np.isnan(parsed["curves"]["COB"][0, 0])  # missing family -> NaN
+    enacted = parsed["by_determination_type"]["enacted"]
+    suggested = parsed["by_determination_type"]["suggested"]
+    assert enacted["n_origins"] == 1
+    assert suggested["n_origins"] == 1
+    assert enacted["curves"]["IOB"][0, 0] == 118.0  # +5m
+    assert enacted["curves"]["IOB"][0, 1] == 0.0    # +10m numeric zero
+    assert np.isnan(enacted["curves"]["IOB"][0, 3])  # truncated -> NaN
+    assert np.isnan(enacted["curves"]["COB"][0, 0])  # missing family -> NaN
 
     eval_o = np.array(
         [
-            int(parsed["origins_utc"][0]),
-            int(parsed["origins_utc"][0]) + 180,  # unmatched at max_lag=0
-            int(parsed["origins_utc"][1]),
+            int(enacted["origins_utc"][0]),
+            int(enacted["origins_utc"][0]) + 180,
         ],
         dtype=np.int64,
     )
-    aligned = align_trio_forecasts_for_evaluation(parsed, eval_o, max_lag_sec=0)
-    assert aligned["n_matched_origins"] == 2
-    assert list(aligned["matched_origin_mask"]) == [True, False, True]
+    aligned = align_trio_forecasts_for_evaluation(
+        parsed, eval_o, determination_type="enacted", max_lag_sec=0
+    )
+    assert aligned["n_matched_origins"] == 1
+    assert list(aligned["matched_origin_mask"]) == [True, False]
     assert (
         aligned["availability_by_family"]["IOB"]["n_origins_with_any_step"]
-        == 2
+        == 1
     )
     assert (
         aligned["availability_by_family"]["COB"]["n_origins_with_any_step"]
@@ -71,7 +78,7 @@ def test_devicestatus_parser_and_alignment_synthetic() -> None:
     )
 
 
-def test_devicestatus_parser_rejects_duplicates_and_bad_timestamps() -> None:
+def test_devicestatus_parser_rejects_conflicts_and_bad_timestamps() -> None:
     rec = {
         "openaps": {
             "enacted": {
@@ -80,8 +87,8 @@ def test_devicestatus_parser_rejects_duplicates_and_bad_timestamps() -> None:
             }
         }
     }
-    with pytest.raises(ValueError, match="Duplicate"):
-        parse_trio_devicestatus_records([rec, rec])
+    parsed = parse_trio_devicestatus_records([rec, rec])
+    assert parsed["by_determination_type"]["enacted"]["deduplicated_count"] == 1
 
     conflict = {
         "openaps": {
@@ -109,9 +116,7 @@ def test_devicestatus_parser_rejects_duplicates_and_bad_timestamps() -> None:
 def test_exact_feature_order_enforcement() -> None:
     expected = EXTENDED_72_FEATURE_NAMES
     assert _exact_order_ok(list(expected), expected) is True
-    # Subset preserving relative order must fail exact check
     assert _exact_order_ok(list(expected[:-1]), expected) is False
-    # Swapped order must fail
     swapped = list(expected)
     swapped[0], swapped[1] = swapped[1], swapped[0]
     assert _exact_order_ok(swapped, expected) is False
