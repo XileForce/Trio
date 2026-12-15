@@ -188,3 +188,7 @@
 ---
 - [x] **Track: Phase 1.54 — Isolated Physical iPhone Benchmarking**
   *Link: [./tracks/phase1_54_physical_iphone_benchmarking_20261214/index.md](./tracks/phase1_54_physical_iphone_benchmarking_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.55 — Native Input Compatibility & Forecasting Research Readiness**
+  *Link: [./tracks/phase1_55_native_input_compat_and_eval_readiness_20261214/index.md](./tracks/phase1_55_native_input_compat_and_eval_readiness_20261214/index.md)*
