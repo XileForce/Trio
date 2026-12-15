@@ -134,6 +134,7 @@ def parse_trio_devicestatus_records(
         dt: {} for dt in DETERMINATION_TYPES
     }
     dedup_counts: dict[str, int] = {dt: 0 for dt in DETERMINATION_TYPES}
+    quarantined_top_level_count = 0
     versions: set[str] = set()
     devices: set[str] = set()
 
@@ -143,6 +144,10 @@ def parse_trio_devicestatus_records(
         openaps = rec.get("openaps")
         if not isinstance(openaps, dict):
             continue
+        # Top-level openaps.iob / pump / uploader reflect upload-time state
+        # on backfilled records and MUST never be attached to historical ones.
+        if "iob" in openaps or "pump" in rec:
+            quarantined_top_level_count += 1
         upload_utc = _parse_optional_iso_utc(rec.get("created_at"))
         device = str(rec.get("device") or "unknown")
         version = str(openaps.get("version") or "unknown")
@@ -230,6 +235,7 @@ def parse_trio_devicestatus_records(
     return {
         "horizon_convention": "index0_t0_index1_5m",
         "by_determination_type": out_by_type,
+        "quarantined_top_level_state_records": quarantined_top_level_count,
         "versions": sorted(versions),
         "devices": sorted(devices),
     }
@@ -406,18 +412,23 @@ def summarize_devicestatus_coverage(
         )
         per_fam_steps: dict[str, dict[str, Any]] = {}
         fams = []
+        total_future_cells = 0
         for fam in TRIO_CURVE_FAMILIES:
             sub = bucket["curves"][fam][post_mask]
             counts = np.sum(np.isfinite(sub), axis=1)
             nz = counts[counts > 0]
             if nz.size > 0:
                 fams.append(fam)
+                fam_cells = int(np.sum(nz))
+                total_future_cells += fam_cells
                 per_fam_steps[fam] = {
                     "n_origins": int(nz.size),
+                    "total_cells": fam_cells,
                     "min_steps": int(nz.min()),
                     "median_steps": float(np.median(nz)),
                     "max_steps": int(nz.max()),
                 }
+        backfilled_cnt = int(sum(1 for d in delays if d > 300))
         retro_utc = earliest + 14 * 86_400
         prosp_utc = earliest + 28 * 86_400
         by_type[dt] = {
@@ -425,6 +436,8 @@ def summarize_devicestatus_coverage(
             "n_origins_post_boundary": int(post.size),
             "deduplicated_count": int(bucket["deduplicated_count"]),
             "upload_fallback_count": fallback_cnt,
+            "backfilled_delay_gt_300s_count": backfilled_cnt,
+            "total_future_cells": total_future_cells,
             "earliest_origin_utc": earliest,
             "earliest_origin_iso": _iso_utc(earliest),
             "latest_origin_utc": latest,
@@ -443,8 +456,65 @@ def summarize_devicestatus_coverage(
     return {
         "horizon_convention": parsed["horizon_convention"],
         "min_independent_origin_utc": min_independent_origin_utc,
+        "quarantined_top_level_state_records": parsed[
+            "quarantined_top_level_state_records"
+        ],
         "versions": parsed["versions"],
         "by_determination_type": by_type,
+    }
+
+
+def summarize_nightscout_entries_and_treatments(
+    entries_path: Path,
+    treatments_path: Path,
+) -> dict[str, Any]:
+    """Summarize aggregate Nightscout entries & treatments completeness."""
+    entries = json.loads(entries_path.read_text(encoding="utf-8"))
+    treatments = json.loads(treatments_path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list) or not isinstance(treatments, list):
+        raise ValueError("entries and treatments must be JSON lists")
+
+    entry_ts: list[int] = []
+    valid_sgv = 0
+    for rec in entries:
+        if not isinstance(rec, dict):
+            continue
+        ts = _parse_optional_iso_utc(rec.get("dateString"))
+        if ts is None and isinstance(rec.get("date"), (int, float)):
+            ts = int(round(float(rec["date"]) / 1000.0))
+        if ts is not None:
+            entry_ts.append(ts)
+        sgv = rec.get("sgv")
+        if isinstance(sgv, (int, float)) and np.isfinite(float(sgv)):
+            valid_sgv += 1
+
+    by_event_type: dict[str, int] = {}
+    treat_ts: list[int] = []
+    for rec in treatments:
+        if not isinstance(rec, dict):
+            continue
+        et = str(rec.get("eventType") or "unknown")
+        by_event_type[et] = by_event_type.get(et, 0) + 1
+        ts = _parse_optional_iso_utc(
+            rec.get("created_at") or rec.get("timestamp")
+        )
+        if ts is not None:
+            treat_ts.append(ts)
+
+    return {
+        "entries": {
+            "total_records": len(entries),
+            "valid_finite_sgv": valid_sgv,
+            "unique_timestamps": len(set(entry_ts)),
+            "earliest_iso": _iso_utc(min(entry_ts)) if entry_ts else None,
+            "latest_iso": _iso_utc(max(entry_ts)) if entry_ts else None,
+        },
+        "treatments": {
+            "total_records": len(treatments),
+            "by_event_type": dict(sorted(by_event_type.items())),
+            "earliest_iso": _iso_utc(min(treat_ts)) if treat_ts else None,
+            "latest_iso": _iso_utc(max(treat_ts)) if treat_ts else None,
+        },
     }
 
 

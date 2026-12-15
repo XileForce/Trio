@@ -88,3 +88,26 @@ def test_devicestatus_pagination_flag() -> None:
         ]
         is False
     )
+
+
+def test_top_level_iob_and_pump_quarantined_on_backfill() -> None:
+    rec = {
+        "created_at": "2026-12-14T20:00:00Z",
+        "pump": {"reservoir": 99.0, "clock": "2026-12-14T20:00:00Z"},
+        "openaps": {
+            "version": "1.0.2",
+            "iob": {"iob": 9.99, "timestamp": "2026-12-14T20:00:00Z"},
+            "suggested": {
+                "timestamp": "2026-12-14T10:00:00Z",
+                "predBGs": {"IOB": [120, 118]},
+            },
+        },
+    }
+    parsed = parse_trio_devicestatus_records([rec])
+    assert parsed["quarantined_top_level_state_records"] == 1
+    meta = parsed["by_determination_type"]["suggested"]["metadata"][0]
+    assert "iob" not in meta and "pump" not in meta
+    cov = summarize_devicestatus_coverage(parsed)
+    sug = cov["by_determination_type"]["suggested"]
+    assert sug["backfilled_delay_gt_300s_count"] == 1
+    assert sug["total_future_cells"] == 1

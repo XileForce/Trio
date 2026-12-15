@@ -14,4 +14,5 @@
 ## Verification
 
 - `ruff check`: `All checks passed!`.
-- Targeted `pytest` (`6` files): `20/20` passed (`4.23s`).
+- Targeted `pytest` (`6` files): `21/21` passed (`4.09s`).
+- Actual Nightscout export verified (`data_local/`): `265` devicestatus (`263` enacted / `263` suggested origins, `24,650` suggested future cells, `265` top-level `openaps.iob`/`pump` records quarantined), `278` entries, `279` treatments (`0.962` days, `5` 6h blocks; earliest 14d retro `2026-12-28T03:26:08Z`, 28d prosp `2027-01-11T03:26:08Z`).

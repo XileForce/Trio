@@ -1,19 +1,35 @@
 # Phase 1.58 — Actual Nightscout Data Verification
 
-## 1. Actual Nightscout Export Verification
+## 1. Actual Nightscout Export Verification (Amended with Real Export)
 
-- Inspected `aegis-research/data_local/`: **no local Nightscout `devicestatus.json` export is currently present** (`NO_LOCAL_DEVICESTATUS_EXPORT`).
-- No server URLs, API secrets, tokens, or private health records were stored in the repository.
-- Once the owner exports a read-only Nightscout `devicestatus` snapshot into gitignored `aegis-research/data_local/nightscout_devicestatus.json` (e.g., via `curl -sS -H "api-secret: <SHA1_API_SECRET>" "<NIGHTSCOUT_URL>/api/v1/devicestatus.json?find[created_at][\$gte]=2026-12-13T00:00:00Z&count=10000" -o aegis-research/data_local/nightscout_devicestatus.json`), aggregate verification runs offline via:
-  `cd aegis-research && PYTHONPATH=. .venv/bin/python -m ml_research.phase147.trio_devicestatus_import --input data_local/nightscout_devicestatus.json --requested-count 10000`
+Validated all three owner-exported files in gitignored `aegis-research/data_local/` (`devicestatus.json`, `entries.json`, `treatments.json`) using `ml_research.phase147.trio_devicestatus_import` (aggregate counts only; zero raw values or credentials committed; zero forecasting outcomes scored):
 
-## 2. Available Prediction Families & Horizons
+- **`devicestatus.json` (`265` records, Trio version `1.0.2`):**
+  - `quarantined_top_level_state_records = 265` (top-level `openaps.iob` and `pump` fields quarantined/ignored so backfilled upload-time state never leaks into historical origins).
+  - **`suggested`:** `263` unique post-boundary origins (`2` identical duplicates removed), `0` upload-fallback origins, `259` backfilled (`upload_delay > 300s`, min `1s`, median `40,578s`, max `83,126s`), `2026-12-14T03:26:08Z` to `2026-12-15T02:31:19Z` (`0.962` days, `5` occupied & `5` eligible 6h blocks).
+  - **`enacted`:** `263` unique post-boundary origins (`2` identical duplicates removed), `0` upload-fallback origins, `260` backfilled (`upload_delay > 300s`, min `2s`, median `40,884s`, max `83,125s`), `2026-12-14T03:26:09Z` to `2026-12-15T02:26:05Z` (`0.958` days, `5` occupied & `5` eligible 6h blocks).
+- **`entries.json`:** `278` total records, `278` valid finite SGVs, `278` unique timestamps (`2026-12-14T02:21:00Z` to `2026-12-15T02:31:01Z`).
+- **`treatments.json`:** `279` total records (`Temp Basal: 171`, `SMB: 103`, `Bolus: 1`, `Carb Correction: 2`, `Note: 2`), `2026-12-14T02:16:07Z` to `2026-12-15T02:36:04Z`.
 
-- `trio_devicestatus_import.py` parses `IOB`, `ZT`, `COB`, and `UAM` separately into `48`-step (`+5m..+240m`) arrays (`index0_t0_index1_5m`), and `summarize_devicestatus_coverage` reports `per_family_horizon_steps` (`n_origins`, `min_steps`, `median_steps`, `max_steps`) and `upload_delay_sec` (`min`, `median`, `max`) without inspecting outcome accuracy.
+## 2. Available Prediction Families & Horizons (Actual `devicestatus.json`)
 
-## 3. Actual Backfill Coverage
+| Determination Type | Family | Origins | Future Cells | Min Steps | Median Steps | Max Steps |
+|---|---|---:|---:|---:|---:|---:|
+| `suggested` | `IOB` | `263` | `10,562` | `12` | `44.0` | `47` |
+| `suggested` | `ZT` | `263` | `5,162` | `6` | `17.0` | `47` |
+| `suggested` | `COB` | `24` | `1,106` | `39` | `47.0` | `47` |
+| `suggested` | `UAM` | `188` | `7,820` | `12` | `45.0` | `47` |
+| `suggested` | **Total** | `263` | **`24,650`** | — | — | — |
+| `enacted` | `IOB` | `263` | `10,593` | `12` | `44.0` | `47` |
+| `enacted` | `ZT` | `263` | `5,129` | `6` | `17.0` | `47` |
+| `enacted` | `COB` | `22` | `1,021` | `45` | `47.0` | `47` |
+| `enacted` | `UAM` | `189` | `7,876` | `12` | `45.0` | `47` |
+| `enacted` | **Total** | `263` | **`24,619`** | — | — | — |
 
-- Trio's `NightscoutManager.determinationUploadController` (`deliverAt >= Date.oneDayAgo AND isUploadedToNS == false`) limits backfill upon initial Nightscout setup (`2026-12-14`) to at most **24 hours** (`~2026-12-13` onward), consistent with Trio's 2-day CoreData `Forecast` retention. Actual exported counts remain `0` pending owner export.
+## 3. Actual Backfill Coverage & Maturity Timeline
+
+- Trio backfilled ~23 hours of determinations (`2026-12-14T03:26:08Z` / `2026-12-13 19:26:08 PST` onward), matching `NightscoutManager`'s `Date.oneDayAgo` window.
+- Current span (`0.962` days, `5` 6h blocks) is below the `14`-day / `20`-block retrospective minimum (`earliest_14d_retro_iso = 2026-12-28T03:26:08Z`) and `28`-day / `50`-block prospective Gate 1C minimum (`earliest_28d_prosp_iso = 2027-01-11T03:26:08Z`).
 
 ## 4. Timestamp & Duplicate-Handling Corrections (`trio_devicestatus_import.py`)
 
@@ -40,7 +56,8 @@
 | Check | Outcome | Timing |
 |---|---|---|
 | `.venv/bin/ruff check` (Phase 1.58 files) | `All checks passed!` | — |
-| Targeted `pytest` (`6` files, incl. `test_phase158_nightscout_verification.py`) | `20` passed, `0` failed, `1` LightGBM deprecation warning | `4.23s` |
+| `trio_devicestatus_import` + `entries`/`treatments` check | `265` devicestatus (`263`/`263` origins), `278` entries, `279` treatments | `< 1s` |
+| Targeted `pytest` (`6` files, incl. top-level leakage quarantine) | `21` passed, `0` failed, `1` LightGBM deprecation warning | `4.09s` |
 
 ## 8. Dispositions
 
@@ -55,5 +72,5 @@ Personalized mobile deployment: NONE
 Gate 1C: PROSPECTIVE_VALIDATION_PENDING
 Live observation: NOT_AUTHORIZED
 Treatment: PROHIBITED
-Evaluation data status: BLOCKED_AWAITING_OWNER_NIGHTSCOUT_AND_HEALTH_EXPORTS
+Evaluation data status: ACCUMULATING_0_96_DAYS_AWAITING_14D_RETRO_MATURITY
 ```
