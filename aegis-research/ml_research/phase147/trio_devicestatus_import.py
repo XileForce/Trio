@@ -51,6 +51,8 @@ def _extract_det_record(
     device: str,
     version: str,
     upload_utc: int | None,
+    raw_upload_str: str | None = None,
+    record_id: str | None = None,
 ) -> dict[str, Any] | None:
     pred_bgs = det.get("predBGs")
     if pred_bgs is None:
@@ -58,8 +60,11 @@ def _extract_det_record(
     if not isinstance(pred_bgs, dict):
         raise ValueError(f"Malformed predBGs in {det_type}")
 
-    creation_utc = _parse_optional_iso_utc(det.get("timestamp"))
-    deliver_at_utc = _parse_optional_iso_utc(det.get("deliverAt"))
+    raw_ts = det.get("timestamp")
+    raw_deliver = det.get("deliverAt")
+    creation_utc = _parse_optional_iso_utc(raw_ts)
+    deliver_at_utc = _parse_optional_iso_utc(raw_deliver)
+    det_id = str(det.get("id") or record_id or "") or None
     if creation_utc is not None:
         origin_utc = creation_utc
         ts_source = "creation_timestamp"
@@ -109,12 +114,20 @@ def _extract_det_record(
         raise ValueError(f"Nonfinite origin bg at {origin_utc}")
 
     return {
+        "determination_id": det_id,
         "determination_type": det_type,
         "origin_utc": origin_utc,
         "timestamp_source": ts_source,
         "creation_utc": creation_utc,
         "deliver_at_utc": deliver_at_utc,
         "upload_utc": upload_utc,
+        "raw_timestamp_str": raw_ts if isinstance(raw_ts, str) else None,
+        "raw_deliver_at_str": (
+            raw_deliver if isinstance(raw_deliver, str) else None
+        ),
+        "raw_upload_str": (
+            raw_upload_str if isinstance(raw_upload_str, str) else None
+        ),
         "origin_bg": origin_bg,
         "t0_curve_bg": t0_bg,
         "device": device,
@@ -148,7 +161,9 @@ def parse_trio_devicestatus_records(
         # on backfilled records and MUST never be attached to historical ones.
         if "iob" in openaps or "pump" in rec:
             quarantined_top_level_count += 1
-        upload_utc = _parse_optional_iso_utc(rec.get("created_at"))
+        raw_up = rec.get("created_at")
+        upload_utc = _parse_optional_iso_utc(raw_up)
+        rec_id = str(rec.get("_id") or "") or None
         device = str(rec.get("device") or "unknown")
         version = str(openaps.get("version") or "unknown")
 
@@ -164,6 +179,8 @@ def parse_trio_devicestatus_records(
                 device=device,
                 version=version,
                 upload_utc=upload_utc,
+                raw_upload_str=raw_up if isinstance(raw_up, str) else None,
+                record_id=rec_id,
             )
             if parsed is None:
                 continue
@@ -214,11 +231,15 @@ def parse_trio_devicestatus_records(
             ts_sources.append(entry["timestamp_source"])
             meta_records.append(
                 {
+                    "determination_id": entry["determination_id"],
                     "origin_utc": entry["origin_utc"],
                     "timestamp_source": entry["timestamp_source"],
                     "creation_utc": entry["creation_utc"],
                     "deliver_at_utc": entry["deliver_at_utc"],
                     "upload_utc": entry["upload_utc"],
+                    "raw_timestamp_str": entry["raw_timestamp_str"],
+                    "raw_deliver_at_str": entry["raw_deliver_at_str"],
+                    "raw_upload_str": entry["raw_upload_str"],
                     "device": entry["device"],
                     "version": entry["version"],
                 }
@@ -514,6 +535,136 @@ def summarize_nightscout_entries_and_treatments(
             "by_event_type": dict(sorted(by_event_type.items())),
             "earliest_iso": _iso_utc(min(treat_ts)) if treat_ts else None,
             "latest_iso": _iso_utc(max(treat_ts)) if treat_ts else None,
+        },
+    }
+
+
+def audit_origin_grid_and_blocks(
+    parsed: dict[str, Any],
+    entries_path: Path,
+    *,
+    max_cgm_lag_sec: int = 300,
+) -> dict[str, Any]:
+    """Metadata-only check of Trio origins vs CGM timestamps and 6h blocks."""
+    entries = json.loads(entries_path.read_text(encoding="utf-8"))
+    cgm_ts_list: list[int] = []
+    for rec in entries:
+        if not isinstance(rec, dict):
+            continue
+        ts = _parse_optional_iso_utc(rec.get("dateString"))
+        if ts is None and isinstance(rec.get("date"), (int, float)):
+            ts = int(round(float(rec["date"]) / 1000.0))
+        if ts is not None:
+            cgm_ts_list.append(ts)
+    cgm_ts = np.asarray(sorted(set(cgm_ts_list)), dtype=np.int64)
+
+    by_type: dict[str, Any] = {}
+    for dt in DETERMINATION_TYPES:
+        bucket = parsed["by_determination_type"][dt]
+        origins = np.asarray(bucket["origins_utc"], dtype=np.int64)
+        ts_sources = bucket["timestamp_sources"]
+        exact_cgm = 0
+        within_lag = 0
+        lags: list[int] = []
+        valid_mask = np.zeros(origins.size, dtype=bool)
+        matured_mask = np.zeros(origins.size, dtype=bool)
+        if cgm_ts.size > 0 and origins.size > 0:
+            pos = np.searchsorted(cgm_ts, origins, side="right") - 1
+            # 60m outcome maturity: any CGM within [o+3600-180, o+3600+180]
+            pos_60 = np.searchsorted(cgm_ts, origins + 3600, side="left")
+            for i, p in enumerate(pos):
+                if p >= 0:
+                    lag = int(origins[i] - cgm_ts[p])
+                    if lag == 0:
+                        exact_cgm += 1
+                    if 0 <= lag <= max_cgm_lag_sec:
+                        within_lag += 1
+                        lags.append(lag)
+                has_fc = ts_sources[i] != "upload_created_at_fallback" and any(
+                    np.any(np.isfinite(bucket["curves"][f][i]))
+                    for f in TRIO_CURVE_FAMILIES
+                )
+                valid_mask[i] = has_fc
+                p60 = int(pos_60[i])
+                has_60 = False
+                for cand in (p60 - 1, p60):
+                    if 0 <= cand < cgm_ts.size and abs(
+                        int(cgm_ts[cand]) - int(origins[i] + 3600)
+                    ) <= 180:
+                        has_60 = True
+                matured_mask[i] = has_60
+
+        paired_mask = valid_mask & matured_mask
+        by_type[dt] = {
+            "n_origins": int(origins.size),
+            "exact_cgm_timestamp_matches": exact_cgm,
+            "cgm_lag_0_to_300s_matches": within_lag,
+            "cgm_to_forecast_lag_sec": (
+                {
+                    "min": min(lags),
+                    "median": float(np.median(lags)),
+                    "max": max(lags),
+                }
+                if lags
+                else None
+            ),
+            "occupied_6h_blocks": (
+                int(np.unique(origins // 21600).size) if origins.size else 0
+            ),
+            "valid_trio_forecast_6h_blocks": (
+                int(np.unique(origins[valid_mask] // 21600).size)
+                if np.any(valid_mask)
+                else 0
+            ),
+            "matured_outcome_6h_blocks": (
+                int(np.unique(origins[matured_mask] // 21600).size)
+                if np.any(matured_mask)
+                else 0
+            ),
+            "comparable_paired_6h_blocks": (
+                int(np.unique(origins[paired_mask] // 21600).size)
+                if np.any(paired_mask)
+                else 0
+            ),
+        }
+
+    # Compare suggested vs enacted curves where timestamps are within 60s
+    sug = parsed["by_determination_type"]["suggested"]
+    ena = parsed["by_determination_type"]["enacted"]
+    so = np.asarray(sug["origins_utc"], dtype=np.int64)
+    eo = np.asarray(ena["origins_utc"], dtype=np.int64)
+    paired_se = 0
+    identical_se = 0
+    se_deltas: list[int] = []
+    if so.size > 0 and eo.size > 0:
+        pos = np.searchsorted(so, eo, side="right") - 1
+        for i, p in enumerate(pos):
+            if p >= 0 and int(eo[i] - so[p]) <= 60:
+                paired_se += 1
+                se_deltas.append(int(eo[i] - so[p]))
+                if all(
+                    np.array_equal(
+                        ena["curves"][f][i], sug["curves"][f][p], equal_nan=True
+                    )
+                    for f in TRIO_CURVE_FAMILIES
+                ):
+                    identical_se += 1
+
+    return {
+        "by_determination_type": by_type,
+        "suggested_vs_enacted": {
+            "paired_within_60s": paired_se,
+            "identical_curves": identical_se,
+            "differing_curves": paired_se - identical_se,
+            "enacted_minus_suggested_sec": (
+                {
+                    "min": min(se_deltas),
+                    "median": float(np.median(se_deltas)),
+                    "max": max(se_deltas),
+                }
+                if se_deltas
+                else None
+            ),
         },
     }
 

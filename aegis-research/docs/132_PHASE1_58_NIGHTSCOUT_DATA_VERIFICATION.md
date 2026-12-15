@@ -74,3 +74,23 @@ Live observation: NOT_AUTHORIZED
 Treatment: PROHIBITED
 Evaluation data status: ACCUMULATING_0_96_DAYS_AWAITING_14D_RETRO_MATURITY
 ```
+
+## 9. Phase 1.58A Amendment — Evaluation Integrity & Origin-Grid Compatibility
+
+1. **Mandatory Maturity Gate (`ml_research/phase120/new_export_eval.py`):**
+   - For genuinely new independent evaluation (`not is_synthetic and not reproduce_mode`), `run_new_export_evaluation` now enforces `maturity["meets_retro_14d_20blocks"]` (`>= 14.0` elapsed days and `>= 20` nonoverlapping 6h blocks under `phase120a_eval_protocol_v1`) before any model inference, outcome scoring, prediction artifact publication, or registry advancement.
+   - Insufficiently mature inputs return `READY_AWAITING_NEW_OBSERVATIONS` (0 matured origins) or `NEW_OBSERVATIONS_INSUFFICIENT_DURATION` / `NEW_OBSERVATIONS_INSUFFICIENT_MATURITY` with `fits: 0, recalibrations: 0, inference_calls: 0`.
+   - `mode == "check"`, `is_synthetic=True`, and `reproduce_mode=True` remain preserved.
+2. **Timestamp Provenance & Origin-Grid Audit (`ml_research/phase147/trio_devicestatus_import.py`):**
+   - Preserved `determination_id`, `raw_timestamp_str`, `raw_deliver_at_str`, and `raw_upload_str` per extracted record without rounding timestamps onto a 5-minute grid.
+   - Added `audit_origin_grid_and_blocks(parsed, entries_path, max_cgm_lag_sec=300)` (metadata-only; zero outcome scoring):
+     - **`enacted` (`263` origins):** `exact_cgm_timestamp_matches = 0`, `cgm_lag_0_to_300s_matches = 262`, `cgm_to_forecast_lag_sec = {"min": 3, "median": 9.0, "max": 130}`.
+     - **`suggested` (`263` origins):** `exact_cgm_timestamp_matches = 0`, `cgm_lag_0_to_300s_matches = 262`, `cgm_to_forecast_lag_sec = {"min": 3, "median": 7.0, "max": 260}`.
+     - **Suggested vs Enacted:** `259` pairs within `60s`, **`259/259` identical `predBGs` curves** (`differing_curves = 0`, `enacted_minus_suggested_sec` min `0`, median `2.0`, max `15`).
+     - **4-way 6h block classification (both `enacted` and `suggested`):** `occupied_6h_blocks = 5`, `valid_trio_forecast_6h_blocks = 5`, `matured_outcome_6h_blocks = 5`, `comparable_paired_6h_blocks = 5` (below the `20`-block minimum).
+   - **Implication for paired evaluation:** Because Trio forecasts are generated `3–260s` after the CGM reading, `exact_cgm_timestamp_matches = 0`. Future paired evaluation must generate/align Aegis predictions at Trio's exact `origins_utc` (after `>= 14d` and `>= 20` comparable 6h blocks) rather than snapping Trio curves onto the CGM 5-minute grid.
+3. **Bounded Nightscout Export Procedure:**
+   - Export read-only via Nightscout REST API (`/api/v1/devicestatus.json?find[created_at][$gte]=...&count=...`, and matching `entries.json` / `treatments.json`) using `count` larger than expected window density, verify `check_devicestatus_pagination(records, requested_count=...)` (`possibly_truncated == False`), keep raw files in gitignored `aegis-research/data_local/` with local SHA-256 digests, and never commit URLs, tokens, or health records.
+4. **Phase 1.58A Verification:**
+   - `.venv/bin/ruff check tests/test_phase158a_eval_integrity.py ml_research/phase147/trio_devicestatus_import.py`: `All checks passed!`
+   - `.venv/bin/pytest -v tests/test_phase158a_eval_integrity.py tests/test_phase158_nightscout_verification.py tests/test_phase157_devicestatus_horizons.py tests/test_phase156_devicestatus_and_compat.py tests/test_phase120_freeze_and_integrity.py tests/test_phase120a_eval_completion.py`: `20 passed` in `3.66s` (`0` failed, `0` skipped, `1` LightGBM deprecation warning).

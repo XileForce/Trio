@@ -539,6 +539,30 @@ def run_new_export_evaluation(
             "runtime_sec": round(time.perf_counter() - t0, 3),
         }
 
+    if (not is_synthetic) and (not reproduce_mode):
+        if matured_60m.size == 0:
+            return {
+                "runner_version": NEW_EXPORT_RUNNER_VERSION,
+                "status": "READY_AWAITING_NEW_OBSERVATIONS",
+                "freeze_verified": True,
+                "maturity": maturity,
+                "fits": 0,
+                "recalibrations": 0,
+                "inference_calls": 0,
+                "runtime_sec": round(time.perf_counter() - t0, 3),
+            }
+        if not maturity["meets_retro_14d_20blocks"]:
+            return {
+                "runner_version": NEW_EXPORT_RUNNER_VERSION,
+                "status": "NEW_OBSERVATIONS_INSUFFICIENT_MATURITY",
+                "freeze_verified": True,
+                "maturity": maturity,
+                "fits": 0,
+                "recalibrations": 0,
+                "inference_calls": 0,
+                "runtime_sec": round(time.perf_counter() - t0, 3),
+            }
+
     reg.assert_no_overlap(new_origins, reproduce_mode=reproduce_mode)
 
     # Build all 48 5-minute trajectory targets (5m..240m)
