@@ -183,6 +183,11 @@ def parse_trio_devicestatus_records(
                     raise ValueError(
                         f"Conflicting {dt} devicestatus at origin {o_utc}"
                     )
+                if parsed["upload_utc"] is not None and (
+                    prev["upload_utc"] is None
+                    or parsed["upload_utc"] < prev["upload_utc"]
+                ):
+                    prev["upload_utc"] = parsed["upload_utc"]
                 dedup_counts[dt] += 1
             else:
                 buckets[dt][o_utc] = parsed
@@ -241,12 +246,12 @@ def align_trio_forecasts_for_evaluation(
     *,
     determination_type: str = "enacted",
     max_lag_sec: int = 0,
+    exclude_upload_fallback: bool = True,
 ) -> dict[str, Any]:
     """Align one Trio determination type separately to eval_origins.
 
-    Requires exact origin matching by default (max_lag_sec=0). Lagged matches
-    are only allowed when max_lag_sec > 0 and return explicit lag_sec values
-    so downstream targets can be aligned to the actual forecast origin.
+    Requires exact origin matching by default (max_lag_sec=0) and excludes
+    upload_created_at_fallback origins from primary paired evaluation.
     """
     if determination_type not in DETERMINATION_TYPES:
         raise ValueError(
@@ -256,7 +261,22 @@ def align_trio_forecasts_for_evaluation(
         raise ValueError("max_lag_sec must be non-negative")
 
     bucket = parsed["by_determination_type"][determination_type]
-    src_o = np.asarray(bucket["origins_utc"], dtype=np.int64)
+    all_src_o = np.asarray(bucket["origins_utc"], dtype=np.int64)
+    ts_sources = list(bucket["timestamp_sources"])
+    if exclude_upload_fallback:
+        keep_idx = np.array(
+            [
+                i
+                for i, src in enumerate(ts_sources)
+                if src != "upload_created_at_fallback"
+            ],
+            dtype=np.int64,
+        )
+    else:
+        keep_idx = np.arange(all_src_o.size, dtype=np.int64)
+    excluded_fallback_count = int(all_src_o.size - keep_idx.size)
+    src_o = all_src_o[keep_idx]
+
     tgt_o = np.asarray(eval_origins, dtype=np.int64)
     n_tgt = int(tgt_o.size)
     aligned = {
@@ -273,11 +293,12 @@ def align_trio_forecasts_for_evaluation(
             if p >= 0:
                 lag = int(tgt_o[i]) - int(src_o[p])
                 if lag <= max_lag_sec:
+                    src_i = int(keep_idx[p])
                     matched[i] = True
                     lag_sec[i] = lag
-                    matched_src_origins[i] = int(src_o[p])
+                    matched_src_origins[i] = int(all_src_o[src_i])
                     for fam in TRIO_CURVE_FAMILIES:
-                        aligned[fam][i] = bucket["curves"][fam][p]
+                        aligned[fam][i] = bucket["curves"][fam][src_i]
 
     availability_by_family = {
         fam: {
@@ -295,6 +316,7 @@ def align_trio_forecasts_for_evaluation(
         "matched_source_origins_utc": matched_src_origins,
         "lag_sec": lag_sec,
         "n_matched_origins": int(np.sum(matched)),
+        "excluded_upload_fallback_count": excluded_fallback_count,
         "curves": aligned,
         "availability_by_family": availability_by_family,
     }
@@ -322,11 +344,15 @@ def summarize_devicestatus_coverage(
                 "n_origins_total": int(origins.size),
                 "n_origins_post_boundary": 0,
                 "deduplicated_count": int(bucket["deduplicated_count"]),
+                "upload_fallback_count": 0,
                 "earliest_origin_utc": None,
                 "latest_origin_utc": None,
                 "span_days": 0.0,
                 "n_blocks_6h": 0,
+                "n_eligible_blocks_6h": 0,
                 "available_families": [],
+                "per_family_horizon_steps": {},
+                "upload_delay_sec": None,
                 "earliest_14d_retro_utc": None,
                 "earliest_28d_prosp_utc": None,
             }
@@ -336,24 +362,79 @@ def summarize_devicestatus_coverage(
         span_days = round((latest - earliest) / 86_400.0, 3)
         n_blocks = int(np.unique(post // (6 * 3600)).size)
         post_mask = origins >= min_independent_origin_utc
-        fams = [
-            fam
-            for fam in TRIO_CURVE_FAMILIES
-            if np.any(np.isfinite(bucket["curves"][fam][post_mask]))
+        ts_sources = bucket["timestamp_sources"]
+        meta_rows = bucket["metadata"]
+        elig_mask = np.zeros(origins.size, dtype=bool)
+        for i in range(origins.size):
+            if not post_mask[i]:
+                continue
+            if ts_sources[i] == "upload_created_at_fallback":
+                continue
+            if any(
+                np.any(np.isfinite(bucket["curves"][fam][i]))
+                for fam in TRIO_CURVE_FAMILIES
+            ):
+                elig_mask[i] = True
+        n_elig_blocks = (
+            int(np.unique(origins[elig_mask] // (6 * 3600)).size)
+            if np.any(elig_mask)
+            else 0
+        )
+        fallback_cnt = int(
+            sum(
+                1
+                for i in range(origins.size)
+                if post_mask[i]
+                and ts_sources[i] == "upload_created_at_fallback"
+            )
+        )
+        delays = [
+            int(meta_rows[i]["upload_utc"]) - int(meta_rows[i]["origin_utc"])
+            for i in range(origins.size)
+            if post_mask[i]
+            and meta_rows[i]["upload_utc"] is not None
+            and ts_sources[i] != "upload_created_at_fallback"
         ]
+        delay_summary = (
+            {
+                "min": min(delays),
+                "median": float(np.median(delays)),
+                "max": max(delays),
+            }
+            if delays
+            else None
+        )
+        per_fam_steps: dict[str, dict[str, Any]] = {}
+        fams = []
+        for fam in TRIO_CURVE_FAMILIES:
+            sub = bucket["curves"][fam][post_mask]
+            counts = np.sum(np.isfinite(sub), axis=1)
+            nz = counts[counts > 0]
+            if nz.size > 0:
+                fams.append(fam)
+                per_fam_steps[fam] = {
+                    "n_origins": int(nz.size),
+                    "min_steps": int(nz.min()),
+                    "median_steps": float(np.median(nz)),
+                    "max_steps": int(nz.max()),
+                }
         retro_utc = earliest + 14 * 86_400
         prosp_utc = earliest + 28 * 86_400
         by_type[dt] = {
             "n_origins_total": int(origins.size),
             "n_origins_post_boundary": int(post.size),
             "deduplicated_count": int(bucket["deduplicated_count"]),
+            "upload_fallback_count": fallback_cnt,
             "earliest_origin_utc": earliest,
             "earliest_origin_iso": _iso_utc(earliest),
             "latest_origin_utc": latest,
             "latest_origin_iso": _iso_utc(latest),
             "span_days": span_days,
             "n_blocks_6h": n_blocks,
+            "n_eligible_blocks_6h": n_elig_blocks,
             "available_families": fams,
+            "per_family_horizon_steps": per_fam_steps,
+            "upload_delay_sec": delay_summary,
             "earliest_14d_retro_utc": retro_utc,
             "earliest_14d_retro_iso": _iso_utc(retro_utc),
             "earliest_28d_prosp_utc": prosp_utc,
@@ -367,14 +448,35 @@ def summarize_devicestatus_coverage(
     }
 
 
+def check_devicestatus_pagination(
+    records: list[dict[str, Any]],
+    *,
+    requested_count: int | None = None,
+) -> dict[str, Any]:
+    """Check whether a Nightscout devicestatus export hit its page limit."""
+    n = len(records)
+    truncated = requested_count is not None and n >= requested_count
+    return {
+        "record_count": n,
+        "requested_count": requested_count,
+        "possibly_truncated": truncated,
+    }
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
         description="Verify Nightscout devicestatus export offline."
     )
     p.add_argument("--input", type=Path, required=True)
+    p.add_argument("--requested-count", type=int, default=None)
     args = p.parse_args()
-    parsed = load_trio_devicestatus_file(args.input)
-    print(json.dumps(summarize_devicestatus_coverage(parsed), indent=2))
+    raw = json.loads(args.input.read_text(encoding="utf-8"))
+    parsed = parse_trio_devicestatus_records(raw)
+    summary = summarize_devicestatus_coverage(parsed)
+    summary["pagination"] = check_devicestatus_pagination(
+        raw, requested_count=args.requested_count
+    )
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":

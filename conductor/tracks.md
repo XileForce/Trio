@@ -200,3 +200,7 @@
 ---
 - [x] **Track: Phase 1.57 — Historical Forecast Acquisition & Import Corrections**
   *Link: [./tracks/phase1_57_historical_forecast_acquisition_20261214/index.md](./tracks/phase1_57_historical_forecast_acquisition_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.58 — Actual Nightscout Data Verification**
+  *Link: [./tracks/phase1_58_nightscout_data_verification_20261214/index.md](./tracks/phase1_58_nightscout_data_verification_20261214/index.md)*
