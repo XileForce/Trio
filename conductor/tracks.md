@@ -192,3 +192,7 @@
 ---
 - [x] **Track: Phase 1.55 — Native Input Compatibility & Forecasting Research Readiness**
   *Link: [./tracks/phase1_55_native_input_compat_and_eval_readiness_20261214/index.md](./tracks/phase1_55_native_input_compat_and_eval_readiness_20261214/index.md)*
+
+---
+- [x] **Track: Phase 1.56 — Independent Evaluation Data Acquisition**
+  *Link: [./tracks/phase1_56_independent_eval_data_acquisition_20261214/index.md](./tracks/phase1_56_independent_eval_data_acquisition_20261214/index.md)*

@@ -23,6 +23,16 @@ from ml_research.phase18.masking import (
     MEAL_GRAMS,
     mask_unobserved_treatments,
 )
+from ml_research.phase120.freeze_and_registry import (
+    verify_research_freeze,
+)
+from ml_research.phase129.reference_kit_builder import (
+    EXTENDED_72_FEATURE_NAMES,
+    SHORT_44_FEATURE_NAMES,
+)
+from ml_research.phase147.convert_frozen_portfolio import (
+    verify_conversion_provenance,
+)
 from ml_research.phase147.personalized_historical_acceptance import (
     TREATMENT_25_FEATURES,
 )
@@ -145,13 +155,19 @@ def contract_inventory() -> list[dict[str, Any]]:
     return rows
 
 
-def _order_ok(order: list[str], reference: list[str]) -> bool:
-    ref = {n: i for i, n in enumerate(reference)}
-    idx = [ref[n] for n in order if n in ref]
-    return len(idx) == len(order) and idx == sorted(idx)
+def _exact_order_ok(order: list[str], expected: tuple[str, ...]) -> bool:
+    return len(order) == len(expected) and order == list(expected)
 
 
 def run_treatment_input_compatibility(aegis_root: Path) -> dict[str, Any]:
+    freeze_res = verify_research_freeze(aegis_root)
+    if not freeze_res.get("verified") or not freeze_res.get(
+        "epoch_tree_verified"
+    ):
+        raise ValueError("FROZEN_RESEARCH_PROVENANCE_UNVERIFIED")
+    conv = aegis_root / "models_local/phase147_desktop_research"
+    verify_conversion_provenance(conv)
+
     ref_dir = aegis_root / "data_local/phase146_references"
     ref_man = json.loads(
         (ref_dir / "reference_manifest.json").read_text(encoding="utf-8")
@@ -181,20 +197,17 @@ def run_treatment_input_compatibility(aegis_root: Path) -> dict[str, Any]:
         }
 
     # Frozen artifact feature orders (local converted artifacts).
-    conv = aegis_root / "models_local/phase147_desktop_research"
     orders: dict[str, bool] = {}
-    for art, key in (
-        ("broad_lightgbm.json", "featureOrder72"),
-        ("recent_lightgbm.json", "featureOrder72"),
-        ("phase1_3_30m.json", "featureOrder"),
-        ("phase1_3_60m.json", "featureOrder"),
-        ("phase1_5_30m.json", "featureOrder"),
-        ("phase1_5_60m.json", "featureOrder"),
+    for art, key, expected_tuple in (
+        ("broad_lightgbm.json", "featureOrder72", EXTENDED_72_FEATURE_NAMES),
+        ("recent_lightgbm.json", "featureOrder72", EXTENDED_72_FEATURE_NAMES),
+        ("phase1_3_30m.json", "featureOrder", SHORT_44_FEATURE_NAMES),
+        ("phase1_3_60m.json", "featureOrder", SHORT_44_FEATURE_NAMES),
+        ("phase1_5_30m.json", "featureOrder", SHORT_44_FEATURE_NAMES),
+        ("phase1_5_60m.json", "featureOrder", SHORT_44_FEATURE_NAMES),
     ):
         order = list(json.loads((conv / art).read_text())[key])
-        orders[art] = _order_ok(order, names) and all(
-            n in names for n in order
-        )
+        orders[art] = _exact_order_ok(order, expected_tuple)
 
     insulin_cols = [c for c in INSULIN_COLUMNS if c in idx]
     meal_cols = [c for c in MEAL_GRAMS if c in idx]
@@ -208,6 +221,14 @@ def run_treatment_input_compatibility(aegis_root: Path) -> dict[str, Any]:
         for c in meal_cols
     )
     return {
+        "authenticated_provenance": True,
+        "evaluation_scope": "BOUNDED_PERSONALIZED_32_ORIGINS",
+        "personalized_coverage_codes_observed": {
+            str(k): int((cov == k).sum()) for k in (0.0, 1.0, 2.0)
+        },
+        "synthetic_only_cases": [
+            "insulin_coverage_code < 2.0 masking",
+        ],
         "origin_count": int(len(origins)),
         "feature_count": len(TREATMENT_25_FEATURES),
         "total_cells": int(len(origins) * len(TREATMENT_25_FEATURES)),
