@@ -13,8 +13,9 @@ Verified Trio horizon convention (ForecastGenerator+Forecasts.swift):
 
 from __future__ import annotations
 
+import argparse
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -297,3 +298,84 @@ def align_trio_forecasts_for_evaluation(
         "curves": aligned,
         "availability_by_family": availability_by_family,
     }
+
+
+def _iso_utc(ts: int) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
+def summarize_devicestatus_coverage(
+    parsed: dict[str, Any],
+    *,
+    min_independent_origin_utc: int = 1_796_973_600,
+) -> dict[str, Any]:
+    """Summarize aggregate devicestatus coverage without raw health values."""
+    by_type: dict[str, Any] = {}
+    for dt in DETERMINATION_TYPES:
+        bucket = parsed["by_determination_type"][dt]
+        origins = np.asarray(bucket["origins_utc"], dtype=np.int64)
+        post = origins[origins >= min_independent_origin_utc]
+        if post.size == 0:
+            by_type[dt] = {
+                "n_origins_total": int(origins.size),
+                "n_origins_post_boundary": 0,
+                "deduplicated_count": int(bucket["deduplicated_count"]),
+                "earliest_origin_utc": None,
+                "latest_origin_utc": None,
+                "span_days": 0.0,
+                "n_blocks_6h": 0,
+                "available_families": [],
+                "earliest_14d_retro_utc": None,
+                "earliest_28d_prosp_utc": None,
+            }
+            continue
+        earliest = int(post.min())
+        latest = int(post.max())
+        span_days = round((latest - earliest) / 86_400.0, 3)
+        n_blocks = int(np.unique(post // (6 * 3600)).size)
+        post_mask = origins >= min_independent_origin_utc
+        fams = [
+            fam
+            for fam in TRIO_CURVE_FAMILIES
+            if np.any(np.isfinite(bucket["curves"][fam][post_mask]))
+        ]
+        retro_utc = earliest + 14 * 86_400
+        prosp_utc = earliest + 28 * 86_400
+        by_type[dt] = {
+            "n_origins_total": int(origins.size),
+            "n_origins_post_boundary": int(post.size),
+            "deduplicated_count": int(bucket["deduplicated_count"]),
+            "earliest_origin_utc": earliest,
+            "earliest_origin_iso": _iso_utc(earliest),
+            "latest_origin_utc": latest,
+            "latest_origin_iso": _iso_utc(latest),
+            "span_days": span_days,
+            "n_blocks_6h": n_blocks,
+            "available_families": fams,
+            "earliest_14d_retro_utc": retro_utc,
+            "earliest_14d_retro_iso": _iso_utc(retro_utc),
+            "earliest_28d_prosp_utc": prosp_utc,
+            "earliest_28d_prosp_iso": _iso_utc(prosp_utc),
+        }
+    return {
+        "horizon_convention": parsed["horizon_convention"],
+        "min_independent_origin_utc": min_independent_origin_utc,
+        "versions": parsed["versions"],
+        "by_determination_type": by_type,
+    }
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(
+        description="Verify Nightscout devicestatus export offline."
+    )
+    p.add_argument("--input", type=Path, required=True)
+    args = p.parse_args()
+    parsed = load_trio_devicestatus_file(args.input)
+    print(json.dumps(summarize_devicestatus_coverage(parsed), indent=2))
+
+
+if __name__ == "__main__":
+    main()

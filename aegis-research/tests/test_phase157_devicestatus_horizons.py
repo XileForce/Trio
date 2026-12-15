@@ -8,6 +8,7 @@ import pytest
 from ml_research.phase147.trio_devicestatus_import import (
     align_trio_forecasts_for_evaluation,
     parse_trio_devicestatus_records,
+    summarize_devicestatus_coverage,
 )
 
 
@@ -115,3 +116,26 @@ def test_exact_vs_lagged_alignment() -> None:
     )
     assert list(lagged["matched_origin_mask"]) == [True, True]
     assert list(lagged["lag_sec"]) == [0, 60]
+
+
+def test_devicestatus_coverage_summary_and_maturity_dates() -> None:
+    rec = {
+        "openaps": {
+            "version": "0.7.1",
+            "enacted": {
+                "timestamp": "2026-12-14T18:00:00Z",
+                "predBGs": {
+                    "IOB": [120, 118],
+                    "COB": [120, 122],
+                },
+            },
+        }
+    }
+    parsed = parse_trio_devicestatus_records([rec])
+    cov = summarize_devicestatus_coverage(parsed)
+    enacted = cov["by_determination_type"]["enacted"]
+    assert enacted["n_origins_post_boundary"] == 1
+    assert enacted["available_families"] == ["IOB", "COB"]
+    assert enacted["earliest_origin_iso"] == "2026-12-14T18:00:00Z"
+    assert enacted["earliest_14d_retro_iso"] == "2026-12-28T18:00:00Z"
+    assert enacted["earliest_28d_prosp_iso"] == "2027-01-11T18:00:00Z"

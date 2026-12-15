@@ -14,5 +14,6 @@
 ## Verification
 
 - `ruff check`: `All checks passed!`.
-- Targeted `pytest` (`5` files): `17/17` passed (`4.27s`).
+- Targeted `pytest` (`5` files): `18/18` passed (`4.34s`).
+- Amended for Nightscout operational start (`2026-12-14`): verified `NightscoutManager` `Date.oneDayAgo` backfill limit, added `summarize_devicestatus_coverage` + CLI, and documented earliest paired maturity dates (`2026-12-27`/`28` retro, `2027-01-10`/`11` prosp).
 - `new_export_eval --mode check`: `READY_AWAITING_NEW_OBSERVATIONS` (`0` candidate origins, `0.642s`).
